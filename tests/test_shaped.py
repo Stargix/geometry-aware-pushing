@@ -1,4 +1,6 @@
 """Checks for coherent curved tools and physically open concave shells."""
+
+import itertools
 import xml.etree.ElementTree as ET
 
 import mujoco
@@ -22,11 +24,13 @@ def test_coherent_designs_compile_and_are_physically_connected(seed, family):
 
 
 def test_parallel_transport_has_no_arbitrary_frame_flips():
-    points = bezier(np.array([[0, 0, 0], [0, 0, .05], [.04, -.02, .10], [.06, .02, .17]]), 15)
+    points = bezier(
+        np.array([[0, 0, 0], [0, 0, 0.05], [0.04, -0.02, 0.10], [0.06, 0.02, 0.17]]), 15
+    )
     frames = transported_frames(points)
-    for a, b in zip(frames[:-1], frames[1:], strict=True):
-        assert np.dot(a[:, 0], b[:, 0]) > .95
-        assert np.allclose(a.T@a, np.eye(3))
+    for a, b in itertools.pairwise(frames):
+        assert np.dot(a[:, 0], b[:, 0]) > 0.95
+        assert np.allclose(a.T @ a, np.eye(3))
 
 
 def test_spoon_cavity_is_empty_and_small_ball_fits_in_mujoco():
@@ -34,10 +38,10 @@ def test_spoon_cavity_is_empty_and_small_ball_fits_in_mujoco():
     shell = [p for p in tool.parts if p.role == "head:spoon"]
     assert len(shell) == 48
     local_vertices = np.vstack([p.vertices for p in shell])
-    depth = -float(local_vertices[:, 1].min())-tool.config.shell_thickness
-    z_center = float(local_vertices[:, 2].max()/2)
-    local_center = np.array([0., -depth*.25, z_center])
-    center = local_center@matrix(shell[0]).T+shell[0].pos
+    depth = -float(local_vertices[:, 1].min()) - tool.config.shell_thickness
+    z_center = float(local_vertices[:, 2].max() / 2)
+    local_center = np.array([0.0, -depth * 0.25, z_center])
+    center = local_center @ matrix(shell[0]).T + shell[0].pos
     assert not any(inside(p, center[None])[0] for p in shell)
     root = model_root()
     add_tool(root, tool)
@@ -51,15 +55,15 @@ def test_spoon_cavity_is_empty_and_small_ball_fits_in_mujoco():
     distances = []
     for p in shell:
         geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"tool_{p.name}")
-        distances.append(mujoco.mj_geomDistance(model, data, ball, geom, .2, None))
-    assert min(distances) > .001
+        distances.append(mujoco.mj_geomDistance(model, data, ball, geom, 0.2, None))
+    assert min(distances) > 0.001
     # A ray from above must hit the bowl floor, not a hull stretched across the rim.
-    ray_origin = np.array([0., .04, z_center])@matrix(shell[0]).T+shell[0].pos
-    direction = matrix(shell[0])@np.array([0., -1., 0.])
+    ray_origin = np.array([0.0, 0.04, z_center]) @ matrix(shell[0]).T + shell[0].pos
+    direction = matrix(shell[0]) @ np.array([0.0, -1.0, 0.0])
     geom_id = np.array([-1], dtype=np.int32)
     probe_body = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "probe")
     hit = mujoco.mj_ray(model, data, ray_origin, direction, None, 1, probe_body, geom_id)
-    assert hit > .04+depth*.65
+    assert hit > 0.04 + depth * 0.65
 
 
 def test_curved_designs_reproduce_and_roundtrip(tmp_path):
@@ -67,7 +71,7 @@ def test_curved_designs_reproduce_and_roundtrip(tmp_path):
         cfg = GeneratorConfig(family=family)
         a, b = generate(12, cfg), generate(12, cfg)
         assert a.digest == b.digest
-        path = tmp_path/f"{family}.json"
+        path = tmp_path / f"{family}.json"
         a.save(path)
         assert Tool.load(path).digest == a.digest
 
@@ -81,18 +85,26 @@ def test_surface_sampling_includes_spoon_interior():
 
 
 def test_surface_sampler_removes_shared_internal_endcaps():
-    identity = (1., 0., 0., 0.)
-    parts = (Part("a", None, "shaft", "box", (0, 0, .01), identity, (.01, .01, .01)),
-             Part("b", "a", "shaft", "box", (0, 0, .03), identity, (.01, .01, .01)))
+    identity = (1.0, 0.0, 0.0, 0.0)
+    parts = (
+        Part("a", None, "shaft", "box", (0, 0, 0.01), identity, (0.01, 0.01, 0.01)),
+        Part("b", "a", "shaft", "box", (0, 0, 0.03), identity, (0.01, 0.01, 0.01)),
+    )
     tool = Tool(0, "fixture", parts, GeneratorConfig())
     points, _, _ = sample_surface(tool, 1000, seed=13)
-    internal = ((np.abs(points[:, 2]-.02) < 1e-8)
-                & (np.abs(points[:, :2]) < .009).all(axis=1))
+    internal = (np.abs(points[:, 2] - 0.02) < 1e-8) & (np.abs(points[:, :2]) < 0.009).all(axis=1)
     assert not internal.any()
 
 
-@pytest.mark.parametrize("bad", [GeneratorConfig(mode="bad"), GeneratorConfig(family="bad"),
-                                 GeneratorConfig(curve_segments=2), GeneratorConfig(shell_thickness=0.)])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        GeneratorConfig(mode="bad"),
+        GeneratorConfig(family="bad"),
+        GeneratorConfig(curve_segments=2),
+        GeneratorConfig(shell_thickness=0.0),
+    ],
+)
 def test_invalid_shape_settings_fail_early(bad):
     with pytest.raises(ValueError):
         generate(0, bad)

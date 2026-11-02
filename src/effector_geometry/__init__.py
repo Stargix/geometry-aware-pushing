@@ -4,4 +4,3 @@ from .generator import generate
 from .model import GeneratorConfig, Part, Tool
 
 __all__ = ["GeneratorConfig", "Part", "Tool", "generate"]
-

@@ -1,4 +1,5 @@
 """Whole-assembly physics and distribution coverage regressions."""
+
 import numpy as np
 import pytest
 
@@ -13,41 +14,46 @@ from effector_geometry.validation import validate
 def test_terminals_survive_native_compilation_and_connectivity(shape, seed):
     tool = generate(seed, GeneratorConfig(heads=(shape,)))
     report = validate(tool)
-    assert report['max_parent_gap_m'] <= 2e-5
-    assert any(p.role == f'head:{shape}' or shape == 'scoop' and p.role == 'head:spoon'
-               for p in tool.parts)
+    assert report["max_parent_gap_m"] <= 2e-5
+    assert any(
+        p.role == f"head:{shape}" or shape == "scoop" and p.role == "head:spoon" for p in tool.parts
+    )
 
 
 def test_support_and_terminal_distribution_is_not_fixed_to_utensils(tmp_path):
     bank = [generate(i) for i in range(96)]
-    assert {'direct', 'segmented', 'curved'} <= {t.topology.split(':')[0] for t in bank}
-    assert {'0bends', '1bends', '2bends', '3bends'} <= {t.topology.split(':')[1] for t in bank}
-    assert len({t.topology.split(':')[2] for t in bank}) >= 10
+    assert {"direct", "segmented", "curved"} <= {t.topology.split(":")[0] for t in bank}
+    assert {"0bends", "1bends", "2bends", "3bends"} <= {t.topology.split(":")[1] for t in bank}
+    assert len({t.topology.split(":")[2] for t in bank}) >= 10
     for tool in bank[:5]:
-        path = tmp_path/f'{tool.seed}.json'
+        path = tmp_path / f"{tool.seed}.json"
         tool.save(path)
         assert Tool.load(path).digest == tool.digest == generate(tool.seed).digest
 
 
 def test_cross_has_real_open_corners_instead_of_a_whole_head_hull():
     from scipy.spatial import ConvexHull
+
     from effector_geometry.geometry import world_mesh
-    tool = generate(7, GeneratorConfig(heads=('cross',)))
-    arms = [p for p in tool.parts if p.role == 'head:cross']
+
+    tool = generate(7, GeneratorConfig(heads=("cross",)))
+    arms = [p for p in tool.parts if p.role == "head:cross"]
     assert len(arms) == 3
     # Secondary arms touch the central box at its two lateral faces, so their
     # volumes can be summed without counting the intersection twice.
     base = arms[0]
     for arm in arms[1:]:
-        points = (world_mesh(arm).vertices-np.asarray(base.pos)) @ matrix(base)
+        points = (world_mesh(arm).vertices - np.asarray(base.pos)) @ matrix(base)
         assert np.isclose(np.min(np.abs(points[:, 1])), base.size[1], atol=1e-10)
-        assert np.all(points[:, 1] >= base.size[1]-1e-10) or np.all(points[:, 1] <= -base.size[1]+1e-10)
+        assert np.all(points[:, 1] >= base.size[1] - 1e-10) or np.all(
+            points[:, 1] <= -base.size[1] + 1e-10
+        )
     # Find points inside their common convex hull but outside both solids.
     vertices = np.vstack([world_mesh(p).vertices for p in arms])
     hull = ConvexHull(vertices)
     rng = np.random.default_rng(9)
     points = rng.uniform(vertices.min(0), vertices.max(0), (10000, 3))
-    in_hull = (points@hull.equations[:, :3].T+hull.equations[:, 3] <= 0).all(1)
+    in_hull = (points @ hull.equations[:, :3].T + hull.equations[:, 3] <= 0).all(1)
     in_union = np.logical_or.reduce([inside(p, points) for p in arms])
     assert (in_hull & ~in_union).sum() > 100
 
@@ -55,8 +61,8 @@ def test_cross_has_real_open_corners_instead_of_a_whole_head_hull():
 def test_crosses_vary_arm_angle_and_length():
     values = []
     for seed in range(12):
-        tool = generate(seed, GeneratorConfig(heads=('cross',)))
-        arms = [p for p in tool.parts if p.role == 'head:cross']
+        tool = generate(seed, GeneratorConfig(heads=("cross",)))
+        arms = [p for p in tool.parts if p.role == "head:cross"]
         side = np.asarray(arms[1].vertices)
         # Covariance measures the axis of the clipped oblique arm in its local frame.
         cov = np.cov(side[:, :2].T)
@@ -66,26 +72,37 @@ def test_crosses_vary_arm_angle_and_length():
     assert len({v[1] for v in values}) >= 5
 
 
-@pytest.mark.parametrize('seed', [2, 11, 19])
+@pytest.mark.parametrize("seed", [2, 11, 19])
 def test_varied_scoop_has_open_interior_in_mujoco(seed):
-    import mujoco
     import xml.etree.ElementTree as ET
-    from effector_geometry.mjcf import add_tool, model_root, as_xml, numbers
-    tool = generate(seed, GeneratorConfig(heads=('scoop',)))
-    shell = [p for p in tool.parts if p.role == 'head:spoon']
+
+    import mujoco
+
+    from effector_geometry.mjcf import add_tool, as_xml, model_root, numbers
+
+    tool = generate(seed, GeneratorConfig(heads=("scoop",)))
+    shell = [p for p in tool.parts if p.role == "head:spoon"]
     local = np.vstack([p.vertices for p in shell])
     depth = -float(local[:, 1].min()) - tool.config.shell_thickness
-    centre = np.array([0., -depth*.25, local[:, 2].max()/2])
+    centre = np.array([0.0, -depth * 0.25, local[:, 2].max() / 2])
     position = centre @ matrix(shell[0]).T + shell[0].pos
     root = model_root()
     add_tool(root, tool)
-    probe = ET.SubElement(root.find('worldbody'), 'body', name='probe', pos=numbers(position))
-    ET.SubElement(probe, 'geom', name='probe_ball', type='sphere', size='.002')
+    probe = ET.SubElement(root.find("worldbody"), "body", name="probe", pos=numbers(position))
+    ET.SubElement(probe, "geom", name="probe_ball", type="sphere", size=".002")
     model = mujoco.MjModel.from_xml_string(as_xml(root))
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    ball = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, 'probe_ball')
-    gaps = [mujoco.mj_geomDistance(model, data, ball,
-            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f'tool_{part.name}'), .2, None)
-            for part in shell]
+    ball = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "probe_ball")
+    gaps = [
+        mujoco.mj_geomDistance(
+            model,
+            data,
+            ball,
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"tool_{part.name}"),
+            0.2,
+            None,
+        )
+        for part in shell
+    ]
     assert min(gaps) > 0

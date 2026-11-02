@@ -17,6 +17,12 @@ python -m pytest
 
 This setup installs CPU MuJoCo and the geometry tools. GPU-parallel mjlab training requires a separate compatible Linux/NVIDIA setup; it is not configured or validated here yet. On Windows, use WSL for that part.
 
+MuJoCo and trimesh are pinned to the versions verified with the geometry tests.
+The current test suite detected a connectivity discrepancy with MuJoCo 3.17 and
+trimesh 5.2; compatibility with either update needs investigation before changing
+the pins. Other dependencies are not locked, so this is not a fully reproducible
+research environment yet.
+
 ## Generate and inspect tools
 
 ```bash
@@ -44,6 +50,12 @@ Geometry validation checks compilation and structural properties, not reachabili
 - Open a pull request into `dev`; include what changed, how to reproduce it and relevant checks. Another member reviews before merging.
 - Keep experiment settings, seeds, code revision and results together outside Git; do not commit checkpoints, datasets or generated assets.
 - Run `python -m pytest` before requesting a review. Agree on experiment splits and metrics before comparing results.
+- Run `ruff check src tests` and `ruff format --check src tests` before requesting a review.
+
+For the first experiment, agree on a common observation frame for robot state,
+object state, goal and tool points. Keep the generated `design.json` and
+train/test manifests with experiment artifacts. Check that the selected tool
+poses are reachable and that the test set contains no training designs.
 
 ## Layout
 

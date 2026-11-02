@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import numpy as np
 import mujoco
+import numpy as np
 
 from .geometry import bounds, local_mesh
 from .mjcf import tool_xml
@@ -39,7 +39,7 @@ def validate(tool: Tool, *, steps: int = 20) -> dict:
             continue
         a = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"tool_{p.name}")
         b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"tool_{p.parent}")
-        distance = float(mujoco.mj_geomDistance(m, d, a, b, .5, None))
+        distance = float(mujoco.mj_geomDistance(m, d, a, b, 0.5, None))
         distances[p.name] = distance
         if distance > 2e-5:
             raise ValueError(f"Disconnected component {p.name} from {p.parent}: {distance:.6g}m")
@@ -50,10 +50,19 @@ def validate(tool: Tool, *, steps: int = 20) -> dict:
         raise ValueError("Unforced zero-gravity rigid body must remain stationary")
     if any(w.number for w in d.warning):
         raise ValueError("MuJoCo emitted numerical warnings")
-    return {"seed": tool.seed, "digest": tool.digest, "topology": tool.topology,
-            "parts": len(tool.parts), "head_geoms": sum(p.role.startswith("head:") for p in tool.parts),
-            "head_types": sorted({p.role.split(":")[-1] for p in tool.parts if p.role.startswith("head:")}),
-            "bounds_m": bounds(tool).tolist(), "compound_mass_kg": float(m.body_mass[1]),
-            "principal_inertia_kg_m2": m.body_inertia[1].tolist(),
-            "max_parent_gap_m": max(distances.values(), default=0), "physics_steps": steps,
-            "scope": "convex components, parent connectivity, compilation, unforced stability; not push feasibility"}
+    return {
+        "seed": tool.seed,
+        "digest": tool.digest,
+        "topology": tool.topology,
+        "parts": len(tool.parts),
+        "head_geoms": sum(p.role.startswith("head:") for p in tool.parts),
+        "head_types": sorted(
+            {p.role.split(":")[-1] for p in tool.parts if p.role.startswith("head:")}
+        ),
+        "bounds_m": bounds(tool).tolist(),
+        "compound_mass_kg": float(m.body_mass[1]),
+        "principal_inertia_kg_m2": m.body_inertia[1].tolist(),
+        "max_parent_gap_m": max(distances.values(), default=0),
+        "physics_steps": steps,
+        "scope": "convex components, parent connectivity, compilation, unforced stability; not push feasibility",
+    }

@@ -40,7 +40,7 @@ class GeneratorConfig:
             raise ValueError("Unknown shape family")
         if not 5 <= self.curve_segments <= 24:
             raise ValueError("curve_segments must be 5..24")
-        if not .001 <= self.shell_thickness <= .008:
+        if not 0.001 <= self.shell_thickness <= 0.008:
             raise ValueError("shell_thickness must be 1..8 mm")
         if self.topology not in ("mixed", "chain", "fork", "tree"):
             raise ValueError(f"Unknown topology: {self.topology}")
@@ -112,4 +112,3 @@ class Tool:
             p["vertices"] = tuple(tuple(v) for v in p["vertices"])
             parts.append(Part(**p))
         return cls(parts=tuple(parts), config=GeneratorConfig(**cfg), **d)
-

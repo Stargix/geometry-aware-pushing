@@ -3,11 +3,11 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "effector-geometry-lab"
-version = "0.2.0"
-description = "Seeded procedural rigid end-effectors with native MuJoCo collision and inspection."
+name = "geometry-conditioned-pushing"
+version = "0.1.0"
+description = "Procedural end-effector geometry for robot pushing research."
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26", "scipy>=1.11", "trimesh>=4.0", "mujoco>=3.2", "Pillow>=10"]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "trimesh==4.12.2", "mujoco==3.11.0", "Pillow>=10"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.9"]
@@ -24,4 +24,7 @@ pythonpath = ["src"]
 
 [tool.ruff]
 line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
 

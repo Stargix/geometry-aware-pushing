@@ -13,7 +13,7 @@ from .model import Part, Tool
 def frame(direction: np.ndarray, roll: float = 0.0) -> np.ndarray:
     z = np.asarray(direction, dtype=float)
     z /= np.linalg.norm(z)
-    ref = np.array([1., 0., 0.]) if abs(z[0]) < .9 else np.array([0., 1., 0.])
+    ref = np.array([1.0, 0.0, 0.0]) if abs(z[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
     x = np.cross(ref, z)
     x /= np.linalg.norm(x)
     y = np.cross(z, x)
@@ -36,7 +36,7 @@ def local_mesh(p: Part) -> trimesh.Trimesh:
         hull = ConvexHull(vertices)
         faces = hull.simplices.copy()
         tri = vertices[faces]
-        cross = np.cross(tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0])
+        cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         backwards = np.einsum("ij,ij->i", cross, hull.equations[:, :3]) < 0
         faces[backwards] = faces[backwards, ::-1]
         # Qhull supplies outward plane normals; align face winding explicitly.
@@ -52,10 +52,10 @@ def local_mesh(p: Part) -> trimesh.Trimesh:
         m = trimesh.creation.box(extents=2 * np.asarray(p.size))
     elif p.kind in ("cylinder", "capsule"):
         if p.kind == "capsule":
-            m = trimesh.creation.capsule(height=2*p.size[1], radius=p.size[0], count=[16, 16])
+            m = trimesh.creation.capsule(height=2 * p.size[1], radius=p.size[0], count=[16, 16])
             m.apply_translation(-m.bounds.mean(axis=0))
         else:
-            m = trimesh.creation.cylinder(radius=p.size[0], height=2*p.size[1], sections=24)
+            m = trimesh.creation.cylinder(radius=p.size[0], height=2 * p.size[1], sections=24)
     else:
         raise ValueError(f"Unsupported primitive {p.kind}")
     return m
@@ -72,15 +72,17 @@ def inside(p: Part, points: np.ndarray, epsilon: float = 1e-7) -> np.ndarray:
     q = (points - np.asarray(p.pos)) @ matrix(p)
     s = np.asarray(p.size)
     if p.kind in ("sphere", "ellipsoid"):
-        return ((q / s)**2).sum(axis=1) < 1 - epsilon
+        return ((q / s) ** 2).sum(axis=1) < 1 - epsilon
     if p.kind == "box":
         return (np.abs(q) < s - epsilon).all(axis=1)
     if p.kind == "cylinder":
-        return ((q[:, :2]**2).sum(axis=1) < s[0]**2-epsilon**2) & (np.abs(q[:, 2]) < s[1]-epsilon)
+        return ((q[:, :2] ** 2).sum(axis=1) < s[0] ** 2 - epsilon**2) & (
+            np.abs(q[:, 2]) < s[1] - epsilon
+        )
     if p.kind == "capsule":
         delta = q.copy()
         delta[:, 2] -= np.clip(q[:, 2], -s[1], s[1])
-        return (delta**2).sum(axis=1) < (s[0]-epsilon)**2
+        return (delta**2).sum(axis=1) < (s[0] - epsilon) ** 2
     eq = ConvexHull(np.asarray(p.vertices)).equations
     return (q @ eq[:, :3].T + eq[:, 3] < -epsilon).all(axis=1)
 
@@ -107,21 +109,25 @@ def sample_surface(tool: Tool, count: int, seed: int) -> tuple[np.ndarray, np.nd
     accepted, normals, labels = [], [], []
     total = 0
     for _ in range(40):
-        n = max(512, (count-total)*3)
+        n = max(512, (count - total) * 3)
         ids = rng.choice(len(parts), size=n, p=probs)
         for i, mesh in enumerate(meshes):
             n_i = int((ids == i).sum())
             if not n_i:
                 continue
-            face_ids = rng.choice(len(mesh.faces), size=n_i, p=mesh.area_faces/mesh.area)
+            face_ids = rng.choice(len(mesh.faces), size=n_i, p=mesh.area_faces / mesh.area)
             tri = mesh.triangles[face_ids]
             uv = rng.random((n_i, 2))
-            uv[uv.sum(axis=1) > 1] = 1-uv[uv.sum(axis=1) > 1]
-            pts = tri[:, 0] + uv[:, :1]*(tri[:, 1]-tri[:, 0]) + uv[:, 1:]*(tri[:, 2]-tri[:, 0])
+            uv[uv.sum(axis=1) > 1] = 1 - uv[uv.sum(axis=1) > 1]
+            pts = (
+                tri[:, 0]
+                + uv[:, :1] * (tri[:, 1] - tri[:, 0])
+                + uv[:, 1:] * (tri[:, 2] - tri[:, 0])
+            )
             face_normals = mesh.face_normals[face_ids]
             # Strict point-in-solid alone keeps shared endcaps between touching
             # sweep spans. Step outward: an internal seam enters its neighbor.
-            outward_probe = pts + face_normals*1e-6
+            outward_probe = pts + face_normals * 1e-6
             visible = np.ones(n_i, dtype=bool)
             for j, other in enumerate(parts):
                 if i != j:
@@ -133,7 +139,9 @@ def sample_surface(tool: Tool, count: int, seed: int) -> tuple[np.ndarray, np.nd
             total += int(visible.sum())
         if total >= count:
             order = rng.permutation(total)[:count]
-            return (np.concatenate(accepted)[order], np.concatenate(normals)[order],
-                    np.concatenate(labels)[order])
+            return (
+                np.concatenate(accepted)[order],
+                np.concatenate(normals)[order],
+                np.concatenate(labels)[order],
+            )
     raise RuntimeError("Insufficient exposed surface; inspect overlapping geometry")
-

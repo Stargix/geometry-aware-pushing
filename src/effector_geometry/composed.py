@@ -4,13 +4,15 @@ Sections are lofted into convex spans. Nonconvex terminals retain separate
 collision components (e.g. a cross is two intersecting bars, not its hull).
 No learned shape prior or utensil classification is used.
 """
+
 from __future__ import annotations
 
-import numpy as np
 from dataclasses import replace
+
+import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .geometry import bounds, frame, quaternion, inside
+from .geometry import bounds, inside, quaternion
 from .model import COMPOSED_SHAPES, SHAPES, GeneratorConfig, Part, Tool
 from .shaped import ShapeBuilder, bezier
 
@@ -18,14 +20,24 @@ from .shaped import ShapeBuilder, bezier
 class AssemblyBuilder(ShapeBuilder):
     def primitive(self, kind, size, pos, rotation, parent, role):
         name = f"part_{len(self.parts):02d}"
-        self.parts.append(Part(name, parent, role, kind, tuple(pos),
-                               quaternion(rotation), tuple(size), density=self.cfg.density))
+        self.parts.append(
+            Part(
+                name,
+                parent,
+                role,
+                kind,
+                tuple(pos),
+                quaternion(rotation),
+                tuple(size),
+                density=self.cfg.density,
+            )
+        )
         return name
 
     def contact(self, anchor, parent, rotation, shape):
         rng = self.rng
         r = float(rng.uniform(*self.cfg.head_radius))
-        dimensions = r*rng.uniform([.7, .55, .7], [1.5, 1.2, 1.6])
+        dimensions = r * rng.uniform([0.7, 0.55, 0.7], [1.5, 1.2, 1.6])
         role = f"head:{shape}"
         # The attachment port lies inside the solid; orientation changes do not
         # move that port away from the support endpoint.
@@ -34,88 +46,124 @@ class AssemblyBuilder(ShapeBuilder):
             size = (r,) if shape == "sphere" else tuple(dimensions)
             return self.primitive(shape, size, center, rotation, parent, role)
         if shape == "scoop":
-            standard = rng.random() < .2
-            self.spoon(center, parent, rotation, sectors=24,
-                       profile_power=2. if standard else float(rng.uniform(1.5, 3.0)),
-                       outline_power=1. if standard else float(rng.uniform(.75, 1.35)))
+            standard = rng.random() < 0.2
+            self.spoon(
+                center,
+                parent,
+                rotation,
+                sectors=24,
+                profile_power=2.0 if standard else float(rng.uniform(1.5, 3.0)),
+                outline_power=1.0 if standard else float(rng.uniform(0.75, 1.35)),
+            )
             return self.parts[-1].name
         if shape == "cross":
             # One shared frame; arm aspect, thickness and skew remain variable.
-            arm = float(rng.uniform(.25, .5))*r
-            thickness = float(rng.uniform(.25, .65))*r
-            left, right = dimensions[0]*rng.uniform(.9, 1.8, 2)
-            first = self.primitive("box", ((left+right)/2, arm, thickness),
-                                   center+rotation@np.array([(right-left)/2, 0., 0.]),
-                                   rotation, parent, role)
+            arm = float(rng.uniform(0.25, 0.5)) * r
+            thickness = float(rng.uniform(0.25, 0.65)) * r
+            left, right = dimensions[0] * rng.uniform(0.9, 1.8, 2)
+            first = self.primitive(
+                "box",
+                ((left + right) / 2, arm, thickness),
+                center + rotation @ np.array([(right - left) / 2, 0.0, 0.0]),
+                rotation,
+                parent,
+                role,
+            )
             # Clip oblique parallelogram arms against the centre bar's two
             # faces; the three convex pieces have disjoint interiors.
-            angle = 0. if rng.random() < .2 else float(rng.uniform(-.55, .55))
+            angle = 0.0 if rng.random() < 0.2 else float(rng.uniform(-0.55, 0.55))
             direction = np.array([np.sin(angle), np.cos(angle)])
-            side = np.array([np.cos(angle), -np.sin(angle)])*arm
+            side = np.array([np.cos(angle), -np.sin(angle)]) * arm
             for sign in (-1, 1):
-                length = float(dimensions[1]*rng.uniform(1.6, 2.5))
-                d = sign*direction
-                poly = [-side, side, d*length+side, d*length-side]
+                length = float(dimensions[1] * rng.uniform(1.6, 2.5))
+                d = sign * direction
+                poly = [-side, side, d * length + side, d * length - side]
                 clipped = []
-                for a, b in zip(poly, poly[1:]+poly[:1]):
-                    va, vb = sign*a[1]-arm, sign*b[1]-arm
+                for a, b in zip(poly, poly[1:] + poly[:1]):
+                    va, vb = sign * a[1] - arm, sign * b[1] - arm
                     if va >= 0:
                         clipped.append(a)
                     if (va >= 0) != (vb >= 0):
-                        clipped.append(a+(b-a)*va/(va-vb))
+                        clipped.append(a + (b - a) * va / (va - vb))
                 xy = np.asarray(clipped)
-                vertices = np.vstack((np.column_stack((xy, np.full(len(xy), -thickness))),
-                                      np.column_stack((xy, np.full(len(xy), thickness)))))
+                vertices = np.vstack(
+                    (
+                        np.column_stack((xy, np.full(len(xy), -thickness))),
+                        np.column_stack((xy, np.full(len(xy), thickness))),
+                    )
+                )
                 self.convex(vertices, first, role, pos=center, rotation=rotation)
             return self.parts[-1].name
         if shape == "diamond":
-            symmetric = rng.random() < .2
-            positive = np.ones(3) if symmetric else rng.uniform(.7, 1.3, 3)
-            negative = np.ones(3) if symmetric else rng.uniform(.7, 1.3, 3)
-            vertices = np.vstack((np.eye(3)*dimensions*positive, -np.eye(3)*dimensions*negative))
+            symmetric = rng.random() < 0.2
+            positive = np.ones(3) if symmetric else rng.uniform(0.7, 1.3, 3)
+            negative = np.ones(3) if symmetric else rng.uniform(0.7, 1.3, 3)
+            vertices = np.vstack(
+                (np.eye(3) * dimensions * positive, -np.eye(3) * dimensions * negative)
+            )
         elif shape == "plate":
             # Four joined convex strips model a shallow bend in the actual
             # collision geometry as well as its rendered surface.
-            width, extent = dimensions[0]*1.6, dimensions[1]*1.6
-            half_thickness = dimensions[2]*.108
-            bow = 0. if rng.random() < .2 else float(rng.uniform(-.22, .22))*width
+            width, extent = dimensions[0] * 1.6, dimensions[1] * 1.6
+            half_thickness = dimensions[2] * 0.108
+            bow = 0.0 if rng.random() < 0.2 else float(rng.uniform(-0.22, 0.22)) * width
             sections = []
-            for x in np.linspace(-1., 1., 5):
-                y = extent*(.45+.55*np.sqrt(max(0., 1-x*x)))
-                z = bow*x*x
-                sections.append(np.array([[width*x, -y, z-half_thickness],
-                                          [width*x, y, z-half_thickness],
-                                          [width*x, -y, z+half_thickness],
-                                          [width*x, y, z+half_thickness]]))
+            for x in np.linspace(-1.0, 1.0, 5):
+                y = extent * (0.45 + 0.55 * np.sqrt(max(0.0, 1 - x * x)))
+                z = bow * x * x
+                sections.append(
+                    np.array(
+                        [
+                            [width * x, -y, z - half_thickness],
+                            [width * x, y, z - half_thickness],
+                            [width * x, -y, z + half_thickness],
+                            [width * x, y, z + half_thickness],
+                        ]
+                    )
+                )
             names = {}
             for i in (1, 0, 2, 3):
                 part_parent = parent if i == 1 else names[1 if i in (0, 2) else 2]
-                names[i] = self.convex(np.vstack((sections[i], sections[i+1])),
-                                       part_parent, role, pos=center, rotation=rotation)
+                names[i] = self.convex(
+                    np.vstack((sections[i], sections[i + 1])),
+                    part_parent,
+                    role,
+                    pos=center,
+                    rotation=rotation,
+                )
             return names[3]
         else:
             n = 24 if shape == "cylinder" else int(rng.integers(3, 9))
-            angles = np.arange(n)*2*np.pi/n
+            angles = np.arange(n) * 2 * np.pi / n
             # Correlated polygon profile with clipped corners, rather than
             # unrelated random 3D vertices. Convex spans use their true hull.
-            xy = np.column_stack((np.cos(angles), np.sin(angles)))*dimensions[:2]
+            xy = np.column_stack((np.cos(angles), np.sin(angles))) * dimensions[:2]
             if shape == "polyhedron":
-                cut = float(rng.uniform(.05, .4))
-                xy = np.vstack((xy*(1-cut) + np.roll(xy, 1, axis=0)*cut,
-                                xy*(1-cut) + np.roll(xy, -1, axis=0)*cut))
+                cut = float(rng.uniform(0.05, 0.4))
+                xy = np.vstack(
+                    (
+                        xy * (1 - cut) + np.roll(xy, 1, axis=0) * cut,
+                        xy * (1 - cut) + np.roll(xy, -1, axis=0) * cut,
+                    )
+                )
             height = dimensions[2]
             if shape == "plate":
-                height *= .18
+                height *= 0.18
                 xy *= 1.6
-            standard = rng.random() < .2
-            ratio = ((0. if standard else float(rng.uniform(0., .25))) if shape == "pyramid" else
-                     float(rng.uniform(.25, 1.)) if shape in ("frustum", "polyhedron", "prism", "cylinder") else 1.)
+            standard = rng.random() < 0.2
+            ratio = (
+                (0.0 if standard else float(rng.uniform(0.0, 0.25)))
+                if shape == "pyramid"
+                else float(rng.uniform(0.25, 1.0))
+                if shape in ("frustum", "polyhedron", "prism", "cylinder")
+                else 1.0
+            )
             if standard and shape in ("prism", "cylinder"):
-                ratio = 1.
-            offset = np.zeros(2) if standard else dimensions[:2]*rng.uniform(-.25, .25, 2)
+                ratio = 1.0
+            offset = np.zeros(2) if standard else dimensions[:2] * rng.uniform(-0.25, 0.25, 2)
             # A small back section includes the port even for a pointed tip.
-            bottom = np.column_stack((xy, np.full(len(xy), -height*.2)))
-            top = np.column_stack((xy*ratio+offset, np.full(len(xy), height)))
+            bottom = np.column_stack((xy, np.full(len(xy), -height * 0.2)))
+            top = np.column_stack((xy * ratio + offset, np.full(len(xy), height)))
             vertices = np.vstack((bottom, top))
         return self.convex(vertices, parent, role, pos=center, rotation=rotation)
 
@@ -132,59 +180,68 @@ class AssemblyBuilder(ShapeBuilder):
             return
         heads = self.parts[start:]
         direction = basis[:, 2]
+
         def contained(distance):
-            point = (np.asarray(anchor) - direction*distance)[None, :]
+            point = (np.asarray(anchor) - direction * distance)[None, :]
             return any(inside(part, point)[0] for part in heads)
-        low, high = 0., .25
+
+        low, high = 0.0, 0.25
         for _ in range(36):
-            middle = (low + high)*.5
+            middle = (low + high) * 0.5
             if contained(middle):
                 low = middle
             else:
                 high = middle
-        shift = direction*low*.97
+        shift = direction * low * 0.97
         for i in range(start, len(self.parts)):
-            self.parts[i] = replace(self.parts[i], pos=tuple(np.asarray(self.parts[i].pos)+shift))
+            self.parts[i] = replace(self.parts[i], pos=tuple(np.asarray(self.parts[i].pos) + shift))
 
     def route(self, style, radius):
         rng = self.rng
         if style == "direct":
             return np.zeros(3), "mount", np.eye(3), 0
-        length = float(rng.uniform(.045, .18))
+        length = float(rng.uniform(0.045, 0.18))
         if style == "curved":
-            lateral = rng.uniform(-.075, .075, 2)
-            points = bezier(np.array([[0, 0, 0], [0, 0, length*.3],
-                                     [*lateral, length*.7], [*lateral, length]]), 8)
-            parent, basis = self.sweep(points, "mount", radius, taper=rng.uniform(.7, 1.1))
+            lateral = rng.uniform(-0.075, 0.075, 2)
+            points = bezier(
+                np.array(
+                    [[0, 0, 0], [0, 0, length * 0.3], [*lateral, length * 0.7], [*lateral, length]]
+                ),
+                8,
+            )
+            parent, basis = self.sweep(points, "mount", radius, taper=rng.uniform(0.7, 1.1))
             return points[-1], parent, basis, 0
-        count = int(rng.integers(1, min(4, self.cfg.max_segments)+1))
-        lengths = rng.uniform(.035, .075, count)
+        count = int(rng.integers(1, min(4, self.cfg.max_segments) + 1))
+        lengths = rng.uniform(0.035, 0.075, count)
         point = np.zeros(3)
         corners = [point.copy()]
-        direction = np.array([0., 0., 1.])
+        direction = np.array([0.0, 0.0, 1.0])
         for i, distance in enumerate(lengths):
             if i:
                 azimuth = rng.uniform(-np.pi, np.pi)
-                tilt = rng.uniform(.4, 1.15)
-                direction = np.array([np.sin(tilt)*np.cos(azimuth),
-                                      np.sin(tilt)*np.sin(azimuth), np.cos(tilt)])
-            point = point + direction*distance
+                tilt = rng.uniform(0.4, 1.15)
+                direction = np.array(
+                    [np.sin(tilt) * np.cos(azimuth), np.sin(tilt) * np.sin(azimuth), np.cos(tilt)]
+                )
+            point = point + direction * distance
             corners.append(point.copy())
         # Round only a short portion of each corner, retaining the overall
         # route and its changes in direction. Shared rings keep colliders joined.
         points = [corners[0]]
-        for i in range(1, len(corners)-1):
-            before, corner, after = corners[i-1:i+2]
-            fraction = float(rng.uniform(.12, .30))
-            entry = corner + (before-corner)*fraction
-            exit = corner + (after-corner)*fraction
+        for i in range(1, len(corners) - 1):
+            before, corner, after = corners[i - 1 : i + 2]
+            fraction = float(rng.uniform(0.12, 0.30))
+            entry = corner + (before - corner) * fraction
+            exit = corner + (after - corner) * fraction
             points.append(entry)
-            for t in (.25, .5, .75):
-                points.append((1-t)**2*entry + 2*(1-t)*t*corner + t*t*exit)
+            for t in (0.25, 0.5, 0.75):
+                points.append((1 - t) ** 2 * entry + 2 * (1 - t) * t * corner + t * t * exit)
             points.append(exit)
         points.append(corners[-1])
-        parent, basis = self.sweep(np.asarray(points), "mount", radius, taper=1., role="support:segment")
-        return corners[-1], parent, basis, count-1
+        parent, basis = self.sweep(
+            np.asarray(points), "mount", radius, taper=1.0, role="support:segment"
+        )
+        return corners[-1], parent, basis, count - 1
 
 
 def generate_composed(seed: int, cfg: GeneratorConfig) -> Tool:
@@ -192,25 +249,29 @@ def generate_composed(seed: int, cfg: GeneratorConfig) -> Tool:
     for attempt in range(cfg.max_attempts):
         rng = np.random.default_rng(np.random.SeedSequence([seed, attempt, 3]))
         b = AssemblyBuilder(rng, cfg)
-        style = str(rng.choice(["direct", "segmented", "curved"], p=[.2, .6, .2]))
+        style = str(rng.choice(["direct", "segmented", "curved"], p=[0.2, 0.6, 0.2]))
         shape = str(rng.choice(shapes))
-        anchor, parent, basis, bends = b.route(style, float(rng.uniform(.008, .016)))
+        anchor, parent, basis, bends = b.route(style, float(rng.uniform(0.008, 0.016)))
         if shape == "scoop" and style == "direct":
             # Give the bowl a short mounting neck instead of fixing its rim to
             # the middle of the flange.
-            anchor = np.array([0., 0., .025])
-            parent, basis = b.sweep(np.array([[0., 0., 0.], anchor]), parent,
-                                    .009, taper=1., role="support:neck")
+            anchor = np.array([0.0, 0.0, 0.025])
+            parent, basis = b.sweep(
+                np.array([[0.0, 0.0, 0.0], anchor]), parent, 0.009, taper=1.0, role="support:neck"
+            )
             style = "short-neck"
         # Independent terminal orientation: face-on, sideways and tilted crosses
         # are all possible, even on the same support program.
-        rotation = basis@Rotation.random(random_state=rng).as_matrix()
+        rotation = basis @ Rotation.random(random_state=rng).as_matrix()
         if shape == "scoop" and np.dot(rotation[:, 1], basis[:, 2]) < 0:
-            rotation = rotation@Rotation.from_euler('z', np.pi).as_matrix()
+            rotation = rotation @ Rotation.from_euler("z", np.pi).as_matrix()
         b.attach_contact(anchor, parent, basis, rotation, shape)
         tool = Tool(seed, f"{style}:{bends}bends:{shape}", tuple(b.parts), cfg, attempt)
         bb = bounds(tool)
-        if (bb[1, 2] <= cfg.max_reach and bb[0, 2] >= -.023
-                and np.max(bb[1, :2]-bb[0, :2]) <= cfg.max_width):
+        if (
+            bb[1, 2] <= cfg.max_reach
+            and bb[0, 2] >= -0.023
+            and np.max(bb[1, :2] - bb[0, :2]) <= cfg.max_width
+        ):
             return tool
     raise RuntimeError("Could not sample a bounded assembly; relax envelope")
