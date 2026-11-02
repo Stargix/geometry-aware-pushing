@@ -1,0 +1,54 @@
+# Geometry-Conditioned Pushing
+
+Can one robot policy push an object with end-effectors whose shapes it has not seen during training?
+
+This repository currently contains the procedural geometry generator and its tests. The Panda pushing environment and policy training are **not implemented yet**. Generated assets can be used to develop those components.
+
+## Setup
+
+Use Python 3.11 or later in a fresh environment:
+
+```bash
+conda create -n geometry-pushing python=3.11 -y
+conda activate geometry-pushing
+python -m pip install -e '.[dev]'
+python -m pytest
+```
+
+This setup installs CPU MuJoCo and the geometry tools. GPU-parallel mjlab training requires a separate compatible Linux/NVIDIA setup; it is not configured or validated here yet. On Windows, use WSL for that part.
+
+## Generate and inspect tools
+
+```bash
+effector-lab sample --seed 100 --count 12 --points 1024 --out outputs/example
+effector-lab gallery outputs/example
+effector-lab view --design outputs/example/seed_000100/design.json
+```
+
+The gallery uses MuJoCo rendering; headless Linux requires EGL support. The viewer requires a graphical display. The generator refuses to overwrite an existing asset bank. Generated files are ignored by Git.
+
+Each tool includes `design.json`, `tool.xml`, `scene.xml`, `surface.npz` and `validation.json`. The point cloud is expressed in the mounting frame, in metres; local +Z points away from the flange. `tool.xml` contains a single rigid body with compound collision geometry. Seeds are reproducible for a given code version and configuration; save the generated designs and commit hash for experiments.
+
+The default `composed` generator samples independently parameterized supports and contact shapes. The source also retains earlier generator modes because shared exports and regression tests depend on them; they are not the proposed training distribution.
+
+## Scope and next steps
+
+Start with a Panda, one disk, one fixed low-level controller and pushing toward a goal. Integrate generated tools, establish a single-tool RL baseline, then train across multiple tools. Evaluate held-out geometries and compare against a policy without geometry input. Choose train/test splits before training; a new random seed alone does not establish out-of-distribution generalization.
+
+Geometry validation checks compilation and structural properties, not reachability, pushing feasibility or learning. Compound collision pieces can overlap at joints, so computed mass and inertia are approximate. Varying tool assets across parallel mjlab environments remains to be implemented and benchmarked.
+
+## Working together
+
+- `main` holds reviewed, reproducible milestones; `dev` is the integration branch.
+- Create a short-lived branch from `dev`, e.g. `feature/pushing-env` or `experiment/geometry-encoder`.
+- Open a pull request into `dev`; include what changed, how to reproduce it and relevant checks. Another member reviews before merging.
+- Keep experiment settings, seeds, code revision and results together outside Git; do not commit checkpoints, datasets or generated assets.
+- Run `python -m pytest` before requesting a review. Agree on experiment splits and metrics before comparing results.
+
+## Layout
+
+- `src/effector_geometry/`: geometry generation, export, inspection and validation.
+- `tests/`: existing geometry regression tests.
+- `outputs/`: local generated assets, not tracked.
+
+The immediate research task is environment integration, not an already trained policy. Add new components when their interfaces and implementation are ready.
