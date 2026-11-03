@@ -2,6 +2,10 @@
 
 Can one robot policy push an object with end-effectors whose shapes it has not seen during training?
 
+![Concept scenes showing different end-effectors and target paths](assets/pushing-concept.png)
+
+*Concept visualization rendered in MuJoCo; these are not policy rollouts.*
+
 This repository currently contains the procedural geometry generator and its tests. The Panda pushing environment and policy training are **not implemented yet**. Generated assets can be used to develop those components.
 
 ## Setup
