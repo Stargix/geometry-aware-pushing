@@ -15,7 +15,11 @@ python -m pip install -e '.[dev]'
 python -m pytest
 ```
 
-This setup installs CPU MuJoCo and the geometry tools. GPU-parallel mjlab training requires a separate compatible Linux/NVIDIA setup; it is not configured or validated here yet. On Windows, use WSL for that part.
+This setup installs CPU MuJoCo and the geometry tools. For GPU work, use an
+existing mjlab environment on Linux or WSL and install this project in that
+environment with `python -m pip install -e .`. A single-tool parallel smoke
+test has been checked with Python 3.12, mjlab 1.6.0, MuJoCo 3.11.0 and
+MuJoCo Warp 3.11.0. A fresh mjlab installation is not yet specified or tested.
 
 MuJoCo and trimesh are pinned to the versions verified with the geometry tests.
 The current test suite detected a connectivity discrepancy with MuJoCo 3.17 and
@@ -72,13 +76,6 @@ not test multiple tool shapes, pushing, contact fidelity, or training. On the
 tested mjlab installation, MuJoCo Warp warns that some cylinder-cylinder and
 cylinder-mesh collision pairs generate at most one contact point. This must be
 investigated against native MuJoCo before interpreting pushing results.
-
-`python scripts/check_reachability.py --panda-xml /path/to/panda_nohand.xml`
-tries a handful of sampled tool surface points at one disk contact target using
-static inverse kinematics, then reports the best position error and unwanted
-penetrations. It does not validate collision-free motion, stable contact, or an
-actual push; failure to find a candidate is not proof of unreachability. This is
-an exploratory diagnostic, not a feasibility filter.
 
 Saved designs from earlier versions of the composed generator can be loaded,
 but their configuration is migrated and the resulting digest may differ. Keep
