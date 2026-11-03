@@ -50,6 +50,29 @@ Start with a Panda, one disk, one fixed low-level controller and pushing toward 
 
 Geometry validation checks compilation and structural properties, not reachability, pushing feasibility or learning. Compound collision pieces can overlap at joints, so computed mass and inertia are approximate. Varying tool assets across parallel mjlab environments remains to be implemented and benchmarked.
 
+## Panda integration and profiling
+
+`effector_geometry.panda.panda_model(panda_xml, tool)` builds a MuJoCo scene
+with a generated tool mounted on the Panda no-hand attachment and a free disk.
+Pass the path to `panda_nohand.xml` from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/main/franka_emika_panda); the Panda meshes are
+not bundled. This creates a scene, not a pushing task or a controller. The Panda
+home keyframe is removed because the disk adds a free joint; initialize robot
+joint positions and controls explicitly before any dynamic experiment.
+
+Measure geometry generation and surface sampling in the geometry environment:
+
+```bash
+python scripts/benchmark_geometry.py --count 12 --points 1024
+```
+
+For an mjlab installation, install this package in that environment and run
+`python scripts/check_mjlab.py --panda-xml /path/to/panda_nohand.xml`. The smoke
+test uses the same tool in every world and checks only finite positions. It does
+not test multiple tool shapes, pushing, contact fidelity, or training. On the
+tested mjlab installation, MuJoCo Warp warns that some cylinder-cylinder and
+cylinder-mesh collision pairs generate at most one contact point. This must be
+investigated against native MuJoCo before interpreting pushing results.
+
 Saved designs from earlier versions of the composed generator can be loaded,
 but their configuration is migrated and the resulting digest may differ. Keep
 the original files and manifest when reproducing an older asset bank.
@@ -61,7 +84,7 @@ the original files and manifest when reproducing an older asset bank.
 - Open a pull request into `dev`; include what changed, how to reproduce it and relevant checks. Another member reviews before merging.
 - Keep experiment settings, seeds, code revision and results together outside Git; do not commit checkpoints, datasets or generated assets.
 - Run `python -m pytest` before requesting a review. Agree on experiment splits and metrics before comparing results.
-- Run `ruff check src tests` and `ruff format --check src tests` before requesting a review.
+- Run `ruff check src tests scripts` and `ruff format --check src tests scripts` before requesting a review.
 
 For the first experiment, agree on a common observation frame for robot state,
 object state, goal and tool points. Keep the generated `design.json` and
