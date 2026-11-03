@@ -47,7 +47,7 @@ def test_inspection_scene_compiles_with_same_rigid_geometry(seed):
     "config",
     [
         GeneratorConfig(heads=()),
-        GeneratorConfig(segment_length=(-1, 2)),
+        GeneratorConfig(head_radius=(-1, 2)),
         GeneratorConfig(density=float("nan")),
     ],
 )

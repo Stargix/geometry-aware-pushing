@@ -13,7 +13,7 @@ import numpy as np
 from .generator import generate
 from .geometry import sample_surface
 from .mjcf import inspection_xml, tool_xml
-from .model import COMPOSED_SHAPES, SHAPES, GeneratorConfig, Tool
+from .model import COMPOSED_SHAPES, GeneratorConfig, Tool
 
 
 def sample(args):
@@ -21,8 +21,10 @@ def sample(args):
 
     if args.count <= 0:
         raise ValueError("count must be positive")
+    if args.points <= 0 or args.seed < 0:
+        raise ValueError("points must be positive and seed must be non-negative")
     cfg = GeneratorConfig(
-        heads=tuple(args.heads or SHAPES),
+        heads=tuple(args.heads or COMPOSED_SHAPES),
         max_segments=args.max_segments,
     )
     out = args.out.resolve()

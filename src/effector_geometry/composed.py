@@ -13,7 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .geometry import bounds, inside, quaternion
-from .model import COMPOSED_SHAPES, SHAPES, GeneratorConfig, Part, Tool
+from .model import GeneratorConfig, Part, Tool
 from .shaped import ShapeBuilder, bezier
 
 
@@ -147,9 +147,6 @@ class AssemblyBuilder(ShapeBuilder):
                     )
                 )
             height = dimensions[2]
-            if shape == "plate":
-                height *= 0.18
-                xy *= 1.6
             standard = rng.random() < 0.2
             ratio = (
                 (0.0 if standard else float(rng.uniform(0.0, 0.25)))
@@ -169,10 +166,6 @@ class AssemblyBuilder(ShapeBuilder):
 
     def attach_contact(self, anchor, parent, basis, rotation, shape):
         """Move the terminal along the support axis until its surface meets the port."""
-        # The final joint used to protrude into small heads and scoop interiors.
-        if self.parts[-1].name == parent and self.parts[-1].role == "support:joint":
-            parent = self.parts[-1].parent
-            self.parts.pop()
         start = len(self.parts)
         self.contact(anchor, parent, rotation, shape)
         if shape == "scoop":
@@ -245,7 +238,7 @@ class AssemblyBuilder(ShapeBuilder):
 
 
 def generate_composed(seed: int, cfg: GeneratorConfig) -> Tool:
-    shapes = COMPOSED_SHAPES if cfg.heads == SHAPES else cfg.heads
+    shapes = cfg.heads
     for attempt in range(cfg.max_attempts):
         rng = np.random.default_rng(np.random.SeedSequence([seed, attempt, 3]))
         b = AssemblyBuilder(rng, cfg)
@@ -273,5 +266,15 @@ def generate_composed(seed: int, cfg: GeneratorConfig) -> Tool:
             and bb[0, 2] >= -0.023
             and np.max(bb[1, :2] - bb[0, :2]) <= cfg.max_width
         ):
+            # Bounds alone do not guarantee that compound pieces are connected.
+            # Reject disconnected assemblies and resample with the next attempt.
+            from .validation import validate
+
+            try:
+                validate(tool, steps=0)
+            except ValueError as error:
+                if not str(error).startswith("Disconnected component"):
+                    raise
+                continue
             return tool
     raise RuntimeError("Could not sample a bounded assembly; relax envelope")

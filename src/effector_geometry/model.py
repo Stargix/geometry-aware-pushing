@@ -15,32 +15,27 @@ COMPOSED_SHAPES = SHAPES + ("cross", "diamond", "cylinder", "plate", "scoop")
 
 @dataclass(frozen=True)
 class GeneratorConfig:
-    heads: tuple[str, ...] = SHAPES
+    heads: tuple[str, ...] = COMPOSED_SHAPES
     max_segments: int = 4
-    segment_length: tuple[float, float] = (0.045, 0.105)
-    shaft_radius: tuple[float, float] = (0.007, 0.012)
     head_radius: tuple[float, float] = (0.018, 0.043)
     max_reach: float = 0.44
     max_width: float = 0.34
     density: float = 650.0
     max_attempts: int = 80
-    curve_segments: int = 12
     shell_thickness: float = 0.003
 
     def validate(self) -> None:
-        if not 5 <= self.curve_segments <= 24:
-            raise ValueError("curve_segments must be 5..24")
         if not 0.001 <= self.shell_thickness <= 0.008:
             raise ValueError("shell_thickness must be 1..8 mm")
         allowed = COMPOSED_SHAPES
         if not self.heads or set(self.heads) - set(allowed):
             raise ValueError(f"heads must be a nonempty subset of {allowed}")
-        for name in ("segment_length", "shaft_radius", "head_radius"):
+        for name in ("head_radius",):
             lo, hi = getattr(self, name)
             if not (np.isfinite([lo, hi]).all() and 0 < lo <= hi):
                 raise ValueError(f"Invalid range {name}")
-        if not 1 <= self.max_segments <= 10:
-            raise ValueError("max_segments must be 1..10")
+        if not 1 <= self.max_segments <= 4:
+            raise ValueError("max_segments must be 1..4")
         if not np.isfinite([self.max_reach, self.max_width, self.density]).all():
             raise ValueError("Bounds and density must be finite")
         if min(self.max_reach, self.max_width, self.density, self.max_attempts) <= 0:
@@ -91,9 +86,19 @@ class Tool:
         cfg = dict(d.pop("config"))
         if cfg.get("mode", "composed") != "composed" or cfg.get("family", "mixed") != "mixed":
             raise ValueError("Legacy generator designs are not supported")
-        for old_field in ("mode", "family", "topology", "max_branches"):
+        if "mode" in cfg and cfg.get("heads") == list(SHAPES):
+            cfg["heads"] = list(COMPOSED_SHAPES)
+        for old_field in (
+            "mode",
+            "family",
+            "topology",
+            "max_branches",
+            "segment_length",
+            "shaft_radius",
+            "curve_segments",
+        ):
             cfg.pop(old_field, None)
-        for key in ("heads", "segment_length", "shaft_radius", "head_radius"):
+        for key in ("heads", "head_radius"):
             cfg[key] = tuple(cfg[key])
         parts = []
         for p in d.pop("parts"):

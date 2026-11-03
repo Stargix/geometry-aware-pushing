@@ -35,6 +35,12 @@ The gallery uses MuJoCo rendering; headless Linux requires EGL support. The view
 
 Each tool includes `design.json`, `tool.xml`, `scene.xml`, `surface.npz` and `validation.json`. The point cloud is expressed in the mounting frame, in metres; local +Z points away from the flange. `tool.xml` contains a single rigid body with compound collision geometry. Seeds are reproducible for a given code version and configuration; save the generated designs and commit hash for experiments.
 
+`surface.npz` contains `points`, `normals`, and `part_ids`. The IDs index the
+ordered design parts excluding the mount, not MuJoCo geometry IDs. Surfaces are
+tessellated approximations. Generation rejects disconnected components and can
+resample; this requires compiling a MuJoCo model and has not been benchmarked
+for large asset banks. Changes to the generator may change designs for a seed.
+
 The generator samples independently parameterized supports and contact shapes.
 Designs made with the older `legacy` or `coherent` generators are not supported.
 
@@ -43,6 +49,10 @@ Designs made with the older `legacy` or `coherent` generators are not supported.
 Start with a Panda, one disk, one fixed low-level controller and pushing toward a goal. Integrate generated tools, establish a single-tool RL baseline, then train across multiple tools. Evaluate held-out geometries and compare against a policy without geometry input. Choose train/test splits before training; a new random seed alone does not establish out-of-distribution generalization.
 
 Geometry validation checks compilation and structural properties, not reachability, pushing feasibility or learning. Compound collision pieces can overlap at joints, so computed mass and inertia are approximate. Varying tool assets across parallel mjlab environments remains to be implemented and benchmarked.
+
+Saved designs from earlier versions of the composed generator can be loaded,
+but their configuration is migrated and the resulting digest may differ. Keep
+the original files and manifest when reproducing an older asset bank.
 
 ## Working together
 

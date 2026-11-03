@@ -5,7 +5,7 @@ import pytest
 
 from effector_geometry import GeneratorConfig, Tool, generate
 from effector_geometry.geometry import inside, matrix
-from effector_geometry.model import COMPOSED_SHAPES
+from effector_geometry.model import COMPOSED_SHAPES, SHAPES
 from effector_geometry.validation import validate
 
 
@@ -29,6 +29,23 @@ def test_support_and_terminal_distribution_is_not_fixed_to_utensils(tmp_path):
         path = tmp_path / f"{tool.seed}.json"
         tool.save(path)
         assert Tool.load(path).digest == tool.digest == generate(tool.seed).digest
+
+
+def test_explicit_shape_subset_does_not_include_other_shapes(tmp_path):
+    cfg = GeneratorConfig(heads=SHAPES)
+    for seed in range(20):
+        tool = generate(seed, cfg)
+        assert tool.topology.split(":")[-1] in SHAPES
+    path = tmp_path / "subset.json"
+    tool.save(path)
+    assert Tool.load(path).config.heads == SHAPES
+
+
+@pytest.mark.parametrize("seed", [25, 55, 56])
+def test_resamples_when_terminal_is_disconnected(seed):
+    tool = generate(seed)
+    assert tool.attempt > 0
+    assert validate(tool)["max_parent_gap_m"] <= 2e-5
 
 
 def test_cross_has_real_open_corners_instead_of_a_whole_head_hull():
