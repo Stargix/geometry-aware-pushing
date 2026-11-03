@@ -2,6 +2,15 @@
 
 Can one robot policy push an object with end-effectors whose shapes it has not seen during training?
 
+<table>
+  <tr>
+    <td><img src="assets/panda-scene.png" alt="Panda robot pushing a disk along a target path" width="400"></td>
+    <td><img src="assets/end-effector-examples.png" alt="Examples of procedurally generated end-effectors" width="400"></td>
+  </tr>
+</table>
+
+*Concept visualization rendered in MuJoCo; these are not policy rollouts.*
+
 This repository currently contains the procedural geometry generator and its tests. The Panda pushing environment and policy training are **not implemented yet**. Generated assets can be used to develop those components.
 
 ## Setup
