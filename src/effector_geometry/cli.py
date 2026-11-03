@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -20,15 +21,9 @@ def sample(args):
 
     if args.count <= 0:
         raise ValueError("count must be positive")
-    if args.mode == "coherent" and args.heads and args.family != "curved":
-        raise ValueError("--heads applies to --family curved (or --mode legacy)")
     cfg = GeneratorConfig(
-        mode=args.mode,
-        family=args.family,
-        topology=args.topology,
         heads=tuple(args.heads or SHAPES),
         max_segments=args.max_segments,
-        max_branches=args.max_branches,
     )
     out = args.out.resolve()
     # Refuse to overwrite an existing asset bank, including changed configurations.
@@ -79,11 +74,6 @@ def main():
     p = sub.add_parser("sample", help="Export a new seeded bank; refuses overwrites")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--count", type=int, default=12)
-    p.add_argument("--mode", choices=("composed", "coherent", "legacy"), default="composed")
-    p.add_argument(
-        "--family", choices=("mixed", "curved", "spoon", "fork", "paddle"), default="mixed"
-    )
-    p.add_argument("--topology", choices=("mixed", "chain", "fork", "tree"), default="mixed")
     p.add_argument(
         "--heads",
         choices=COMPOSED_SHAPES,
@@ -91,7 +81,6 @@ def main():
         help="Terminal geometry; composed mode combines it with independently sampled supports",
     )
     p.add_argument("--max-segments", type=int, default=4)
-    p.add_argument("--max-branches", type=int, default=4)
     p.add_argument("--points", type=int, default=1024)
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("gallery", help="Render an exported bank using MuJoCo")
@@ -105,7 +94,8 @@ def main():
     if args.command == "sample":
         sample(args)
     elif args.command == "gallery":
-        os.environ.setdefault("MUJOCO_GL", "egl")
+        if sys.platform.startswith("linux"):
+            os.environ.setdefault("MUJOCO_GL", "egl")
         from .preview import gallery
 
         if args.columns <= 0:

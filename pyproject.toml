@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "geometry-conditioned-pushing"
+name = "geometry-aware-pushing"
 version = "0.1.0"
 description = "Procedural end-effector geometry for robot pushing research."
 requires-python = ">=3.11"
@@ -13,7 +13,7 @@ dependencies = ["numpy>=1.26", "scipy>=1.11", "trimesh==4.12.2", "mujoco==3.11.0
 dev = ["pytest>=8", "ruff>=0.9"]
 
 [project.scripts]
-effector-lab = "effector_geometry.cli:main"
+geometry-pushing = "effector_geometry.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,4 +1,4 @@
-# Geometry-Conditioned Pushing
+# Geometry-Aware Pushing
 
 Can one robot policy push an object with end-effectors whose shapes it has not seen during training?
 
@@ -26,16 +26,16 @@ research environment yet.
 ## Generate and inspect tools
 
 ```bash
-effector-lab sample --seed 100 --count 12 --points 1024 --out outputs/example
-effector-lab gallery outputs/example
-effector-lab view --design outputs/example/seed_000100/design.json
+geometry-pushing sample --seed 100 --count 12 --points 1024 --out outputs/example
+geometry-pushing gallery outputs/example
+geometry-pushing view --design outputs/example/seed_000100/design.json
 ```
 
 The gallery uses MuJoCo rendering; headless Linux requires EGL support. The viewer requires a graphical display. The generator refuses to overwrite an existing asset bank. Generated files are ignored by Git.
 
 Each tool includes `design.json`, `tool.xml`, `scene.xml`, `surface.npz` and `validation.json`. The point cloud is expressed in the mounting frame, in metres; local +Z points away from the flange. `tool.xml` contains a single rigid body with compound collision geometry. Seeds are reproducible for a given code version and configuration; save the generated designs and commit hash for experiments.
 
-The default `composed` generator samples independently parameterized supports and contact shapes. The source also retains earlier generator modes because shared exports and regression tests depend on them; they are not the proposed training distribution.
+The generator samples independently parameterized supports and contact shapes. The source also retains earlier generator modes for compatibility and regression tests; the command-line interface exposes only the current distribution.
 
 ## Scope and next steps
 
