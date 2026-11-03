@@ -6,23 +6,17 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 
-Topology = Literal["mixed", "chain", "fork", "tree"]
 SHAPES = ("sphere", "ellipsoid", "box", "pyramid", "frustum", "polyhedron", "prism")
 COMPOSED_SHAPES = SHAPES + ("cross", "diamond", "cylinder", "plate", "scoop")
 
 
 @dataclass(frozen=True)
 class GeneratorConfig:
-    mode: Literal["composed", "coherent", "legacy"] = "composed"
-    family: Literal["mixed", "curved", "spoon", "fork", "paddle"] = "mixed"
-    topology: Topology = "mixed"
     heads: tuple[str, ...] = SHAPES
     max_segments: int = 4
-    max_branches: int = 4
     segment_length: tuple[float, float] = (0.045, 0.105)
     shaft_radius: tuple[float, float] = (0.007, 0.012)
     head_radius: tuple[float, float] = (0.018, 0.043)
@@ -34,25 +28,19 @@ class GeneratorConfig:
     shell_thickness: float = 0.003
 
     def validate(self) -> None:
-        if self.mode not in ("composed", "coherent", "legacy"):
-            raise ValueError("mode must be composed, coherent or legacy")
-        if self.family not in ("mixed", "curved", "spoon", "fork", "paddle"):
-            raise ValueError("Unknown shape family")
         if not 5 <= self.curve_segments <= 24:
             raise ValueError("curve_segments must be 5..24")
         if not 0.001 <= self.shell_thickness <= 0.008:
             raise ValueError("shell_thickness must be 1..8 mm")
-        if self.topology not in ("mixed", "chain", "fork", "tree"):
-            raise ValueError(f"Unknown topology: {self.topology}")
-        allowed = COMPOSED_SHAPES if self.mode == "composed" else SHAPES
+        allowed = COMPOSED_SHAPES
         if not self.heads or set(self.heads) - set(allowed):
             raise ValueError(f"heads must be a nonempty subset of {allowed}")
         for name in ("segment_length", "shaft_radius", "head_radius"):
             lo, hi = getattr(self, name)
             if not (np.isfinite([lo, hi]).all() and 0 < lo <= hi):
                 raise ValueError(f"Invalid range {name}")
-        if not 1 <= self.max_segments <= 10 or not 2 <= self.max_branches <= 6:
-            raise ValueError("max_segments must be 1..10; max_branches must be 2..6")
+        if not 1 <= self.max_segments <= 10:
+            raise ValueError("max_segments must be 1..10")
         if not np.isfinite([self.max_reach, self.max_width, self.density]).all():
             raise ValueError("Bounds and density must be finite")
         if min(self.max_reach, self.max_width, self.density, self.max_attempts) <= 0:
@@ -101,8 +89,10 @@ class Tool:
         if d.get("schema_version") not in (1, 2):
             raise ValueError("Unsupported tool schema")
         cfg = dict(d.pop("config"))
-        if d["schema_version"] == 1:
-            cfg.setdefault("mode", "legacy")
+        if cfg.get("mode", "composed") != "composed" or cfg.get("family", "mixed") != "mixed":
+            raise ValueError("Legacy generator designs are not supported")
+        for old_field in ("mode", "family", "topology", "max_branches"):
+            cfg.pop(old_field, None)
         for key in ("heads", "segment_length", "shaft_radius", "head_radius"):
             cfg[key] = tuple(cfg[key])
         parts = []

@@ -35,7 +35,8 @@ The gallery uses MuJoCo rendering; headless Linux requires EGL support. The view
 
 Each tool includes `design.json`, `tool.xml`, `scene.xml`, `surface.npz` and `validation.json`. The point cloud is expressed in the mounting frame, in metres; local +Z points away from the flange. `tool.xml` contains a single rigid body with compound collision geometry. Seeds are reproducible for a given code version and configuration; save the generated designs and commit hash for experiments.
 
-The generator samples independently parameterized supports and contact shapes. The source also retains earlier generator modes for compatibility and regression tests; the command-line interface exposes only the current distribution.
+The generator samples independently parameterized supports and contact shapes.
+Designs made with the older `legacy` or `coherent` generators are not supported.
 
 ## Scope and next steps
 

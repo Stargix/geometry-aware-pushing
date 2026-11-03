@@ -1,4 +1,4 @@
-"""Correlated shape recipes: smooth supports, aligned tines and open spoon shells.
+"""Geometry helpers for swept supports and open spoon shells.
 
 Every swept span and spoon shell triangle is a small convex collider. The same
 pieces are rendered: no visual-only concavity or hidden whole-tool convex hull.
@@ -12,9 +12,8 @@ from collections import deque
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .generator import _Builder
-from .geometry import bounds, quaternion
-from .model import GeneratorConfig, Part, Tool
+from .geometry import quaternion
+from .model import GeneratorConfig, Part
 
 
 def bezier(control: np.ndarray, steps: int) -> np.ndarray:
@@ -51,7 +50,22 @@ def transported_frames(points: np.ndarray) -> list[np.ndarray]:
     return frames
 
 
-class ShapeBuilder(_Builder):
+class ShapeBuilder:
+    def __init__(self, rng: np.random.Generator, config: GeneratorConfig):
+        self.rng, self.cfg = rng, config
+        self.parts = [
+            Part(
+                "mount",
+                None,
+                "mount",
+                "cylinder",
+                (0.0, 0.0, -0.009),
+                (1.0, 0.0, 0.0, 0.0),
+                (0.025, 0.009),
+                density=700.0,
+            )
+        ]
+
     def convex(
         self, vertices: np.ndarray, parent: str, role: str, *, pos=None, rotation=None
     ) -> str:
@@ -95,27 +109,6 @@ class ShapeBuilder(_Builder):
         for a, b in itertools.pairwise(rings):
             parent = self.convex(np.vstack((a, b)), parent, role)
         return parent, frames[-1]
-
-    def support(self, *, radius: float, length: float, style: str = "curved"):
-        lateral = self.rng.uniform(-0.055, 0.055, 2)
-        if style == "straight":
-            points = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, length]])
-        elif style == "angled":
-            # Start at the mounting face, then bend toward an off-axis contact.
-            offset = self.rng.uniform(-0.08, 0.08, 2)
-            points = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, length * 0.3], [*offset, length]])
-        else:
-            control = np.array(
-                [
-                    [0.0, 0.0, 0.0],
-                    [0.0, 0.0, length * 0.33],
-                    [lateral[0] * 0.55, lateral[1] * 0.35, length * 0.70],
-                    [lateral[0], lateral[1], length],
-                ]
-            )
-            points = bezier(control, self.cfg.curve_segments)
-        parent, rotation = self.sweep(points, "mount", radius)
-        return points[-1], parent, rotation
 
     def spoon(
         self,
@@ -181,99 +174,3 @@ class ShapeBuilder(_Builder):
                 if neighbor not in visited:
                     visited.add(neighbor)
                     queue.append((neighbor, name))
-
-    def paddle(self, anchor, parent, rotation):
-        width = self.rng.uniform(0.025, 0.040)
-        length = self.rng.uniform(0.060, 0.095)
-        thickness = self.rng.uniform(0.003, 0.006)
-        # Narrow neck -> broad rounded paddle outline. Curved profile, finite wall.
-        theta = -np.pi / 2 + np.linspace(0, 2 * np.pi, 14, endpoint=False)
-        x = width * np.cos(theta)
-        z = length * 0.5 * (1 + np.sin(theta))
-        y = -0.007 * (z / length) ** 2
-        outline = np.column_stack((x, y, z))
-        vertices = np.vstack((outline, outline + [0.0, thickness, 0.0]))
-        self.convex(vertices, parent, "head:paddle", pos=anchor, rotation=rotation)
-
-    def fork(self, anchor, parent, rotation, radius):
-        n = int(self.rng.integers(2, min(4, self.cfg.max_branches) + 1))
-        spacing = float(self.rng.uniform(0.018, 0.027))
-        span = spacing * (n - 1)
-        # Curved crossbar, aligned to the support's transported frame.
-        x = np.linspace(-span / 2, span / 2, 9)
-        local = np.column_stack((x, -0.005 * (x / (span / 2)) ** 2, np.full(9, 0.008)))
-        neck = np.array(
-            [[-0.007, -0.005, 0], [0.007, -0.005, 0], [-0.007, 0.005, 0], [0.007, 0.005, 0]]
-        )
-        connector = self.convex(
-            np.vstack(
-                (
-                    local @ rotation.T + anchor,
-                    (local + [0, 0.010, -0.008]) @ rotation.T + anchor,
-                    neck @ rotation.T + anchor,
-                )
-            ),
-            parent,
-            "support:fork_carrier",
-        )
-        common_length = float(self.rng.uniform(0.065, 0.095))
-        for offset in np.linspace(-span / 2, span / 2, n):
-            length = common_length * float(self.rng.uniform(0.92, 1.08))
-            start = np.array([offset, -0.005 * (offset / (span / 2)) ** 2, 0.008])
-            control = np.array(
-                [
-                    start,
-                    start + [0, -0.005, length * 0.33],
-                    start + [0, -0.014, length * 0.70],
-                    start + [0, -0.014, length],
-                ]
-            )
-            pts = bezier(control, 7) @ rotation.T + anchor
-            self.sweep(
-                pts,
-                connector,
-                min(radius * 0.65, spacing * 0.20),
-                taper=0.45,
-                aspect=0.75,
-                role="head:fork",
-            )
-
-
-def generate_coherent(seed: int, cfg: GeneratorConfig) -> Tool:
-    for attempt in range(cfg.max_attempts):
-        rng = np.random.default_rng(np.random.SeedSequence([seed, attempt, 2]))
-        family = (
-            str(rng.choice(["curved", "spoon", "fork", "paddle"]))
-            if cfg.family == "mixed"
-            else cfg.family
-        )
-        b = ShapeBuilder(rng, cfg)
-        radius = float(rng.uniform(0.009, 0.020))
-        style = str(rng.choice(["straight", "angled", "curved"]))
-        length = float(rng.uniform(0.025, 0.16))
-        anchor, parent, rotation = b.support(radius=radius, length=length, style=style)
-        rotation = (
-            rotation
-            @ Rotation.from_euler(
-                "xyz", rng.uniform([-0.6, -0.6, -np.pi], [0.6, 0.6, np.pi])
-            ).as_matrix()
-        )
-        if family == "spoon":
-            b.spoon(anchor, parent, rotation)
-        elif family == "fork":
-            b.fork(anchor, parent, rotation, radius)
-        elif family == "paddle":
-            b.paddle(anchor, parent, rotation)
-        else:
-            # Reuse the tested end-primitive constructor, with a bounded ratio
-            # between support radius and head radius instead of independent scales.
-            b.head(anchor, parent, rotation[:, 2])
-        tool = Tool(seed, family, tuple(b.parts), cfg, attempt)
-        bb = bounds(tool)
-        if (
-            bb[1, 2] <= cfg.max_reach
-            and bb[0, 2] >= -0.023
-            and np.max(bb[1, :2] - bb[0, :2]) <= cfg.max_width
-        ):
-            return tool
-    raise RuntimeError("Could not generate a bounded coherent tool; relax envelope")
