@@ -5,6 +5,7 @@ import pytest
 
 from effector_geometry import generate
 from effector_geometry.panda import panda_model
+from effector_geometry.reachability import find_contact_pose
 
 
 def test_tool_is_mounted_to_attachment_and_disk_is_free(tmp_path):
@@ -28,3 +29,9 @@ def test_missing_attachment_is_rejected(tmp_path):
     model_file.write_text("<mujoco><compiler/><worldbody/></mujoco>", encoding="utf-8")
     with pytest.raises(ValueError, match="attachment"):
         panda_model(model_file, generate(1))
+
+
+def test_reachability_rejects_non_panda_model():
+    model = mujoco.MjModel.from_xml_string("<mujoco><worldbody/></mujoco>")
+    with pytest.raises(ValueError, match="Panda"):
+        find_contact_pose(model, generate(1))

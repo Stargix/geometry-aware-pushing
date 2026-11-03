@@ -73,6 +73,13 @@ tested mjlab installation, MuJoCo Warp warns that some cylinder-cylinder and
 cylinder-mesh collision pairs generate at most one contact point. This must be
 investigated against native MuJoCo before interpreting pushing results.
 
+`python scripts/check_reachability.py --panda-xml /path/to/panda_nohand.xml`
+tries a handful of sampled tool surface points at one disk contact target using
+static inverse kinematics, then reports the best position error and unwanted
+penetrations. It does not validate collision-free motion, stable contact, or an
+actual push; failure to find a candidate is not proof of unreachability. This is
+an exploratory diagnostic, not a feasibility filter.
+
 Saved designs from earlier versions of the composed generator can be loaded,
 but their configuration is migrated and the resulting digest may differ. Keep
 the original files and manifest when reproducing an older asset bank.
