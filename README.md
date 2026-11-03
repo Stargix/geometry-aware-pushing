@@ -2,7 +2,9 @@
 
 Can one robot policy push an object with end-effectors whose shapes it has not seen during training?
 
-![Concept scenes showing different end-effectors and target paths](assets/pushing-concept.png)
+![Panda robot pushing a disk along a target path](assets/panda-scene.png)
+
+![Examples of procedurally generated end-effectors](assets/end-effector-examples.png)
 
 *Concept visualization rendered in MuJoCo; these are not policy rollouts.*
 
