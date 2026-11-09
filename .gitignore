@@ -12,3 +12,4 @@ results/
 checkpoints/
 wandb/
 .DS_Store
+MUJOCO_LOG.TXT

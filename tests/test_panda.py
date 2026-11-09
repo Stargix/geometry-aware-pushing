@@ -4,6 +4,7 @@ import mujoco
 import pytest
 
 from effector_geometry import generate
+from effector_geometry.mjlab_scene import disk_spec, panda_spec
 from effector_geometry.panda import panda_model
 
 
@@ -28,3 +29,20 @@ def test_missing_attachment_is_rejected(tmp_path):
     model_file.write_text("<mujoco><compiler/><worldbody/></mujoco>", encoding="utf-8")
     with pytest.raises(ValueError, match="attachment"):
         panda_model(model_file, generate(1))
+
+
+def test_mjlab_entities_keep_tool_and_separate_disk(tmp_path):
+    model_file = tmp_path / "panda.xml"
+    model_file.write_text(
+        '<mujoco><compiler/><worldbody><body name="attachment"/></worldbody></mujoco>',
+        encoding="utf-8",
+    )
+    robot = panda_spec(model_file, generate(15)).compile()
+    disk = disk_spec().compile()
+    assert mujoco.mj_name2id(robot, mujoco.mjtObj.mjOBJ_SITE, "tool_mount") >= 0
+    assert mujoco.mj_name2id(robot, mujoco.mjtObj.mjOBJ_BODY, "disk") == -1
+    assert mujoco.mj_name2id(robot, mujoco.mjtObj.mjOBJ_GEOM, "floor") == -1
+    joint = mujoco.mj_name2id(disk, mujoco.mjtObj.mjOBJ_JOINT, "disk_free")
+    geom = mujoco.mj_name2id(disk, mujoco.mjtObj.mjOBJ_GEOM, "disk_geom")
+    assert disk.jnt_type[joint] == mujoco.mjtJoint.mjJNT_FREE
+    assert disk.geom_size[geom, :2] == pytest.approx((0.03, 0.015))

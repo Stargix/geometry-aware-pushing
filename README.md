@@ -11,7 +11,7 @@ Can one robot policy push an object with end-effectors whose shapes it has not s
 
 *Concept visualization rendered in MuJoCo; these are not policy rollouts.*
 
-This repository currently contains the procedural geometry generator and its tests. The Panda pushing environment and policy training are **not implemented yet**. Generated assets can be used to develop those components.
+This repository contains the procedural geometry generator and an experimental single-tool Panda pushing baseline. Multi-tool training and geometry-conditioned policies are not implemented yet.
 
 ## Setup
 
@@ -86,6 +86,60 @@ tested mjlab installation, MuJoCo Warp warns that some cylinder-cylinder and
 cylinder-mesh collision pairs generate at most one contact point. This must be
 investigated against native MuJoCo before interpreting pushing results.
 
+For development of an mjlab task, `effector_geometry.mjlab_scene` also provides
+separate Panda and disk specifications. Run `scripts/check_mjlab_entities.py`
+with the same `--panda-xml` argument to step them as separate entities. This is
+an initialization smoke test, not a pushing task or an RL environment.
+
+## Single-tool baseline
+
+The baseline uses mjlab 1.6.0 and its RSL-RL integration on Linux or WSL with a
+CUDA GPU. Install this repository in the same environment as mjlab and obtain
+`panda_nohand.xml` and its meshes from MuJoCo Menagerie. The following commands
+use an environment where mjlab is already installed. The setup has been tested
+with Python 3.12, MuJoCo 3.11.0 and MuJoCo Warp 3.11.0. See the
+[mjlab installation instructions](https://github.com/mujocolab/mjlab/tree/v1.6.0)
+for a new environment.
+
+```bash
+python -m pip install 'mjlab==1.6.0'
+python -m pip install -e .
+python scripts/check_contacts.py
+python scripts/check_push.py --panda-xml /path/to/franka_emika_panda/panda_nohand.xml
+python scripts/train_pushing.py --panda-xml /path/to/franka_emika_panda/panda_nohand.xml --num-envs 128 --iterations 1000
+python scripts/evaluate_pushing.py --panda-xml /path/to/franka_emika_panda/panda_nohand.xml --checkpoint outputs/runs/panda_pushing/RUN/model_999.pt
+```
+
+To continue a run, pass its checkpoint with `--resume` and specify how many
+additional iterations to run with `--iterations`. Use the same tool seed and
+environment settings as the original run.
+
+The default tool uses generator seed 15 and starts from a fixed posture chosen
+for that tool. Other tools may need a different collision-free starting posture.
+Training saves checkpoints and settings
+under `outputs/runs`; evaluation defaults to another random seed and reports
+final disk error, displacement, and the proportion within 2 cm of the goal at
+less than 2 cm/s with its centre near the tabletop. Omitting `--checkpoint` evaluates random actions. Pass the
+same `--tool-seed` used for training when evaluating a different tool.
+Alternatively, pass `--design path/to/design.json` to training and evaluation
+to use a previously saved design. Training saves the exact design under
+`outputs/designs` and includes its digest in the run name. Keep this file with
+the run artifacts.
+
+`check_contacts.py` compares simple scripted sphere/disk and cylinder/disk pushes
+in native MuJoCo and Warp. It does not validate the complete robot or every tool.
+The policy controls relative position and orientation of the tool mount using
+the mjlab differential IK controller and the Panda's XML joint actuators. It
+observes robot state, mount pose, disk state and a goal. The approach reward uses
+the nearest sampled surface point, while the goal reward measures disk-to-goal
+distance. The initial goal distribution is restricted to the positive X side of
+the disk. This baseline has one tool shared by all parallel environments. It
+does not establish generalization to unseen tools or sim-to-real transfer.
+In a single controlled contact comparison on the tested versions, sphere/disk
+and cylinder/disk pushes differed between native MuJoCo and Warp. The cylinder
+case showed a substantially larger final position difference. Evaluate contact
+fidelity for each geometry used in an experiment before interpreting results.
+
 Saved designs from earlier versions of the composed generator can be loaded,
 but their configuration is migrated and the resulting digest may differ. Keep
 the original files and manifest when reproducing an older asset bank.
@@ -110,4 +164,4 @@ poses are reachable and that the test set contains no training designs.
 - `tests/`: existing geometry regression tests.
 - `outputs/`: local generated assets, not tracked.
 
-The immediate research task is environment integration, not an already trained policy. Add new components when their interfaces and implementation are ready.
+The next research step is multi-tool integration and evaluation on held-out geometries.

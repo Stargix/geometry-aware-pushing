@@ -1,0 +1,170 @@
+"""Single-tool Panda pushing baseline for mjlab 1.6."""
+
+from pathlib import Path
+
+import torch
+from mjlab.entity import EntityCfg
+from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.envs.mdp.actions import DifferentialIKActionCfg
+from mjlab.managers import (
+    ObservationGroupCfg,
+    ObservationTermCfg,
+    RewardTermCfg,
+    TerminationTermCfg,
+)
+from mjlab.managers.event_manager import EventTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.scene import SceneCfg
+from mjlab.sim import MujocoCfg, SimulationCfg
+from mjlab.tasks.manipulation.mdp import LiftingCommandCfg
+from mjlab.tasks.manipulation.mdp import observations as manipulation_obs
+from mjlab.tasks.manipulation.mdp import rewards as manipulation_rewards
+from mjlab.tasks.velocity import mdp
+from mjlab.terrains import TerrainEntityCfg
+from mjlab.utils.lab_api.math import quat_apply
+
+from . import generate
+from .geometry import sample_surface
+from .mjlab_scene import disk_spec, panda_entity
+from .model import Tool
+
+
+def disk_velocity(env):
+    """Disk linear velocity in world axes."""
+    return env.scene["disk"].data.root_link_lin_vel_w
+
+
+def mount_pose(env):
+    """Mount position and orientation relative to the environment origin."""
+    robot = env.scene["robot"]
+    site_id = robot.find_sites("tool_mount")[0][0]
+    position = robot.data.site_pos_w[:, site_id] - env.scene.env_origins
+    return torch.cat((position, robot.data.site_quat_w[:, site_id]), dim=-1)
+
+
+def approach_disk(env, points):
+    """Reward proximity of any sampled tool surface to the disk."""
+    robot = env.scene["robot"]
+    site_id = robot.find_sites("tool_mount")[0][0]
+    position = robot.data.site_pos_w[:, site_id]
+    orientation = robot.data.site_quat_w[:, site_id]
+    local = torch.as_tensor(points, device=env.device, dtype=position.dtype)
+    local = local.unsqueeze(0).expand(env.num_envs, -1, -1)
+    rotation = orientation.unsqueeze(1).expand(-1, local.shape[1], -1)
+    world = quat_apply(rotation.reshape(-1, 4), local.reshape(-1, 3))
+    world = world.reshape(env.num_envs, -1, 3) + position.unsqueeze(1)
+    disk = env.scene["disk"].data.root_link_pos_w.unsqueeze(1)
+    distance = torch.linalg.vector_norm(world - disk, dim=-1).amin(dim=-1)
+    return 1.0 - torch.tanh(distance / 0.2)
+
+
+def pushing_cfg(
+    panda_xml: Path, tool_seed: int = 15, num_envs: int = 128, tool: Tool | None = None
+):
+    """Build a fixed-tool, fixed-disk goal-pushing task."""
+    robot = SceneEntityCfg("robot", site_names=("tool_mount",))
+    tool = tool if tool is not None else generate(tool_seed)
+    points, _, _ = sample_surface(tool, count=128, seed=tool.seed)
+    observations = {
+        "joint_pos": ObservationTermCfg(func=mdp.joint_pos_rel),
+        "joint_vel": ObservationTermCfg(func=mdp.joint_vel_rel),
+        "mount": ObservationTermCfg(func=mount_pose),
+        "mount_to_disk": ObservationTermCfg(
+            func=manipulation_obs.ee_to_object_distance,
+            params={"object_name": "disk", "asset_cfg": robot},
+        ),
+        "disk_to_goal": ObservationTermCfg(
+            func=manipulation_obs.object_to_goal_distance,
+            params={"object_name": "disk", "command_name": "goal"},
+        ),
+        "disk_velocity": ObservationTermCfg(func=disk_velocity),
+        "previous_action": ObservationTermCfg(func=mdp.last_action),
+    }
+    goal = LiftingCommandCfg(
+        entity_name="disk",
+        success_threshold=0.02,
+        resampling_time_range=(1.0e9, 1.0e9),
+        difficulty="dynamic",
+        target_position_range=LiftingCommandCfg.TargetPositionRangeCfg(
+            x=(0.58, 0.66), y=(-0.08, 0.08), z=(0.015, 0.015)
+        ),
+        object_pose_range=LiftingCommandCfg.ObjectPoseRangeCfg(
+            x=(0.50, 0.54), y=(-0.04, 0.04), z=(0.0151, 0.0151), yaw=(0, 0)
+        ),
+    )
+    return ManagerBasedRlEnvCfg(
+        scene=SceneCfg(
+            num_envs=num_envs,
+            env_spacing=2.0,
+            terrain=TerrainEntityCfg(terrain_type="plane"),
+            entities={
+                "robot": panda_entity(
+                    panda_xml,
+                    tool,
+                    joint_positions={
+                        "joint1": 0.0,
+                        "joint2": 0.1964,
+                        "joint3": 0.0,
+                        "joint4": -2.5944,
+                        "joint5": 0.0,
+                        "joint6": 2.7907,
+                        "joint7": -0.7853,
+                    },
+                ),
+                "disk": EntityCfg(spec_fn=disk_spec),
+            },
+        ),
+        observations={
+            "actor": ObservationGroupCfg(terms=observations),
+            "critic": ObservationGroupCfg(terms=observations),
+        },
+        actions={
+            "pose": DifferentialIKActionCfg(
+                entity_name="robot",
+                actuator_names=("joint.*",),
+                frame_type="site",
+                frame_name="tool_mount",
+                use_relative_mode=True,
+                delta_pos_scale=0.015,
+                delta_ori_scale=0.06,
+            ),
+        },
+        commands={"goal": goal},
+        events={
+            "reset_robot_base": EventTermCfg(
+                func=mdp.reset_root_state_uniform,
+                mode="reset",
+                params={
+                    "pose_range": {},
+                    "velocity_range": {},
+                    "asset_cfg": SceneEntityCfg("robot"),
+                },
+            ),
+            "reset_joints": EventTermCfg(
+                func=mdp.reset_joints_by_offset,
+                mode="reset",
+                params={
+                    "position_range": (0, 0),
+                    "velocity_range": (0, 0),
+                    "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)),
+                },
+            ),
+        },
+        rewards={
+            "approach": RewardTermCfg(
+                func=approach_disk,
+                weight=0.15,
+                params={"points": points.tolist()},
+            ),
+            "goal": RewardTermCfg(
+                func=manipulation_rewards.bring_object_reward,
+                weight=1.0,
+                params={"command_name": "goal", "object_name": "disk", "std": 0.08},
+            ),
+            "action_rate": RewardTermCfg(func=mdp.action_rate_l2, weight=-0.01),
+        },
+        terminations={"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)},
+        sim=SimulationCfg(mujoco=MujocoCfg(timestep=0.005, impratio=10)),
+        decimation=4,
+        episode_length_s=10.0,
+    )

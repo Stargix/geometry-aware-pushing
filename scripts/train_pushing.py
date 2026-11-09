@@ -1,0 +1,60 @@
+"""Train the single-tool Panda pushing baseline."""
+
+import argparse
+import re
+from pathlib import Path
+
+from mjlab.scripts.train import TrainConfig, launch_training
+from mjlab.tasks.manipulation.config.yam.rl_cfg import yam_lift_cube_ppo_runner_cfg
+from mjlab.tasks.registry import register_mjlab_task
+
+from effector_geometry import generate
+from effector_geometry.model import Tool
+from effector_geometry.pushing_task import pushing_cfg
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--panda-xml", type=Path, required=True)
+    parser.add_argument("--tool-seed", type=int, default=15)
+    parser.add_argument("--design", type=Path, help="Use a saved tool design")
+    parser.add_argument("--num-envs", type=int, default=128)
+    parser.add_argument("--iterations", type=int, default=1000)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--resume", type=Path, help="Checkpoint under outputs/runs/panda_pushing")
+    args = parser.parse_args()
+
+    tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
+    tool_seed = tool.seed
+    design_path = Path("outputs/designs") / f"{tool.digest}.json"
+    if design_path.exists() and Tool.load(design_path).digest != tool.digest:
+        raise ValueError(f"Saved tool design does not match its digest: {design_path}")
+    if not design_path.exists():
+        tool.save(design_path)
+    print(f"Tool design: {design_path}")
+    env = pushing_cfg(args.panda_xml, tool_seed, args.num_envs, tool=tool)
+    agent = yam_lift_cube_ppo_runner_cfg()
+    agent.experiment_name = "panda_pushing"
+    agent.max_iterations = args.iterations
+    agent.seed = args.seed
+    agent.run_name = f"tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"
+    agent.clip_actions = 1.0
+    agent.logger = "tensorboard"
+    if args.resume:
+        checkpoint = args.resume.resolve()
+        root = Path("outputs/runs/panda_pushing").resolve()
+        if checkpoint.parent.parent != root or not checkpoint.is_file():
+            parser.error("--resume must point to a checkpoint under outputs/runs/panda_pushing")
+        match = re.search(r"_([0-9a-f]{12})_seed\d+$", checkpoint.parent.name)
+        if match and match.group(1) != tool.digest[:12]:
+            parser.error("--resume checkpoint was trained with a different tool design")
+        agent.resume = True
+        agent.load_run = re.escape(checkpoint.parent.name)
+        agent.load_checkpoint = re.escape(checkpoint.name)
+    task_id = "Geometry-Panda-Pushing"
+    register_mjlab_task(task_id, env, env, agent)
+    launch_training(task_id, TrainConfig(env=env, agent=agent, log_root="outputs/runs"))
+
+
+if __name__ == "__main__":
+    main()
