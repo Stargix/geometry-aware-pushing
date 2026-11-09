@@ -63,3 +63,33 @@ def disk_spec() -> mujoco.MjSpec:
         rgba=(0.95, 0.38, 0.08, 1),
     )
     return spec
+
+
+def validate_start(panda_xml: Path, tool: Tool, joint_positions: dict[str, float]) -> None:
+    """Reject tools intersecting the floor or the disk's entire reset region.
+
+    The box encloses every possible disk position, so the test can conservatively
+    reject some feasible tools. It does not check reachability during an episode.
+    """
+    root = ET.fromstring(panda_scene_xml(panda_xml, tool))
+    world = root.find("worldbody")
+    assert world is not None
+    disk = world.find("body[@name='disk']")
+    assert disk is not None
+    world.remove(disk)
+    ET.SubElement(
+        world, "geom", name="disk_reset_region", type="box", pos=".52 0 .0152", size=".05 .07 .0152"
+    )
+    model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    data = mujoco.MjData(model)
+    for name, value in joint_positions.items():
+        joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+        if joint_id < 0:
+            raise ValueError(f"Panda joint missing: {name}")
+        data.qpos[model.jnt_qposadr[joint_id]] = value
+    mujoco.mj_forward(model, data)
+    for contact in data.contact:
+        names = {model.geom(contact.geom1).name, model.geom(contact.geom2).name}
+        if contact.dist < -1e-4 and any(name and name.startswith("tool_") for name in names):
+            if names & {"floor", "disk_reset_region"}:
+                raise ValueError(f"Tool {tool.seed} intersects {names} at the initial pose")

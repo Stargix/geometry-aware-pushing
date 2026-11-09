@@ -1,5 +1,6 @@
 """Single-tool Panda pushing baseline for mjlab 1.6."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import torch
@@ -18,14 +19,14 @@ from mjlab.scene import SceneCfg
 from mjlab.sim import MujocoCfg, SimulationCfg
 from mjlab.tasks.manipulation.mdp import LiftingCommandCfg
 from mjlab.tasks.manipulation.mdp import observations as manipulation_obs
-from mjlab.tasks.manipulation.mdp import rewards as manipulation_rewards
+from mjlab.tasks.manipulation.mdp.commands import LiftingCommand
 from mjlab.tasks.velocity import mdp
 from mjlab.terrains import TerrainEntityCfg
 from mjlab.utils.lab_api.math import quat_apply
 
 from . import generate
 from .geometry import sample_surface
-from .mjlab_scene import disk_spec, panda_entity
+from .mjlab_scene import disk_spec, panda_entity, validate_start
 from .model import Tool
 
 
@@ -58,12 +59,79 @@ def approach_disk(env, points):
     return 1.0 - torch.tanh(distance / 0.2)
 
 
+def stable_at_goal(env):
+    """Shared success predicate for the reward and the end-of-episode evaluation."""
+    disk = env.scene["disk"].data
+    goal = env.command_manager.get_term("goal").target_pos
+    error = torch.linalg.vector_norm((disk.root_link_pos_w - goal)[:, :2], dim=-1)
+    speed = torch.linalg.vector_norm(disk.root_link_lin_vel_w, dim=-1)
+    height = disk.root_link_pos_w[:, 2] - env.scene.env_origins[:, 2]
+    axis = torch.zeros_like(disk.root_link_pos_w)
+    axis[:, 2] = 1.0
+    upright = quat_apply(disk.root_link_quat_w, axis)[:, 2].abs() > 0.95
+    return (error < 0.02) & (speed < 0.02) & (torch.abs(height - 0.015) < 0.01) & upright
+
+
+def stable_goal_reward(env):
+    return stable_at_goal(env).float()
+
+
+def goal_proximity(env):
+    """Give a smooth goal signal that favours a slow, upright disk on the table."""
+    disk = env.scene["disk"].data
+    goal = env.command_manager.get_term("goal").target_pos
+    error = torch.linalg.vector_norm((disk.root_link_pos_w - goal)[:, :2], dim=-1)
+    speed = torch.linalg.vector_norm(disk.root_link_lin_vel_w, dim=-1)
+    height = disk.root_link_pos_w[:, 2] - env.scene.env_origins[:, 2]
+    axis = torch.zeros_like(disk.root_link_pos_w)
+    axis[:, 2] = 1.0
+    upright = quat_apply(disk.root_link_quat_w, axis)[:, 2].abs().clamp(0.0, 1.0)
+    return (
+        torch.exp(-torch.square(error / 0.08))
+        * torch.exp(-speed / 0.1)
+        * torch.exp(-torch.square((height - 0.015) / 0.02))
+        * upright
+    )
+
+
+class PushingGoalCommand(LiftingCommand):
+    def _update_metrics(self):
+        position = self.object.data.root_link_pos_w
+        self.metrics["object_height"] = position[:, 2]
+        self.metrics["position_error"] = torch.linalg.vector_norm(
+            self.target_pos - position, dim=-1
+        )
+        at_goal = stable_at_goal(self._env).float()
+        self.episode_success = torch.maximum(self.episode_success, at_goal)
+        self.metrics["at_goal"] = at_goal
+        self.metrics["episode_success"] = self.episode_success
+
+    def compute_success(self):
+        return stable_at_goal(self._env)
+
+
+@dataclass(kw_only=True)
+class PushingGoalCfg(LiftingCommandCfg):
+    def build(self, env):
+        return PushingGoalCommand(self, env)
+
+
 def pushing_cfg(
     panda_xml: Path, tool_seed: int = 15, num_envs: int = 128, tool: Tool | None = None
 ):
     """Build a fixed-tool, fixed-disk goal-pushing task."""
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     tool = tool if tool is not None else generate(tool_seed)
+    start_joints = {
+        "joint1": 0.0,
+        "joint2": 0.1964,
+        "joint3": 0.0,
+        "joint4": -2.5944,
+        "joint5": 0.0,
+        "joint6": 2.7907,
+        "joint7": -0.7853,
+    }
+    validate_start(panda_xml, tool, start_joints)
     points, _, _ = sample_surface(tool, count=128, seed=tool.seed)
     observations = {
         "joint_pos": ObservationTermCfg(func=mdp.joint_pos_rel),
@@ -80,7 +148,7 @@ def pushing_cfg(
         "disk_velocity": ObservationTermCfg(func=disk_velocity),
         "previous_action": ObservationTermCfg(func=mdp.last_action),
     }
-    goal = LiftingCommandCfg(
+    goal = PushingGoalCfg(
         entity_name="disk",
         success_threshold=0.02,
         resampling_time_range=(1.0e9, 1.0e9),
@@ -101,15 +169,7 @@ def pushing_cfg(
                 "robot": panda_entity(
                     panda_xml,
                     tool,
-                    joint_positions={
-                        "joint1": 0.0,
-                        "joint2": 0.1964,
-                        "joint3": 0.0,
-                        "joint4": -2.5944,
-                        "joint5": 0.0,
-                        "joint6": 2.7907,
-                        "joint7": -0.7853,
-                    },
+                    joint_positions=start_joints,
                 ),
                 "disk": EntityCfg(spec_fn=disk_spec),
             },
@@ -157,10 +217,10 @@ def pushing_cfg(
                 params={"points": points.tolist()},
             ),
             "goal": RewardTermCfg(
-                func=manipulation_rewards.bring_object_reward,
+                func=goal_proximity,
                 weight=1.0,
-                params={"command_name": "goal", "object_name": "disk", "std": 0.08},
             ),
+            "stable_goal": RewardTermCfg(func=stable_goal_reward, weight=2.0),
             "action_rate": RewardTermCfg(func=mdp.action_rate_l2, weight=-0.01),
         },
         terminations={"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)},

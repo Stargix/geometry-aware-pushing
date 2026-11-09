@@ -8,10 +8,9 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.tasks.manipulation.config.yam.rl_cfg import yam_lift_cube_ppo_runner_cfg
-from mjlab.utils.lab_api.math import quat_apply
 
 from effector_geometry.model import Tool
-from effector_geometry.pushing_task import pushing_cfg
+from effector_geometry.pushing_task import pushing_cfg, stable_at_goal
 
 
 def main():
@@ -56,14 +55,8 @@ def main():
     disk = raw.scene["disk"].data
     goal = raw.command_manager.get_term("goal").target_pos
     error = torch.linalg.vector_norm((disk.root_link_pos_w - goal)[:, :2], dim=-1)
-    speed = torch.linalg.vector_norm(disk.root_link_lin_vel_w, dim=-1)
     displacement = torch.linalg.vector_norm((disk.root_link_pos_w - initial)[:, :2], dim=-1)
-    height = disk.root_link_pos_w[:, 2] - raw.scene.env_origins[:, 2]
-    axis = torch.zeros(args.num_envs, 3, device=args.device)
-    axis[:, 2] = 1.0
-    vertical_axis = quat_apply(disk.root_link_quat_w, axis)[:, 2].abs()
-    on_table = (torch.abs(height - 0.015) < 0.01) & (vertical_axis > 0.95)
-    success = (error < 0.02) & (speed < 0.02) & on_table
+    success = stable_at_goal(raw)
     print(f"mean initial error: {initial_error.mean().item():.4f} m")
     print(f"mean final error: {error.mean().item():.4f} m")
     print(f"mean disk displacement: {displacement.mean().item():.4f} m")

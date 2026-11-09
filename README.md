@@ -104,7 +104,7 @@ for a new environment.
 ```bash
 python -m pip install 'mjlab==1.6.0'
 python -m pip install -e .
-python scripts/check_contacts.py
+python scripts/check_contacts.py --panda-xml /path/to/franka_emika_panda/panda_nohand.xml
 python scripts/check_push.py --panda-xml /path/to/franka_emika_panda/panda_nohand.xml
 python scripts/train_pushing.py --panda-xml /path/to/franka_emika_panda/panda_nohand.xml --num-envs 128 --iterations 1000
 python scripts/evaluate_pushing.py --panda-xml /path/to/franka_emika_panda/panda_nohand.xml --checkpoint outputs/runs/panda_pushing/RUN/model_999.pt
@@ -115,11 +115,14 @@ additional iterations to run with `--iterations`. Use the same tool seed and
 environment settings as the original run.
 
 The default tool uses generator seed 15 and starts from a fixed posture chosen
-for that tool. Other tools may need a different collision-free starting posture.
+for that tool. The task rejects tools intersecting the floor or a conservative
+box enclosing the complete disk reset area at that posture. This can reject a
+feasible tool, and does not check tool reachability or collisions during motion.
 Training saves checkpoints and settings
 under `outputs/runs`; evaluation defaults to another random seed and reports
 final disk error, displacement, and the proportion within 2 cm of the goal at
-less than 2 cm/s with its centre near the tabletop. Omitting `--checkpoint` evaluates random actions. Pass the
+less than 2 cm/s, upright and with its centre near the tabletop.
+Omitting `--checkpoint` evaluates random actions. Pass the
 same `--tool-seed` used for training when evaluating a different tool.
 Alternatively, pass `--design path/to/design.json` to training and evaluation
 to use a previously saved design. Training saves the exact design under
@@ -127,14 +130,20 @@ to use a previously saved design. Training saves the exact design under
 the run artifacts.
 
 `check_contacts.py` compares simple scripted sphere/disk and cylinder/disk pushes
-in native MuJoCo and Warp. It does not validate the complete robot or every tool.
+in native MuJoCo and Warp. With `--panda-xml`, it also compares one push with the
+complete robot and the same joint references. It does not validate every tool.
 The policy controls relative position and orientation of the tool mount using
 the mjlab differential IK controller and the Panda's XML joint actuators. It
 observes robot state, mount pose, disk state and a goal. The approach reward uses
-the nearest sampled surface point, while the goal reward measures disk-to-goal
-distance. The initial goal distribution is restricted to the positive X side of
+the nearest sampled surface point. The dense goal reward favours proximity, low
+speed and an upright disk near the tabletop. The stable-goal reward and evaluation
+use the same position, linear velocity, height and orientation thresholds. The training `episode_success` metric records
+whether those thresholds were met at any point, while evaluation checks the final
+state. The initial goal distribution is restricted to the positive X side of
 the disk. This baseline has one tool shared by all parallel environments. It
 does not establish generalization to unseen tools or sim-to-real transfer.
+The scripted push is a physics sanity check, not a validated expert; inspect its
+per-goal results. Training convergence has not yet been established.
 In a single controlled contact comparison on the tested versions, sphere/disk
 and cylinder/disk pushes differed between native MuJoCo and Warp. The cylinder
 case showed a substantially larger final position difference. Evaluate contact
