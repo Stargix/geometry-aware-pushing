@@ -118,6 +118,9 @@ One tested PPO run used seed 7, 512 environments and 400 iterations, then
 resumed the final checkpoint twice for another 400 iterations each. Keep all
 run directories and the tool design together to reproduce the sequence. This
 configuration was tested with one generated sphere and point goals only.
+For that run, evaluating checkpoint `model_1100.pt` with
+`--clip-actions 0.7` limits actions at inference time; training used the default
+limit of 1.0. Record this setting when comparing results.
 
 The default tool uses generator seed 15 and starts from a fixed posture chosen
 for that tool. The task rejects tools intersecting the floor or a conservative

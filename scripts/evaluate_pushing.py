@@ -21,8 +21,11 @@ def main():
     parser.add_argument("--design", type=Path, help="Use the tool design from training")
     parser.add_argument("--num-envs", type=int, default=32)
     parser.add_argument("--seed", type=int, default=123)
+    parser.add_argument("--clip-actions", type=float, default=1.0)
     parser.add_argument("--device", default="cuda:0")
     args = parser.parse_args()
+    if args.clip_actions <= 0:
+        parser.error("--clip-actions must be positive")
 
     tool = Tool.load(args.design) if args.design else None
     cfg = pushing_cfg(args.panda_xml, args.tool_seed, args.num_envs, tool=tool)
@@ -30,7 +33,7 @@ def main():
     cfg.episode_length_s = 11.0
     raw = ManagerBasedRlEnv(cfg, device=args.device)
     agent = yam_lift_cube_ppo_runner_cfg()
-    agent.clip_actions = 1.0
+    agent.clip_actions = args.clip_actions
     env = RslRlVecEnvWrapper(raw, clip_actions=agent.clip_actions)
     if args.checkpoint:
         runner = MjlabOnPolicyRunner(env, asdict(agent), device=args.device)
