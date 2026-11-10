@@ -12,3 +12,6 @@ results/
 checkpoints/
 wandb/
 .DS_Store
+
+# Presentation decks
+Final Project Tools G13.pptx
