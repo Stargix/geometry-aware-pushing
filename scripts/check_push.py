@@ -1,6 +1,7 @@
 """Check scripted goal-directed pushes with the default spherical tool."""
 
 import argparse
+import math
 from pathlib import Path
 
 import torch
@@ -19,29 +20,51 @@ def main():
     args = parser.parse_args()
     cfg = pushing_cfg(args.panda_xml, 15, args.num_envs)
     cfg.seed = args.seed
-    cfg.episode_length_s = 30.0
+    # Keep the same physical horizon as training while avoiding an automatic
+    # reset on the last measured step.
+    cfg.episode_length_s = 10.02
     env = ManagerBasedRlEnv(cfg, device=args.device)
     env.reset()
     robot, disk = env.scene["robot"], env.scene["disk"]
     head = next(part for part in generate(15).parts if part.role.startswith("head:"))
     head_id = robot.find_geoms(f"tool_{head.name}")[0][0]
+    geom_id = int(robot.indexing.geom_ids[head_id])
+    head_radius = float(env.sim.mj_model.geom_size[geom_id, 0])
+    disk_geom_id = int(disk.indexing.geom_ids[0])
+    disk_radius = float(env.sim.mj_model.geom_size[disk_geom_id, 0])
+    disk_height = 2.0 * float(env.sim.mj_model.geom_size[disk_geom_id, 1])
+    clearance = env.action_manager.get_term("pose").cfg.floor_clearance
+    height_difference = max(0.0, head_radius + clearance - disk_height)
+    if height_difference >= head_radius:
+        raise ValueError("The tool cannot reach the disk at the configured floor clearance")
+    contact_offset = disk_radius + math.sqrt(head_radius**2 - height_difference**2) - 0.004
     initial = disk.data.root_link_pos_w.clone()
     goal = env.command_manager.get_term("goal").target_pos.clone()
     reached = torch.zeros(args.num_envs, dtype=torch.bool, device=args.device)
-    for step in range(750):
+    retreat_target = torch.zeros_like(initial)
+    retreat_steps = torch.zeros(args.num_envs, dtype=torch.long, device=args.device)
+    for step in range(500):
         position = disk.data.root_link_pos_w
         direction = goal[:, :2] - position[:, :2]
         distance = torch.linalg.vector_norm(direction, dim=-1, keepdim=True)
-        if step >= 250:
-            reached |= distance[:, 0] < 0.015
         direction = direction / distance.clamp_min(1e-6)
+        newly_reached = ~reached & (distance[:, 0] < 0.015) & (step >= 100)
+        reached |= newly_reached
+        retreat_target[newly_reached] = robot.data.geom_pos_w[newly_reached, head_id]
+        retreat_target[newly_reached, :2] -= 0.05 * direction[newly_reached]
+        retreat_steps += reached
         target = position.clone()
-        target[:, :2] -= direction * (0.075 if step < 250 else 0.05)
-        target[:, 2] = env.scene.env_origins[:, 2] + (0.15 if step < 100 else 0.04)
-        target[reached] = robot.data.geom_pos_w[reached, head_id]
-        target[reached, 2] = env.scene.env_origins[reached, 2] + 0.16
+        target[:, :2] -= direction * (
+            head_radius + disk_radius + 0.01 if step < 100 else contact_offset
+        )
+        target[:, 2] = env.scene.env_origins[:, 2] + (0.15 if step < 50 else 0.04)
+        target[reached] = retreat_target[reached]
+        lifted = reached & (retreat_steps > 75)
+        target[lifted, 2] = env.scene.env_origins[lifted, 2] + 0.12
         action = torch.zeros(args.num_envs, 6, device=args.device)
-        action[:, :3] = ((target - robot.data.geom_pos_w[:, head_id]) / 0.015).clamp(-0.5, 0.5)
+        limit = (0.3 + 0.4 * (distance / 0.08).clamp(max=1.0)).expand(-1, 3)
+        delta = (target - robot.data.geom_pos_w[:, head_id]) / 0.015
+        action[:, :3] = torch.maximum(torch.minimum(delta, limit), -limit)
         env.step(action)
     final = disk.data.root_link_pos_w
     initial_error = torch.linalg.vector_norm((initial - goal)[:, :2], dim=-1)
@@ -53,8 +76,8 @@ def main():
     print(f"Stable goal success {success.sum().item()}/{args.num_envs}")
     print("Final errors (m)", final_error.tolist())
     env.close()
-    if int(success.sum()) < min(2, args.num_envs):
-        raise RuntimeError("Fewer than two scripted pushes reached the stable goal")
+    if not bool(success.all()):
+        raise RuntimeError("Not all scripted pushes reached the stable goal")
 
 
 if __name__ == "__main__":

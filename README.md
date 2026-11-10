@@ -114,6 +114,11 @@ To continue a run, pass its checkpoint with `--resume` and specify how many
 additional iterations to run with `--iterations`. Use the same tool seed and
 environment settings as the original run.
 
+One tested PPO run used seed 7, 512 environments and 400 iterations, then
+resumed the final checkpoint twice for another 400 iterations each. Keep all
+run directories and the tool design together to reproduce the sequence. This
+configuration was tested with one generated sphere and point goals only.
+
 The default tool uses generator seed 15 and starts from a fixed posture chosen
 for that tool. The task rejects tools intersecting the floor or a conservative
 box enclosing the complete disk reset area at that posture. This can reject a
@@ -133,17 +138,25 @@ the run artifacts.
 in native MuJoCo and Warp. With `--panda-xml`, it also compares one push with the
 complete robot and the same joint references. It does not validate every tool.
 The policy controls relative position and orientation of the tool mount using
-the mjlab differential IK controller and the Panda's XML joint actuators. It
+the mjlab differential IK controller and the Panda's XML joint actuators. Desired
+orientation is limited to 0.35 radians from its reset pose. Desired height is
+clamped using sampled tool points and a 2 cm floor margin. These are command
+limits: actuator lag and unsampled geometry mean they do not guarantee collision
+avoidance. They also limit yaw and are intended for the initial single-tool task.
+The policy
 observes robot state, mount pose, disk state and a goal. The approach reward uses
-the nearest sampled surface point. The dense goal reward favours proximity, low
-speed and an upright disk near the tabletop. The stable-goal reward and evaluation
+the nearest sampled surface point. The dense goal reward favours proximity and an
+upright disk, while encouraging slow movement near the goal and velocity towards
+the goal. The stable-goal reward and evaluation
 use the same position, linear velocity, height and orientation thresholds. The training `episode_success` metric records
 whether those thresholds were met at any point, while evaluation checks the final
 state. The initial goal distribution is restricted to the positive X side of
 the disk. This baseline has one tool shared by all parallel environments. It
 does not establish generalization to unseen tools or sim-to-real transfer.
-The scripted push is a physics sanity check, not a validated expert; inspect its
-per-goal results. Training convergence has not yet been established.
+The scripted push is a physics sanity check with the default sphere, not a
+demonstration of generalization. Inspect its per-goal results. PPO can solve
+many sampled goals, but some episodes still push the disk far from the goal;
+inspect the error distribution as well as success.
 In a single controlled contact comparison on the tested versions, sphere/disk
 and cylinder/disk pushes differed between native MuJoCo and Warp. The cylinder
 case showed a substantially larger final position difference. Evaluate contact

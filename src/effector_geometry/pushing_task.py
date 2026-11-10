@@ -1,12 +1,13 @@
 """Single-tool Panda pushing baseline for mjlab 1.6."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import torch
 from mjlab.entity import EntityCfg
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import DifferentialIKActionCfg
+from mjlab.envs.mdp.actions.differential_ik import DifferentialIKAction
 from mjlab.managers import (
     ObservationGroupCfg,
     ObservationTermCfg,
@@ -28,6 +29,60 @@ from . import generate
 from .geometry import sample_surface
 from .mjlab_scene import disk_spec, panda_entity, validate_start
 from .model import Tool
+
+
+def limit_orientation(reference, desired, max_angle):
+    """Project unit quaternions onto the shortest rotation from a reference."""
+    dot = (reference * desired).sum(dim=-1, keepdim=True)
+    desired = torch.where(dot < 0, -desired, desired)
+    angle = 2.0 * torch.acos(dot.abs().clamp(0.0, 1.0))
+    fraction = (max_angle / angle.clamp_min(1e-6)).clamp(max=1.0)
+    half_angle = angle * 0.5
+    denominator = torch.sin(half_angle).clamp_min(1e-6)
+    blended = (
+        torch.sin((1.0 - fraction) * half_angle) / denominator * reference
+        + torch.sin(fraction * half_angle) / denominator * desired
+    )
+    return torch.where(angle < 1e-5, desired, blended)
+
+
+class LimitedOrientationIK(DifferentialIKAction):
+    """Limit commanded orientation to a cone around the episode's starting pose."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.reference_quat = torch.zeros_like(self._desired_quat)
+        self.reference_pending = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
+        self.surface_points = torch.tensor(cfg.surface_points, device=self.device)
+
+    def reset(self, env_ids=None):
+        super().reset(env_ids)
+        self.reference_pending[env_ids if env_ids is not None else slice(None)] = True
+
+    def process_actions(self, actions):
+        _, current = self._get_frame_pose()
+        self.reference_quat[self.reference_pending] = current[self.reference_pending]
+        self.reference_pending[:] = False
+        super().process_actions(actions)
+        self._desired_quat[:] = limit_orientation(
+            self.reference_quat, self._desired_quat, self.cfg.max_orientation_angle
+        )
+        points = self.surface_points.unsqueeze(0).expand(self.num_envs, -1, -1)
+        rotation = self._desired_quat.unsqueeze(1).expand(-1, points.shape[1], -1)
+        world_offsets = quat_apply(rotation.reshape(-1, 4), points.reshape(-1, 3))
+        lowest = world_offsets.reshape(self.num_envs, -1, 3)[:, :, 2].amin(dim=1)
+        minimum_z = self._env.scene.env_origins[:, 2] + self.cfg.floor_clearance - lowest
+        self._desired_pos[:, 2] = torch.maximum(self._desired_pos[:, 2], minimum_z)
+
+
+@dataclass(kw_only=True)
+class LimitedOrientationIKCfg(DifferentialIKActionCfg):
+    max_orientation_angle: float = 0.35
+    floor_clearance: float = 0.02
+    surface_points: list = field(default_factory=list)
+
+    def build(self, env):
+        return LimitedOrientationIK(self, env)
 
 
 def disk_velocity(env):
@@ -76,8 +131,18 @@ def stable_goal_reward(env):
     return stable_at_goal(env).float()
 
 
+def velocity_toward_goal(env):
+    """Reward disk motion toward the goal and penalize motion away from it."""
+    disk = env.scene["disk"].data
+    goal = env.command_manager.get_term("goal").target_pos
+    delta = (goal - disk.root_link_pos_w)[:, :2]
+    direction = delta / torch.linalg.vector_norm(delta, dim=-1, keepdim=True).clamp_min(1e-6)
+    speed = (disk.root_link_lin_vel_w[:, :2] * direction).sum(dim=-1)
+    return (speed / 0.1).clamp(-1.0, 1.0)
+
+
 def goal_proximity(env):
-    """Give a smooth goal signal that favours a slow, upright disk on the table."""
+    """Reward goal proximity, with the strongest speed penalty near the goal."""
     disk = env.scene["disk"].data
     goal = env.command_manager.get_term("goal").target_pos
     error = torch.linalg.vector_norm((disk.root_link_pos_w - goal)[:, :2], dim=-1)
@@ -87,8 +152,8 @@ def goal_proximity(env):
     axis[:, 2] = 1.0
     upright = quat_apply(disk.root_link_quat_w, axis)[:, 2].abs().clamp(0.0, 1.0)
     return (
-        torch.exp(-torch.square(error / 0.08))
-        * torch.exp(-speed / 0.1)
+        (1.0 - torch.tanh(error / 0.15))
+        * torch.exp(-(speed / 0.1) * torch.exp(-torch.square(error / 0.04)))
         * torch.exp(-torch.square((height - 0.015) / 0.02))
         * upright
     )
@@ -179,7 +244,7 @@ def pushing_cfg(
             "critic": ObservationGroupCfg(terms=observations),
         },
         actions={
-            "pose": DifferentialIKActionCfg(
+            "pose": LimitedOrientationIKCfg(
                 entity_name="robot",
                 actuator_names=("joint.*",),
                 frame_type="site",
@@ -187,6 +252,7 @@ def pushing_cfg(
                 use_relative_mode=True,
                 delta_pos_scale=0.015,
                 delta_ori_scale=0.06,
+                surface_points=points.tolist(),
             ),
         },
         commands={"goal": goal},
@@ -221,6 +287,7 @@ def pushing_cfg(
                 weight=1.0,
             ),
             "stable_goal": RewardTermCfg(func=stable_goal_reward, weight=2.0),
+            "goal_velocity": RewardTermCfg(func=velocity_toward_goal, weight=0.5),
             "action_rate": RewardTermCfg(func=mdp.action_rate_l2, weight=-0.01),
         },
         terminations={"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)},
