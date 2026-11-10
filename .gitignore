@@ -12,6 +12,7 @@ results/
 checkpoints/
 wandb/
 .DS_Store
+MUJOCO_LOG.TXT
 
 # Presentation decks
 Final Project Tools G13.pptx
