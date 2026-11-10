@@ -137,9 +137,32 @@ to use a previously saved design. Training saves the exact design under
 `outputs/designs` and includes its digest in the run name. Keep this file with
 the run artifacts.
 
-`check_contacts.py` compares simple scripted sphere/disk and cylinder/disk pushes
-in native MuJoCo and Warp. With `--panda-xml`, it also compares one push with the
-complete robot and the same joint references. It does not validate every tool.
+`check_contacts.py` applies the same fixed 1.2 s horizontal pusher motion to a
+disk in native MuJoCo and MuJoCo Warp. It reports the final disk-position
+difference, maximum simultaneous tool-disk contacts, and the number of steps
+with contact. The representative pushers are a sphere, a vertical cylinder,
+and a 6 cm convex mesh cube. With `--panda-xml`, it also compares the same
+open-loop joint-reference sequence on the Panda using a generated mesh-prism
+tool (`--panda-tool-seed 1`). These are controlled contact checks, not policy
+evaluations.
+
+On Linux/WSL with mjlab 1.6.0, MuJoCo 3.11.0, MuJoCo Warp 3.11.0 and
+warp-lang 1.18.0, the fixed-sequence results were:
+
+| Pusher against disk | Max contacts, native / Warp | Final disk-position difference |
+| --- | ---: | ---: |
+| Sphere | 1 / 1 | 5.5 mm |
+| Cylinder | 5 / 1 | 67.0 mm |
+| Convex mesh cube | 5 / 1 | 2.6 mm |
+| Panda with generated mesh prism (seed 1) | 4 / 1 | 1.3 mm |
+
+Warp warns that cylinder-cylinder and cylinder-mesh pairs may generate at most
+one contact. The tests confirm that the cap occurs in these representative
+scenes, while the final-state difference varies substantially by geometry and
+trajectory. A small final difference in one run does not establish equivalent
+contact dynamics. Validate each tool-object pair used in an experiment; do not
+interpret these few deterministic checks as a general accuracy guarantee.
+
 The policy controls relative position and orientation of the tool mount using
 the mjlab differential IK controller and the Panda's XML joint actuators. Desired
 orientation is limited to 0.35 radians from its reset pose. Desired height is
@@ -160,10 +183,8 @@ The scripted push is a physics sanity check with the default sphere, not a
 demonstration of generalization. Inspect its per-goal results. PPO can solve
 many sampled goals, but some episodes still push the disk far from the goal;
 inspect the error distribution as well as success.
-In a single controlled contact comparison on the tested versions, sphere/disk
-and cylinder/disk pushes differed between native MuJoCo and Warp. The cylinder
-case showed a substantially larger final position difference. Evaluate contact
-fidelity for each geometry used in an experiment before interpreting results.
+The contact results above are a reason to check the collision pairs selected for
+each experiment before interpreting policy performance.
 
 Saved designs from earlier versions of the composed generator can be loaded,
 but their configuration is migrated and the resulting digest may differ. Keep
