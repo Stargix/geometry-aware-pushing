@@ -251,6 +251,21 @@ beyond 3.5 cm. The one-time terms are expressed in episode-return units. Their
 weights are initial values and have not been tuned. Evaluation always uses the
 base task, so no evaluation episode ends early.
 
+With the limit reward, most remaining failures were "no stable finish": the
+disk passed the last checkpoint (within 2.5 cm of the end) and came to rest
+2.0-2.2 cm short, just outside the 2 cm stable-finish radius. The base finish
+reward barely changes over that range and penalizes motion near the goal.
+The other failures were brief mid-path excursions to 2.5-3.3 cm, and one seed
+in five never learned to push: it approached the disk but never reached the
+first checkpoint. `--path-reward limit2` addresses all three:
+
+- a finish term, active after the last checkpoint, that rises linearly from 0
+  at 2.5 cm to 1 at the end point, with no speed penalty;
+- the limit terms with a 5 mm training margin: the steep penalty starts at
+  1.5 cm and reaches 1 at 2.0 cm, and the worst-error cost starts at 1.0 cm;
+- a pushing-pose term until the first checkpoint: tool proximity to the disk
+  times how well the tool-to-disk direction matches the path direction.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job (written

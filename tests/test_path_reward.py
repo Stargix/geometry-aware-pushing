@@ -27,6 +27,7 @@ def make_env(positions, velocities, best_progress=0.0):
     )
     return SimpleNamespace(
         num_envs=n,
+        device="cpu",
         step_dt=0.02,
         scene={"disk": SimpleNamespace(data=disk)},
         command_manager=SimpleNamespace(get_term=lambda name: command),
@@ -106,3 +107,41 @@ def test_success_bonus_is_paid_once_in_return_units():
     env = make_env([(0.64, 0.0), (0.64, 0.0)], [(0, 0)] * 2)
     env.command_manager.get_term("goal").tracker.newly_succeeded[:] = torch.tensor([True, False])
     assert torch.allclose(path_success_bonus(env) * env.step_dt, torch.tensor([1.0, 0.0]))
+
+
+def test_finish_distance_counts_only_after_the_last_checkpoint():
+    pytest.importorskip("mjlab")
+    import torch
+
+    from effector_geometry.pushing_task import path_finish_distance
+
+    # The path ends at (0.64, 0): 0, 1.25 and 3 cm short of the end, and 0 cm without checkpoints.
+    env = make_env([(0.64, 0.0), (0.6275, 0.0), (0.61, 0.0), (0.64, 0.0)], [(0, 0)] * 4)
+    tracker = env.command_manager.get_term("goal").tracker
+    tracker.next_checkpoint[:] = torch.tensor([4, 4, 4, 3])
+    expected = torch.tensor([1.0, 0.5, 0.0, 0.0])
+    assert torch.allclose(path_finish_distance(env), expected, atol=1e-3)
+
+
+def test_push_pose_rewards_the_tool_behind_the_disk_until_the_first_checkpoint():
+    pytest.importorskip("mjlab")
+    import torch
+
+    from effector_geometry.pushing_task import push_pose
+
+    # The path runs along +x and the disk sits on it at (0.52, 0). The tool point
+    # (at the mount) is 3 cm behind, beside and in front of the disk, then behind
+    # it again after the first checkpoint.
+    env = make_env([(0.52, 0.0)] * 4, [(0, 0)] * 4)
+    mounts = torch.tensor(
+        [[0.49, 0.0, 0.015], [0.52, -0.03, 0.015], [0.55, 0.0, 0.015], [0.49, 0.0, 0.015]]
+    )
+    quats = torch.tensor([[1.0, 0.0, 0.0, 0.0]] * 4)
+    env.scene["robot"] = SimpleNamespace(
+        find_sites=lambda name: ([0], [name]),
+        data=SimpleNamespace(site_pos_w=mounts[:, None], site_quat_w=quats[:, None]),
+    )
+    env.command_manager.get_term("goal").tracker.next_checkpoint[:] = torch.tensor([0, 0, 0, 1])
+    behind = 1.0 - torch.tanh(torch.tensor(0.03 / 0.2))
+    expected = torch.stack([behind, torch.tensor(0.0), torch.tensor(0.0), torch.tensor(0.0)])
+    assert torch.allclose(push_pose(env, [[0.0, 0.0, 0.0]]), expected, atol=1e-4)

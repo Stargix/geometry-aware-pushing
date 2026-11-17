@@ -109,8 +109,8 @@ def mount_pose(env):
     return torch.cat((position, robot.data.site_quat_w[:, site_id]), dim=-1)
 
 
-def approach_disk(env, points):
-    """Reward proximity of any sampled tool surface to the disk."""
+def _tool_to_disk(env, points):
+    """Offset from the closest sampled tool surface point to the disk, and its length."""
     robot = env.scene["robot"]
     site_id = robot.find_sites("tool_mount")[0][0]
     position = robot.data.site_pos_w[:, site_id]
@@ -121,7 +121,15 @@ def approach_disk(env, points):
     world = quat_apply(rotation.reshape(-1, 4), local.reshape(-1, 3))
     world = world.reshape(env.num_envs, -1, 3) + position.unsqueeze(1)
     disk = env.scene["disk"].data.root_link_pos_w.unsqueeze(1)
-    distance = torch.linalg.vector_norm(world - disk, dim=-1).amin(dim=-1)
+    offsets = disk - world
+    distance, index = torch.linalg.vector_norm(offsets, dim=-1).min(dim=-1)
+    rows = torch.arange(env.num_envs, device=distance.device)
+    return offsets[rows, index], distance
+
+
+def approach_disk(env, points):
+    """Reward proximity of any sampled tool surface to the disk."""
+    _, distance = _tool_to_disk(env, points)
     return 1.0 - torch.tanh(distance / 0.2)
 
 
@@ -378,6 +386,38 @@ def path_success_bonus(env):
     return command.tracker.newly_succeeded.float() / env.step_dt
 
 
+def push_pose(env, points, scale: float = 0.2):
+    """Reward the tool near the disk on the side opposite the path direction.
+
+    Approach alone lets a policy hover next to the disk without ever pushing it
+    (one limit seed never reached a checkpoint). This is the approach reward times
+    how well the tool-to-disk direction matches the path tangent, so it points the
+    tool behind the disk. It is active only until the first checkpoint, so it
+    shapes the start of pushing and does not constrain steering afterwards.
+    """
+    command, _, _, _, tangent = _path_state(env)
+    offset, distance = _tool_to_disk(env, points)
+    planar = offset[:, :2]
+    direction = planar / torch.linalg.vector_norm(planar, dim=-1, keepdim=True).clamp_min(1e-6)
+    alignment = (direction * tangent).sum(dim=-1).clamp_min(0.0)
+    started = command.tracker.next_checkpoint > 0
+    return (1.0 - torch.tanh(distance / scale)) * alignment * ~started
+
+
+def path_finish_distance(env, radius: float = 0.025):
+    """Distance-to-end reward after the last checkpoint, with no speed penalty.
+
+    The last checkpoint is reached within 2.5 cm, but a stable finish needs the
+    disk within 2 cm of the end. ``goal_proximity`` barely changes over that range
+    and penalizes motion near the goal, so policies stop 2.0-2.2 cm short. This
+    term is linear in the remaining distance: 0 at ``radius``, 1 at the end point.
+    """
+    command, planar, _, _, _ = _path_state(env)
+    error = torch.linalg.vector_norm(planar - command.points[:, -1], dim=-1)
+    closeness = (1.0 - error / radius).clamp(0.0, 1.0)
+    return closeness * command.tracker.all_checkpoints()
+
+
 def cross_track_breach(env, limit: float = 0.035):
     """Terminate once the disk is clearly off the path (beyond the 2.5 cm rule)."""
     _, _, _, cross_track, _ = _path_state(env)
@@ -385,7 +425,7 @@ def cross_track_breach(env, limit: float = 0.035):
 
 
 TASKS = ("goal", "path")
-PATH_REWARDS = ("base", "limit")
+PATH_REWARDS = ("base", "limit", "limit2")
 
 
 def pushing_cfg(
@@ -406,8 +446,13 @@ def pushing_cfg(
 
     ``path_reward="limit"`` adds terms aimed at the 2.5 cm cross-track rule: a
     steep penalty from 2 cm, a cost for each new episode maximum, a one-time
-    success bonus, and termination beyond 3.5 cm. Use it for training only;
-    evaluation and scripted checks use the base task so no episode ends early.
+    success bonus, and termination beyond 3.5 cm. ``"limit2"`` trains the same
+    terms with a 5 mm margin (penalty from 1.5 cm, 1 at 2 cm; worst-error cost
+    from 1 cm), rewards closing the last 2.5 cm to the end point once every
+    checkpoint is passed, and rewards a pushing pose behind the disk until the
+    first checkpoint.
+    Use these for training only; evaluation and scripted checks use the base
+    task so no episode ends early.
     """
     if task not in TASKS:
         raise ValueError(f"Unknown task {task!r}; expected one of {TASKS}")
@@ -485,14 +530,28 @@ def pushing_cfg(
             "action_rate": action_rate,
         }
     terminations = {"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)}
-    if path_reward == "limit":
+    if path_reward in ("limit", "limit2"):
         # Initial weights, not tuned. Impulse terms are in episode-return units.
+        # limit2 trains with a 5 mm margin below the 2.5 cm evaluation rule, since
+        # the remaining limit failures were brief excursions to 2.5-3.3 cm.
+        margin = path_reward == "limit2"
+        limit_params = {"start": 0.015, "limit": 0.02} if margin else {}
+        worst_params = {"floor": 0.01} if margin else {}
         rewards |= {
-            "cross_track_limit": RewardTermCfg(func=cross_track_limit_penalty, weight=-0.5),
-            "worst_cross_track": RewardTermCfg(func=worst_cross_track_increase, weight=-1.0),
+            "cross_track_limit": RewardTermCfg(
+                func=cross_track_limit_penalty, weight=-0.5, params=limit_params
+            ),
+            "worst_cross_track": RewardTermCfg(
+                func=worst_cross_track_increase, weight=-1.0, params=worst_params
+            ),
             "success_bonus": RewardTermCfg(func=path_success_bonus, weight=5.0),
         }
         terminations["cross_track_breach"] = TerminationTermCfg(func=cross_track_breach)
+    if path_reward == "limit2":
+        rewards["finish_distance"] = RewardTermCfg(func=path_finish_distance, weight=2.0)
+        rewards["push_pose"] = RewardTermCfg(
+            func=push_pose, weight=0.3, params={"points": points.tolist()}
+        )
     return ManagerBasedRlEnvCfg(
         scene=SceneCfg(
             num_envs=num_envs,

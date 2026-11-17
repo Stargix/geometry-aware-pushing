@@ -21,7 +21,8 @@ def main():
         "--path-reward",
         choices=PATH_REWARDS,
         default="base",
-        help="limit: add terms aimed at the 2.5 cm cross-track rule (path task only)",
+        help="limit: add terms aimed at the 2.5 cm cross-track rule; limit2: the same with "
+        "a 5 mm margin, plus end-point and pushing-pose shaping (path task only)",
     )
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use a saved tool design")
