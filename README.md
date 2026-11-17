@@ -219,9 +219,16 @@ python scripts/evaluate_path.py --panda-xml /path/to/panda_nohand.xml --scenario
 each family. It also scores two negative controls offline, which must fail: a
 stationary disk, and the straight-path traces scored against the curves with
 the same endpoints. Use evaluation scenario seeds that are never used for
-training, and evaluate every training seed on the same scenario file. The path
-geometry and success rule are unit-tested. The mjlab task, the scripted
-controller and the evaluation have not yet been run.
+training, and evaluate every training seed on the same scenario file. The
+scripted controller's look-ahead, pull toward the path, speed and repositioning
+angle accept several values; all combinations then run in one simulation and
+are compared in a table (`run.sh sweep` on UCloud) instead of applying the
+gate. Failed cases report where the disk was furthest off the path and, for
+curves, whether it cut inside the bend. The path geometry and success rule are
+unit-tested. On a first UCloud run, the original controller passed 15/16
+straight paths but only 3/16 curves, all failing on cross-track error
+(2.5–3.6 cm) with accurate endpoints; the revised controller and the
+evaluation have not yet been run.
 
 ### Running on UCloud
 

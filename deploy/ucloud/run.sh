@@ -2,6 +2,7 @@
 # Run one stage of the path-tracking baseline on UCloud.
 #
 #   bash deploy/ucloud/run.sh check            # tests, scenarios and scripted path check
+#   bash deploy/ucloud/run.sh sweep            # compare scripted controller settings
 #   bash deploy/ucloud/run.sh smoke            # short PPO run to check the reward terms
 #   bash deploy/ucloud/run.sh train            # one PPO run per seed in SEEDS
 #   bash deploy/ucloud/run.sh evaluate CKPT    # evaluate a checkpoint on the frozen scenarios
@@ -24,8 +25,13 @@ TOOL_SEED="${TOOL_SEED:-15}"
 # Reserved for evaluation scenarios; never use it as a training seed.
 EVAL_SEED="${EVAL_SEED:-1001}"
 SCENARIOS="${SCENARIOS:-outputs/scenarios/path_eval_seed${EVAL_SEED}.json}"
+# Extra check_path_push.py arguments for the gate, e.g. the best sweep settings:
+# CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"
+CHECK_ARGS="${CHECK_ARGS:-}"
+# Each setting takes several values; all combinations run in one simulation.
+SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0.7 1.0 --reposition 35 180}"
 
-stage="${1:?usage: run.sh check|smoke|train|evaluate CHECKPOINT}"
+stage="${1:?usage: run.sh check|sweep|smoke|train|evaluate CHECKPOINT}"
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONUNBUFFERED=1
@@ -49,7 +55,12 @@ case "$stage" in
         make_scenarios
         python scripts/check_push.py --panda-xml "$PANDA_XML"
         python scripts/check_path_push.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
-            --out "outputs/path_check/$stamp"
+            --out "outputs/path_check/$stamp" $CHECK_ARGS
+        ;;
+    sweep)
+        make_scenarios
+        python scripts/check_path_push.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
+            --out "outputs/path_sweep/$stamp" $SWEEP_ARGS
         ;;
     smoke)
         python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \

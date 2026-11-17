@@ -18,6 +18,19 @@ export PATH="$WORK/.uv-bin:$PATH"
 echo "Repository: $REPO"
 echo "Environment: $VENV"
 
+# MuJoCo needs these OpenGL/EGL libraries; UCloud containers start without them,
+# so every new job (batch jobs included) installs them here.
+missing=0
+for lib in libEGL.so.1 libGL.so.1 libOpenGL.so.0; do
+    ldconfig -p | grep -q "$lib" || missing=1
+done
+if [ "$missing" = 1 ]; then
+    SUDO=""
+    [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+    $SUDO apt-get update -qq
+    $SUDO apt-get install -y -qq libegl1 libgl1 libopengl0
+fi
+
 if ! command -v uv >/dev/null; then
     curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$WORK/.uv-bin" INSTALLER_NO_MODIFY_PATH=1 sh
 fi
