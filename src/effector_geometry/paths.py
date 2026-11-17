@@ -208,6 +208,8 @@ class PathTracker:
         self.best_progress = torch.zeros(num_envs, device=device)
         self.stable_time = torch.zeros(num_envs, device=device)
         self.succeeded = torch.zeros(num_envs, dtype=torch.bool, device=device)
+        # True only on the update where success was first reached (one-time bonus).
+        self.newly_succeeded = torch.zeros(num_envs, dtype=torch.bool, device=device)
 
     @property
     def num_checkpoints(self) -> int:
@@ -220,6 +222,7 @@ class PathTracker:
         self.best_progress[ids] = 0.0
         self.stable_time[ids] = 0.0
         self.succeeded[ids] = False
+        self.newly_succeeded[ids] = False
 
     def checkpoints(self, points: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
         arc = lengths[:, -1:] * self.fractions[None, :]
@@ -242,7 +245,8 @@ class PathTracker:
         self.stable_time = torch.where(
             finished, self.stable_time + dt, torch.zeros_like(self.stable_time)
         )
-        self.succeeded |= self.success_now()
+        self.newly_succeeded = self.success_now() & ~self.succeeded
+        self.succeeded |= self.newly_succeeded
 
     def all_checkpoints(self) -> torch.Tensor:
         return self.next_checkpoint >= self.num_checkpoints

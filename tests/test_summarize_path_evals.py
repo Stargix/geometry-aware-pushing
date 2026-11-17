@@ -17,7 +17,9 @@ def summary_module():
     return module
 
 
-def write_eval(root, run, stamp, success, completion=1.0, scenarios="path_eval_seed2002_n4.json"):
+def write_eval(
+    root, run, stamp, success, completion=1.0, scenarios="path_eval_seed2002_n4.json", clip=1.0
+):
     folder = root / f"{run}_model_999_{stamp}"
     folder.mkdir()
     family = {
@@ -29,6 +31,7 @@ def write_eval(root, run, stamp, success, completion=1.0, scenarios="path_eval_s
         "checkpoint": f"outputs/runs/panda_pushing/{run}/model_999.pt",
         "scenarios": f"outputs/scenarios/{scenarios}",
         "families": {"straight": family, "curve": family},
+        "clip_actions": clip,
     }
     (folder / "results.json").write_text(json.dumps(report))
     return folder / "results.json"
@@ -65,3 +68,14 @@ def test_latest_evaluation_per_seed_and_scenario_filter(summary_module, tmp_path
     assert entry["seeds"] == [1]
     assert entry["replaced_evaluations"] == 1
     assert entry["curve"]["success_mean"] == 1.0
+
+
+def test_action_limit_evaluations_form_their_own_group(summary_module, tmp_path):
+    run = "2026-11-17_08-32-09_path_ent0.002_tool15_abc_seed1"
+    files = [
+        write_eval(tmp_path, run, "20261117-100000", [True, False, False, False]),
+        write_eval(tmp_path, run, "20261117-100100", [True] * 4, clip=0.7),
+    ]
+    summary = summary_module.summarize(summary_module.load(files))
+    assert summary["path_ent0.002_tool15_abc model_999"]["straight"]["success_mean"] == 0.25
+    assert summary["path_ent0.002_tool15_abc model_999 clip0.7"]["straight"]["success_mean"] == 1.0

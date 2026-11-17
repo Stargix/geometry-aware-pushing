@@ -344,7 +344,48 @@ def path_stable_finish(env):
     return (stable_at_goal(env) & command.tracker.all_checkpoints()).float()
 
 
+def cross_track_limit_penalty(env, start: float = 0.02, limit: float = 0.025):
+    """Per-step penalty that is zero below ``start`` and 1 at the success limit.
+
+    It grows quadratically beyond the limit and is capped at 4, so staying just
+    inside 2.5 cm is cheap and drifting just outside it is not.
+    """
+    _, _, _, cross_track, _ = _path_state(env)
+    return torch.square((cross_track - start).clamp_min(0.0) / (limit - start)).clamp(max=4.0)
+
+
+def worst_cross_track_increase(env, floor: float = 0.015, scale: float = 0.005):
+    """Penalize each new episode maximum of the cross-track error above ``floor``.
+
+    The success rule fails an episode on its worst moment, so this charges exactly
+    that: summed over an episode it equals ``(max cross-track - floor) / scale``.
+    The value is divided by the step duration because mjlab scales rewards by it;
+    the weight is therefore the episode-return cost per ``scale`` metres.
+    Rewards run before the tracker update, so the tracker holds the previous maximum.
+    """
+    command, _, _, cross_track, _ = _path_state(env)
+    previous = command.tracker.max_cross_track.clamp_min(floor)
+    increase = (cross_track.clamp_min(floor) - previous).clamp_min(0.0)
+    return increase / scale / env.step_dt
+
+
+def path_success_bonus(env):
+    """One-time bonus on the step after the path success rule is first met.
+
+    Divided by the step duration, so the weight is the bonus in episode return.
+    """
+    command = env.command_manager.get_term("goal")
+    return command.tracker.newly_succeeded.float() / env.step_dt
+
+
+def cross_track_breach(env, limit: float = 0.035):
+    """Terminate once the disk is clearly off the path (beyond the 2.5 cm rule)."""
+    _, _, _, cross_track, _ = _path_state(env)
+    return cross_track > limit
+
+
 TASKS = ("goal", "path")
+PATH_REWARDS = ("base", "limit")
 
 
 def pushing_cfg(
@@ -355,15 +396,25 @@ def pushing_cfg(
     task: str = "goal",
     path: PathTaskCfg | None = None,
     scenarios=None,
+    path_reward: str = "base",
 ):
     """Build a fixed-tool, fixed-disk pushing task.
 
     ``task="goal"`` pushes the disk to a point goal. ``task="path"`` pushes it along
     a reference path from its reset position (issue #10); pass ``scenarios`` (path
     parameter rows) to evaluate frozen paths instead of sampling them.
+
+    ``path_reward="limit"`` adds terms aimed at the 2.5 cm cross-track rule: a
+    steep penalty from 2 cm, a cost for each new episode maximum, a one-time
+    success bonus, and termination beyond 3.5 cm. Use it for training only;
+    evaluation and scripted checks use the base task so no episode ends early.
     """
     if task not in TASKS:
         raise ValueError(f"Unknown task {task!r}; expected one of {TASKS}")
+    if path_reward not in PATH_REWARDS:
+        raise ValueError(f"Unknown path reward {path_reward!r}; expected {PATH_REWARDS}")
+    if path_reward != "base" and task != "path":
+        raise ValueError("path_reward applies to the path task only")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     tool = tool if tool is not None else generate(tool_seed)
     start_joints = {
@@ -433,6 +484,15 @@ def pushing_cfg(
             "stable_finish": RewardTermCfg(func=path_stable_finish, weight=2.0),
             "action_rate": action_rate,
         }
+    terminations = {"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)}
+    if path_reward == "limit":
+        # Initial weights, not tuned. Impulse terms are in episode-return units.
+        rewards |= {
+            "cross_track_limit": RewardTermCfg(func=cross_track_limit_penalty, weight=-0.5),
+            "worst_cross_track": RewardTermCfg(func=worst_cross_track_increase, weight=-1.0),
+            "success_bonus": RewardTermCfg(func=path_success_bonus, weight=5.0),
+        }
+        terminations["cross_track_breach"] = TerminationTermCfg(func=cross_track_breach)
     return ManagerBasedRlEnvCfg(
         scene=SceneCfg(
             num_envs=num_envs,
@@ -485,7 +545,7 @@ def pushing_cfg(
             ),
         },
         rewards=rewards,
-        terminations={"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)},
+        terminations=terminations,
         sim=SimulationCfg(mujoco=MujocoCfg(timestep=0.005, impratio=10)),
         decimation=4,
         episode_length_s=10.0,

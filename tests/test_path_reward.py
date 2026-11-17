@@ -66,3 +66,43 @@ def test_lookahead_observation_is_flattened_and_relative():
     env = make_env([(0.55, 0.01)], [(0, 0)])
     expected = torch.tensor([[0.02, -0.01, 0.04, -0.01]])
     assert torch.allclose(path_lookahead(env), expected, atol=1e-5)
+
+
+def test_limit_penalty_is_zero_below_two_cm_and_steep_beyond_the_limit():
+    pytest.importorskip("mjlab")
+    import torch
+
+    from effector_geometry.pushing_task import cross_track_breach, cross_track_limit_penalty
+
+    positions = [(0.55, 0.01), (0.55, 0.025), (0.55, 0.03), (0.55, 0.05)]
+    env = make_env(positions, [(0, 0)] * 4)
+    expected = torch.tensor([0.0, 1.0, 4.0, 4.0])
+    assert torch.allclose(cross_track_limit_penalty(env), expected, atol=1e-4)
+    assert cross_track_breach(env).tolist() == [False, False, False, True]
+
+
+def test_worst_cross_track_increase_charges_only_new_maxima_above_the_floor():
+    pytest.importorskip("mjlab")
+    import torch
+
+    from effector_geometry.pushing_task import worst_cross_track_increase
+
+    positions = [(0.55, 0.01), (0.55, 0.02), (0.55, 0.03), (0.55, 0.02)]
+    env = make_env(positions, [(0, 0)] * 4)
+    env.command_manager.get_term("goal").tracker.max_cross_track[:] = torch.tensor(
+        [0.0, 0.0, 0.02, 0.03]
+    )
+    # Increase above max(previous, 1.5 cm), per 5 mm, divided by the 0.02 s step.
+    expected = torch.tensor([0.0, 0.005, 0.01, 0.0]) / 0.005 / 0.02
+    assert torch.allclose(worst_cross_track_increase(env), expected, atol=1e-3)
+
+
+def test_success_bonus_is_paid_once_in_return_units():
+    pytest.importorskip("mjlab")
+    import torch
+
+    from effector_geometry.pushing_task import path_success_bonus
+
+    env = make_env([(0.64, 0.0), (0.64, 0.0)], [(0, 0)] * 2)
+    env.command_manager.get_term("goal").tracker.newly_succeeded[:] = torch.tensor([True, False])
+    assert torch.allclose(path_success_bonus(env) * env.step_dt, torch.tensor([1.0, 0.0]))

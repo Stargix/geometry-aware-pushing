@@ -23,6 +23,10 @@ ITERATIONS="${ITERATIONS:-1000}"
 SMOKE_ITERATIONS="${SMOKE_ITERATIONS:-50}"
 # PPO entropy bonus; empty keeps the runner default (0.005).
 ENTROPY_COEF="${ENTROPY_COEF:-}"
+# Path reward for smoke/train: base, or limit (terms aimed at the 2.5 cm rule).
+PATH_REWARD="${PATH_REWARD:-base}"
+# Action limit at evaluation time; empty keeps the training limit (1.0).
+CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
 # Reserved for evaluation scenarios; never use it as a training seed.
@@ -77,23 +81,25 @@ case "$stage" in
     smoke)
         python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
             --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$SMOKE_ITERATIONS" \
-            --seed 0 ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"}
+            --seed 0 --path-reward "$PATH_REWARD" ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"}
         ;;
     train)
         for seed in $SEEDS; do
             python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
                 --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$ITERATIONS" \
-                --seed "$seed" ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"}
+                --seed "$seed" --path-reward "$PATH_REWARD" \
+                ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"}
         done
         ;;
     evaluate)
         [ $# -ge 2 ] || { echo "evaluate needs one or more checkpoint paths" >&2; exit 2; }
         make_scenarios
-        set_name="$(basename "$SCENARIOS" .json)"
+        set_name="$(basename "$SCENARIOS" .json)${CLIP_ACTIONS:+_clip$CLIP_ACTIONS}"
         for checkpoint in "${@:2}"; do
             run="$(basename "$(dirname "$checkpoint")")"
             python scripts/evaluate_path.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
                 --checkpoint "$checkpoint" --tool-seed "$TOOL_SEED" \
+                ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} \
                 --out "outputs/eval/${run}_$(basename "$checkpoint" .pt)_${set_name}_$stamp"
         done
         ;;

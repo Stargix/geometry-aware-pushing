@@ -10,13 +10,19 @@ from mjlab.tasks.registry import register_mjlab_task
 
 from effector_geometry import generate
 from effector_geometry.model import Tool
-from effector_geometry.pushing_task import TASKS, pushing_cfg
+from effector_geometry.pushing_task import PATH_REWARDS, TASKS, pushing_cfg
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--panda-xml", type=Path, required=True)
     parser.add_argument("--task", choices=TASKS, default="goal")
+    parser.add_argument(
+        "--path-reward",
+        choices=PATH_REWARDS,
+        default="base",
+        help="limit: add terms aimed at the 2.5 cm cross-track rule (path task only)",
+    )
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use a saved tool design")
     parser.add_argument("--num-envs", type=int, default=128)
@@ -29,6 +35,8 @@ def main():
     )
     parser.add_argument("--resume", type=Path, help="Checkpoint under outputs/runs/panda_pushing")
     args = parser.parse_args()
+    if args.path_reward != "base" and args.task != "path":
+        parser.error("--path-reward applies to --task path only")
 
     tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
     tool_seed = tool.seed
@@ -38,7 +46,14 @@ def main():
     if not design_path.exists():
         tool.save(design_path)
     print(f"Tool design: {design_path}")
-    env = pushing_cfg(args.panda_xml, tool_seed, args.num_envs, tool=tool, task=args.task)
+    env = pushing_cfg(
+        args.panda_xml,
+        tool_seed,
+        args.num_envs,
+        tool=tool,
+        task=args.task,
+        path_reward=args.path_reward,
+    )
     agent = yam_lift_cube_ppo_runner_cfg()
     agent.experiment_name = "panda_pushing"
     agent.max_iterations = args.iterations
@@ -48,6 +63,8 @@ def main():
             parser.error("--entropy-coef must be non-negative")
         agent.algorithm.entropy_coef = args.entropy_coef
     prefix = "" if args.task == "goal" else f"{args.task}_"
+    if args.path_reward != "base":
+        prefix += f"{args.path_reward}_"
     # A non-default entropy goes first; --resume expects "_<digest>_seed<N>" at the end.
     entropy = "" if args.entropy_coef is None else f"ent{args.entropy_coef:g}_"
     agent.run_name = f"{prefix}{entropy}tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"

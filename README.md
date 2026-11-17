@@ -236,11 +236,20 @@ contact, then rounding-level differences that pushing amplifies. With 32
 paths per type, sampling noise alone is about ±8 points on a 75 % success
 rate. Compare training settings over several seeds on a larger frozen set
 (for example 128 paths per type) with `summarize_path_evals.py`, which
-groups evaluations by run setting and reports success mean ± sd over seeds:
+groups evaluations by run setting and evaluation action limit and reports
+success mean ± sd over seeds:
 
 ```bash
 python scripts/summarize_path_evals.py outputs/eval/*/ --scenarios path_eval_seed2002_n128.json
 ```
+
+Most PPO failures miss the 2.5 cm cross-track rule by less than 1 cm. Training
+with `--path-reward limit` adds terms aimed at that rule: a per-step penalty
+rising steeply from 2 cm, a cost for each new episode maximum of the
+cross-track error above 1.5 cm, a one-time success bonus, and termination
+beyond 3.5 cm. The one-time terms are expressed in episode-return units. Their
+weights are initial values and have not been tuned. Evaluation always uses the
+base task, so no evaluation episode ends early.
 
 ### Running on UCloud
 
@@ -263,7 +272,8 @@ bash deploy/ucloud/run.sh summarize        # success mean +/- sd over seeds per 
 `setup.sh` installs PyTorch from the CUDA 12.8 wheel index, which Blackwell GPUs
 require, and `gpu_check.py` stops early if PyTorch or Warp cannot run kernels on
 the GPU. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
-default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `EVAL_SEED`, default
+default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
+`CLIP_ACTIONS` for evaluation; `EVAL_SEED`, default
 1001; `EVAL_COUNT`, paths per type, default 32) and writes a
 log of each stage to `outputs/ucloud_logs`. For an unattended job, select
 `deploy/ucloud/batch.sh` as the batch script and set `STAGE` (and `CHECKPOINT`,

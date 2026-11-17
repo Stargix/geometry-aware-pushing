@@ -152,3 +152,19 @@ def test_checkpoints_must_be_reached_in_order(pt, torch):
     for x in (0.54, 0.58, 0.62, 0.66):
         tracker.update(torch.tensor([[x, 0.0]]), points, lengths, stable, DT)
     assert tracker.all_checkpoints().item()
+
+
+def test_newly_succeeded_is_set_once_and_cleared_on_reset(pt, torch):
+    params = torch.tensor(pt.paired_scenarios(1, seed=3)["families"]["straight"])
+    points = pt.path_points(params)
+    lengths = pt.arc_lengths(points)
+    tracker = pt.PathTracker(1)
+    trace = follow(pt, torch, params, hold=20)
+    flags = []
+    for step, position in enumerate(trace):
+        stable = torch.full((1,), step >= len(trace) - 20)
+        tracker.update(position, points, lengths, stable, DT)
+        flags.append(bool(tracker.newly_succeeded.item()))
+    assert sum(flags) == 1 and tracker.succeeded.item()
+    tracker.reset()
+    assert not tracker.newly_succeeded.any() and not tracker.succeeded.any()

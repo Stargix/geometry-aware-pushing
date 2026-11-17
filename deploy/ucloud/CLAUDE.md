@@ -70,7 +70,10 @@ Other settings are environment variables in front of the command, for example
 `NUM_ENVS=4096`, `ITERATIONS=1000`, `SEEDS="1 2 3"`, `EVAL_SEED=1001`,
 `EVAL_COUNT=32` (paths per type; with another value the scenario file is
 `path_eval_seed<EVAL_SEED>_n<EVAL_COUNT>.json`), `TASK=path`, `ENTROPY_COEF` empty (runner default 0.005;
-runs with another value get `ent<value>_` in their run name). Never use an evaluation seed (1001, 2002) as a training seed. Pass the same
+runs with another value get `ent<value>_` in their run name), `PATH_REWARD=base`
+(`limit` adds reward terms aimed at the 2.5 cm rule; run names get `limit_`),
+`CLIP_ACTIONS` empty (evaluation only; another value, e.g. 0.7, evaluates with
+smaller actions and is summarized as a separate `clip<value>` group). Never use an evaluation seed (1001, 2002) as a training seed. Pass the same
 `EVAL_SEED` and `EVAL_COUNT` to `evaluate` and `summarize`. Only
 change a setting the user asked for, and report the values used.
 
