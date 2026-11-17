@@ -259,6 +259,10 @@ class PathCommand(PushingGoalCommand):
         position = self.object.data.root_link_pos_w
         stable = stable_at_goal(self._env)
         _, cross_track, _ = project(position[:, :2], self.points, self.lengths)
+        # Every metric must be its own tensor: on reset, mjlab logs each metric and
+        # then zeroes it in place, so a shared tensor is logged as 0 after the first
+        # read (path_success shared episode_success and always logged 0), and an
+        # alias of tracker state would be zeroed with it.
         self.episode_success = self.tracker.succeeded.float()
         self.metrics["object_height"] = position[:, 2]
         self.metrics["position_error"] = torch.linalg.vector_norm(
@@ -267,11 +271,11 @@ class PathCommand(PushingGoalCommand):
         self.metrics["at_goal"] = stable.float()
         self.metrics["episode_success"] = self.episode_success
         self.metrics["cross_track"] = cross_track
-        self.metrics["max_cross_track"] = self.tracker.max_cross_track
+        self.metrics["max_cross_track"] = self.tracker.max_cross_track.clone()
         self.metrics["checkpoints"] = (
             self.tracker.next_checkpoint.float() / self.tracker.num_checkpoints
         )
-        self.metrics["path_success"] = self.episode_success
+        self.metrics["path_success"] = self.episode_success.clone()
 
     def compute_success(self):
         return self.tracker.succeeded

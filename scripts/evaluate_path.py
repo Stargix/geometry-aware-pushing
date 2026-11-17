@@ -105,7 +105,8 @@ def main():
         cross_track = np.array(result["max_cross_track_m"])
         print(
             f"{family}: success {np.mean(result['success']):.1%}, "
-            f"mean/max cross-track {cross_track.mean() * 100:.2f}/{cross_track.max() * 100:.2f} cm, "
+            f"median/mean/max cross-track {np.median(cross_track) * 100:.2f}/"
+            f"{cross_track.mean() * 100:.2f}/{cross_track.max() * 100:.2f} cm, "
             f"completion {np.mean(result['completion']):.1%}, "
             f"mean endpoint error {np.mean(result['endpoint_error_m']) * 100:.2f} cm"
         )

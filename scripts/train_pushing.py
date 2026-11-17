@@ -22,6 +22,11 @@ def main():
     parser.add_argument("--num-envs", type=int, default=128)
     parser.add_argument("--iterations", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--entropy-coef",
+        type=float,
+        help="PPO entropy bonus (runner default 0.005); lower it if the action std keeps growing",
+    )
     parser.add_argument("--resume", type=Path, help="Checkpoint under outputs/runs/panda_pushing")
     args = parser.parse_args()
 
@@ -38,8 +43,14 @@ def main():
     agent.experiment_name = "panda_pushing"
     agent.max_iterations = args.iterations
     agent.seed = args.seed
+    if args.entropy_coef is not None:
+        if args.entropy_coef < 0:
+            parser.error("--entropy-coef must be non-negative")
+        agent.algorithm.entropy_coef = args.entropy_coef
     prefix = "" if args.task == "goal" else f"{args.task}_"
-    agent.run_name = f"{prefix}tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"
+    # A non-default entropy goes first; --resume expects "_<digest>_seed<N>" at the end.
+    entropy = "" if args.entropy_coef is None else f"ent{args.entropy_coef:g}_"
+    agent.run_name = f"{prefix}{entropy}tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"
     agent.clip_actions = 1.0
     agent.logger = "tensorboard"
     if args.resume:

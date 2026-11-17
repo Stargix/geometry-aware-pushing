@@ -20,6 +20,8 @@ TASK="${TASK:-path}"
 NUM_ENVS="${NUM_ENVS:-4096}"
 ITERATIONS="${ITERATIONS:-1000}"
 SMOKE_ITERATIONS="${SMOKE_ITERATIONS:-50}"
+# PPO entropy bonus; empty keeps the runner default (0.005).
+ENTROPY_COEF="${ENTROPY_COEF:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
 # Reserved for evaluation scenarios; never use it as a training seed.
@@ -65,13 +67,13 @@ case "$stage" in
     smoke)
         python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
             --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$SMOKE_ITERATIONS" \
-            --seed 0
+            --seed 0 ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"}
         ;;
     train)
         for seed in $SEEDS; do
             python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
                 --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$ITERATIONS" \
-                --seed "$seed"
+                --seed "$seed" ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"}
         done
         ;;
     evaluate)

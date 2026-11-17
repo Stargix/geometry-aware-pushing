@@ -67,7 +67,8 @@ For Check, `CHECK_ARGS` holds the scripted controller settings the user chose fr
 Other settings are environment variables in front of the command, for example
 `NUM_ENVS=2048 ITERATIONS=1500 bash deploy/ucloud/run.sh train`. Defaults:
 `NUM_ENVS=4096`, `ITERATIONS=1000`, `SEEDS="1 2 3"`, `EVAL_SEED=1001`,
-`TASK=path`. Never use the evaluation seed (1001) as a training seed. Only
+`TASK=path`, `ENTROPY_COEF` empty (runner default 0.005;
+runs with another value get `ent<value>_` in their run name). Never use the evaluation seed (1001) as a training seed. Only
 change a setting the user asked for, and report the values used.
 
 For long training, prefer a batch job. If you use the web terminal, start
@@ -79,6 +80,9 @@ stop it, and reattach with `tmux attach -t train`.
 - Each stage writes `outputs/ucloud_logs/<stage>_<timestamp>.log`. Check
   progress with `tail -n 40 <log>`.
 - GPU use: `nvidia-smi`. Note utilisation and memory when reporting.
+- Training success: `Metrics/goal/path_success` (runs before the logging fix
+  always show 0 there; read `Metrics/goal/episode_success` instead). Also report
+  `Mean action std`; a steady rise well above 1 means the entropy bonus is too high.
 - Training runs and checkpoints: `ls outputs/runs/panda_pushing/`. Each run
   folder name ends in `path_tool<tool seed>_<digest>_seed<training seed>`.
 - Scripted check results: `outputs/path_check/<timestamp>/summary.json`. Each failed
