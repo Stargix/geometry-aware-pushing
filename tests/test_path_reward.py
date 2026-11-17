@@ -123,25 +123,25 @@ def test_finish_distance_counts_only_after_the_last_checkpoint():
     assert torch.allclose(path_finish_distance(env), expected, atol=1e-3)
 
 
-def test_push_pose_rewards_the_tool_behind_the_disk_until_the_first_checkpoint():
+def test_push_pose_pays_only_for_pushing_the_disk_forward_from_behind():
     pytest.importorskip("mjlab")
     import torch
 
     from effector_geometry.pushing_task import push_pose
 
     # The path runs along +x and the disk sits on it at (0.52, 0). The tool point
-    # (at the mount) is 3 cm behind, beside and in front of the disk, then behind
-    # it again after the first checkpoint.
-    env = make_env([(0.52, 0.0)] * 4, [(0, 0)] * 4)
+    # (at the mount) is 3 cm behind the disk while it moves forward at 5 cm/s, behind
+    # it while it is still, in front of it while it moves forward, and behind it
+    # while it moves backward. Only the first is a push from behind.
+    env = make_env([(0.52, 0.0)] * 4, [(0.05, 0.0), (0.0, 0.0), (0.05, 0.0), (-0.05, 0.0)])
     mounts = torch.tensor(
-        [[0.49, 0.0, 0.015], [0.52, -0.03, 0.015], [0.55, 0.0, 0.015], [0.49, 0.0, 0.015]]
+        [[0.49, 0.0, 0.015], [0.49, 0.0, 0.015], [0.55, 0.0, 0.015], [0.49, 0.0, 0.015]]
     )
     quats = torch.tensor([[1.0, 0.0, 0.0, 0.0]] * 4)
     env.scene["robot"] = SimpleNamespace(
         find_sites=lambda name: ([0], [name]),
         data=SimpleNamespace(site_pos_w=mounts[:, None], site_quat_w=quats[:, None]),
     )
-    env.command_manager.get_term("goal").tracker.next_checkpoint[:] = torch.tensor([0, 0, 0, 1])
     behind = 1.0 - torch.tanh(torch.tensor(0.03 / 0.2))
-    expected = torch.stack([behind, torch.tensor(0.0), torch.tensor(0.0), torch.tensor(0.0)])
+    expected = torch.stack([0.5 * behind, torch.tensor(0.0), torch.tensor(0.0), torch.tensor(0.0)])
     assert torch.allclose(push_pose(env, [[0.0, 0.0, 0.0]]), expected, atol=1e-4)

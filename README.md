@@ -257,14 +257,17 @@ disk passed the last checkpoint (within 2.5 cm of the end) and came to rest
 reward barely changes over that range and penalizes motion near the goal.
 The other failures were brief mid-path excursions to 2.5-3.3 cm, and one seed
 in five never learned to push: it approached the disk but never reached the
-first checkpoint. `--path-reward limit2` addresses all three:
+first checkpoint. `--path-reward limit3` addresses all three:
 
 - a finish term, active after the last checkpoint, that rises linearly from 0
   at 2.5 cm to 1 at the end point, with no speed penalty;
 - the limit terms with a 5 mm training margin: the steep penalty starts at
   1.5 cm and reaches 1 at 2.0 cm, and the worst-error cost starts at 1.0 cm;
-- a pushing-pose term until the first checkpoint: tool proximity to the disk
-  times how well the tool-to-disk direction matches the path direction.
+- a pushing term: tool proximity to the disk, times how well the tool-to-disk
+  direction matches the path direction, times the disk's forward speed along
+  the path. It pays nothing for holding a pose; an earlier version
+  (`limit2`) did, and its policies learned to sit behind the disk without
+  pushing.
 
 ### Running on UCloud
 

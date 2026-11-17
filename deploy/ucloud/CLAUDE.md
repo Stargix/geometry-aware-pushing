@@ -72,8 +72,9 @@ Other settings are environment variables in front of the command, for example
 `path_eval_seed<EVAL_SEED>_n<EVAL_COUNT>.json`), `TASK=path`, `ENTROPY_COEF` empty (runner default 0.005;
 runs with another value get `ent<value>_` in their run name), `PATH_REWARD=base`
 (`limit` adds reward terms aimed at the 2.5 cm rule; run names get `limit_`;
-`limit2` trains with a 5 mm margin and adds end-point and pushing-pose shaping;
-run names get `limit2_`),
+`limit3` trains with a 5 mm margin and adds end-point and pushing-pose shaping;
+run names get `limit3_`; `limit2` was an earlier version
+whose pose reward stalled training: do not evaluate `limit2_` runs),
 `CLIP_ACTIONS` empty (evaluation only; another value, e.g. 0.7, evaluates with
 smaller actions and is summarized as a separate `clip<value>` group). Never use an evaluation seed (1001, 2002) as a training seed. Pass the same
 `EVAL_SEED` and `EVAL_COUNT` to `evaluate` and `summarize`. Only

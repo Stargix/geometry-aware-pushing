@@ -24,7 +24,7 @@ SMOKE_ITERATIONS="${SMOKE_ITERATIONS:-50}"
 # PPO entropy bonus; empty keeps the runner default (0.005).
 ENTROPY_COEF="${ENTROPY_COEF:-}"
 # Path reward for smoke/train: base, limit (terms aimed at the 2.5 cm rule), or
-# limit2 (limit with a 5 mm margin, plus end-point and pushing-pose shaping).
+# limit3 (limit with a 5 mm margin, plus end-point and pushing-pose shaping).
 PATH_REWARD="${PATH_REWARD:-base}"
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"

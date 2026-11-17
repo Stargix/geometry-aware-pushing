@@ -387,21 +387,22 @@ def path_success_bonus(env):
 
 
 def push_pose(env, points, scale: float = 0.2):
-    """Reward the tool near the disk on the side opposite the path direction.
+    """Reward pushing the disk forward along the path from behind it.
 
     Approach alone lets a policy hover next to the disk without ever pushing it
     (one limit seed never reached a checkpoint). This is the approach reward times
-    how well the tool-to-disk direction matches the path tangent, so it points the
-    tool behind the disk. It is active only until the first checkpoint, so it
-    shapes the start of pushing and does not constrain steering afterwards.
+    how well the tool-to-disk direction matches the path tangent, times the disk's
+    forward speed along the path (as in ``velocity_along_path``, negatives clipped).
+    It pays nothing for holding a pose: the first version did, and was switched off
+    at the first checkpoint, so policies learned to sit behind the disk (job 6).
     """
-    command, _, _, _, tangent = _path_state(env)
+    _, _, _, _, tangent = _path_state(env)
     offset, distance = _tool_to_disk(env, points)
     planar = offset[:, :2]
     direction = planar / torch.linalg.vector_norm(planar, dim=-1, keepdim=True).clamp_min(1e-6)
     alignment = (direction * tangent).sum(dim=-1).clamp_min(0.0)
-    started = command.tracker.next_checkpoint > 0
-    return (1.0 - torch.tanh(distance / scale)) * alignment * ~started
+    forward = velocity_along_path(env).clamp_min(0.0)
+    return (1.0 - torch.tanh(distance / scale)) * alignment * forward
 
 
 def path_finish_distance(env, radius: float = 0.025):
@@ -425,7 +426,7 @@ def cross_track_breach(env, limit: float = 0.035):
 
 
 TASKS = ("goal", "path")
-PATH_REWARDS = ("base", "limit", "limit2")
+PATH_REWARDS = ("base", "limit", "limit3")
 
 
 def pushing_cfg(
@@ -446,11 +447,10 @@ def pushing_cfg(
 
     ``path_reward="limit"`` adds terms aimed at the 2.5 cm cross-track rule: a
     steep penalty from 2 cm, a cost for each new episode maximum, a one-time
-    success bonus, and termination beyond 3.5 cm. ``"limit2"`` trains the same
+    success bonus, and termination beyond 3.5 cm. ``"limit3"`` trains the same
     terms with a 5 mm margin (penalty from 1.5 cm, 1 at 2 cm; worst-error cost
     from 1 cm), rewards closing the last 2.5 cm to the end point once every
-    checkpoint is passed, and rewards a pushing pose behind the disk until the
-    first checkpoint.
+    checkpoint is passed, and rewards pushing the disk forward from behind.
     Use these for training only; evaluation and scripted checks use the base
     task so no episode ends early.
     """
@@ -530,11 +530,11 @@ def pushing_cfg(
             "action_rate": action_rate,
         }
     terminations = {"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)}
-    if path_reward in ("limit", "limit2"):
+    if path_reward in ("limit", "limit3"):
         # Initial weights, not tuned. Impulse terms are in episode-return units.
-        # limit2 trains with a 5 mm margin below the 2.5 cm evaluation rule, since
+        # limit3 trains with a 5 mm margin below the 2.5 cm evaluation rule, since
         # the remaining limit failures were brief excursions to 2.5-3.3 cm.
-        margin = path_reward == "limit2"
+        margin = path_reward == "limit3"
         limit_params = {"start": 0.015, "limit": 0.02} if margin else {}
         worst_params = {"floor": 0.01} if margin else {}
         rewards |= {
@@ -547,7 +547,7 @@ def pushing_cfg(
             "success_bonus": RewardTermCfg(func=path_success_bonus, weight=5.0),
         }
         terminations["cross_track_breach"] = TerminationTermCfg(func=cross_track_breach)
-    if path_reward == "limit2":
+    if path_reward == "limit3":
         rewards["finish_distance"] = RewardTermCfg(func=path_finish_distance, weight=2.0)
         rewards["push_pose"] = RewardTermCfg(
             func=push_pose, weight=0.3, params={"points": points.tolist()}
