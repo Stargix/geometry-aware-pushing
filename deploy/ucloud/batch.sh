@@ -4,10 +4,11 @@
 # submitting; any other run.sh variable (NUM_ENVS, ITERATIONS, ...) can be added.
 set -euo pipefail
 
-export STAGE="${STAGE:-check}"      # check | sweep | smoke | train | evaluate
+export STAGE="${STAGE:-check}"      # check | sweep | smoke | train | evaluate | summarize
 export SEEDS="${SEEDS:-1 2 3}"      # used by train
-export CHECKPOINT="${CHECKPOINT:-}" # used by evaluate
+export CHECKPOINT="${CHECKPOINT:-}" # used by evaluate; several paths separated by spaces
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bash "$HERE/setup.sh"
-bash "$HERE/run.sh" "$STAGE" ${CHECKPOINT:+"$CHECKPOINT"}
+# CHECKPOINT is split on spaces on purpose, so several checkpoints can be given.
+bash "$HERE/run.sh" "$STAGE" $CHECKPOINT

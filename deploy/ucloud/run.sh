@@ -5,7 +5,8 @@
 #   bash deploy/ucloud/run.sh sweep            # compare scripted controller settings
 #   bash deploy/ucloud/run.sh smoke            # short PPO run to check the reward terms
 #   bash deploy/ucloud/run.sh train            # one PPO run per seed in SEEDS
-#   bash deploy/ucloud/run.sh evaluate CKPT    # evaluate a checkpoint on the frozen scenarios
+#   bash deploy/ucloud/run.sh evaluate CKPT... # evaluate checkpoints on the frozen scenarios
+#   bash deploy/ucloud/run.sh summarize        # mean and spread over seeds per training setting
 #
 # Settings come from environment variables (defaults below). Outputs go to the
 # repository's outputs/ folder, which is on the persistent /work mount, and every
@@ -26,14 +27,22 @@ SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
 # Reserved for evaluation scenarios; never use it as a training seed.
 EVAL_SEED="${EVAL_SEED:-1001}"
-SCENARIOS="${SCENARIOS:-outputs/scenarios/path_eval_seed${EVAL_SEED}.json}"
+# Paths per type in the evaluation set. 32 gives about +/-8 points of sampling noise on
+# a success rate near 75 %; 128 about +/-4. Keep one set per comparison.
+EVAL_COUNT="${EVAL_COUNT:-32}"
+if [ "$EVAL_COUNT" = 32 ]; then
+    default_scenarios="outputs/scenarios/path_eval_seed${EVAL_SEED}.json"
+else
+    default_scenarios="outputs/scenarios/path_eval_seed${EVAL_SEED}_n${EVAL_COUNT}.json"
+fi
+SCENARIOS="${SCENARIOS:-$default_scenarios}"
 # Extra check_path_push.py arguments for the gate, e.g. the best sweep settings:
 # CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"
 CHECK_ARGS="${CHECK_ARGS:-}"
 # Each setting takes several values; all combinations run in one simulation.
 SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0.7 1.0 --reposition 35 180}"
 
-stage="${1:?usage: run.sh check|sweep|smoke|train|evaluate CHECKPOINT}"
+stage="${1:?usage: run.sh check|sweep|smoke|train|evaluate CHECKPOINT...|summarize}"
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONUNBUFFERED=1
@@ -46,7 +55,8 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 
 make_scenarios() {
     if [ ! -f "$SCENARIOS" ]; then
-        python scripts/make_path_scenarios.py --seed "$EVAL_SEED" --out "$SCENARIOS"
+        python scripts/make_path_scenarios.py --seed "$EVAL_SEED" --count "$EVAL_COUNT" \
+            --out "$SCENARIOS"
     fi
 }
 
@@ -77,11 +87,19 @@ case "$stage" in
         done
         ;;
     evaluate)
-        checkpoint="${2:?evaluate needs a checkpoint path}"
+        [ $# -ge 2 ] || { echo "evaluate needs one or more checkpoint paths" >&2; exit 2; }
         make_scenarios
-        python scripts/evaluate_path.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
-            --checkpoint "$checkpoint" --tool-seed "$TOOL_SEED" \
-            --out "outputs/eval/$(basename "$(dirname "$checkpoint")")_$(basename "$checkpoint" .pt)_$stamp"
+        set_name="$(basename "$SCENARIOS" .json)"
+        for checkpoint in "${@:2}"; do
+            run="$(basename "$(dirname "$checkpoint")")"
+            python scripts/evaluate_path.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
+                --checkpoint "$checkpoint" --tool-seed "$TOOL_SEED" \
+                --out "outputs/eval/${run}_$(basename "$checkpoint" .pt)_${set_name}_$stamp"
+        done
+        ;;
+    summarize)
+        python scripts/summarize_path_evals.py outputs/eval/*/ --scenarios "$SCENARIOS" \
+            --out "outputs/eval_summaries/$(basename "$SCENARIOS" .json)_$stamp.json"
         ;;
     *)
         echo "Unknown stage: $stage" >&2

@@ -227,8 +227,20 @@ gate. Failed cases report where the disk was furthest off the path and, for
 curves, whether it cut inside the bend. The path geometry and success rule are
 unit-tested. On a first UCloud run, the original controller passed 15/16
 straight paths but only 3/16 curves, all failing on cross-track error
-(2.5–3.6 cm) with accurate endpoints; the revised controller and the
-evaluation have not yet been run.
+(2.5–3.6 cm) with accurate endpoints; the revised controller passed 16/16
+on both.
+
+Evaluation is not repeatable episode by episode on the GPU: re-running the
+same checkpoint on the same scenarios gives identical traces until first
+contact, then rounding-level differences that pushing amplifies. With 32
+paths per type, sampling noise alone is about ±8 points on a 75 % success
+rate. Compare training settings over several seeds on a larger frozen set
+(for example 128 paths per type) with `summarize_path_evals.py`, which
+groups evaluations by run setting and reports success mean ± sd over seeds:
+
+```bash
+python scripts/summarize_path_evals.py outputs/eval/*/ --scenarios path_eval_seed2002_n128.json
+```
 
 ### Running on UCloud
 
@@ -244,16 +256,18 @@ bash deploy/ucloud/setup.sh                 # first job only; reuses the environ
 bash deploy/ucloud/run.sh check             # GPU check, pytest, scripted point and path pushes
 bash deploy/ucloud/run.sh smoke             # 50-iteration PPO run
 SEEDS="1 2 3" bash deploy/ucloud/run.sh train
-bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/RUN/model_999.pt
+bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/RUN*/model_999.pt
+bash deploy/ucloud/run.sh summarize        # success mean +/- sd over seeds per setting
 ```
 
 `setup.sh` installs PyTorch from the CUDA 12.8 wheel index, which Blackwell GPUs
 require, and `gpu_check.py` stops early if PyTorch or Warp cannot run kernels on
 the GPU. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
-default 4096; `ITERATIONS`; `SEEDS`; `EVAL_SEED`, default 1001) and writes a
+default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `EVAL_SEED`, default
+1001; `EVAL_COUNT`, paths per type, default 32) and writes a
 log of each stage to `outputs/ucloud_logs`. For an unattended job, select
-`deploy/ucloud/batch.sh` as the batch script and set `STAGE` (and `CHECKPOINT`
-for `evaluate`) at its top. Batch jobs stop at their time limit; continue an
+`deploy/ucloud/batch.sh` as the batch script and set `STAGE` (and `CHECKPOINT`,
+space-separated, for `evaluate`) at its top. Batch jobs stop at their time limit; continue an
 interrupted run with `--resume`.
 
 ## Working together

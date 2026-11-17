@@ -60,15 +60,18 @@ previous one passes and the user agrees.
 | Check | `CHECK_ARGS="<chosen settings>" bash deploy/ucloud/run.sh check` | pytest passes; `check_path_push.py` reports at least 15/16 per family and both negative controls fail; ends with "Stage check finished" |
 | Smoke | `bash deploy/ucloud/run.sh smoke` | 50 iterations complete without errors; mean reward and episode length are reported |
 | Train | `SEEDS="1 2 3" bash deploy/ucloud/run.sh train` | Each seed reaches its final iteration and writes `model_<N>.pt` |
-| Evaluate | `bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/<RUN>/model_<N>.pt` | Writes `results.json`; run once per seed on the same scenario file |
+| Evaluate | `bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/<RUN>/model_<N>.pt ...` | One `results.json` per checkpoint; every seed of a comparison on the same scenario file |
+| Summarize | `bash deploy/ucloud/run.sh summarize` | Prints success mean +/- sd over seeds per training setting and writes `outputs/eval_summaries/<set>_<timestamp>.json` |
 
 For Check, `CHECK_ARGS` holds the scripted controller settings the user chose from a sweep, for example
 `CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"`; leave it empty to use the defaults.
 Other settings are environment variables in front of the command, for example
 `NUM_ENVS=2048 ITERATIONS=1500 bash deploy/ucloud/run.sh train`. Defaults:
 `NUM_ENVS=4096`, `ITERATIONS=1000`, `SEEDS="1 2 3"`, `EVAL_SEED=1001`,
-`TASK=path`, `ENTROPY_COEF` empty (runner default 0.005;
-runs with another value get `ent<value>_` in their run name). Never use the evaluation seed (1001) as a training seed. Only
+`EVAL_COUNT=32` (paths per type; with another value the scenario file is
+`path_eval_seed<EVAL_SEED>_n<EVAL_COUNT>.json`), `TASK=path`, `ENTROPY_COEF` empty (runner default 0.005;
+runs with another value get `ent<value>_` in their run name). Never use an evaluation seed (1001, 2002) as a training seed. Pass the same
+`EVAL_SEED` and `EVAL_COUNT` to `evaluate` and `summarize`. Only
 change a setting the user asked for, and report the values used.
 
 For long training, prefer a batch job. If you use the web terminal, start
@@ -114,6 +117,13 @@ Common cases:
 - **Job hit its time limit:** report the last checkpoint written.
 
 ## Reporting
+
+Evaluation is not repeatable episode by episode: GPU contact simulation differs
+at rounding level once the tool touches the disk, and pushing amplifies it, so
+re-evaluating a checkpoint moves single-seed success by several points. Compare
+training settings with the `summarize` table (mean +/- sd over seeds), never by
+one seed or one case, and do not call a difference smaller than the seed spread
+a result. Report stalled seeds separately.
 
 After each stage, give the user a short report: stage, pass or fail, key
 numbers (success rate per family, mean/max cross-track error, completion,
