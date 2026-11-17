@@ -190,6 +190,65 @@ Saved designs from earlier versions of the composed generator can be loaded,
 but their configuration is migrated and the resulting digest may differ. Keep
 the original files and manifest when reproducing an older asset bank.
 
+## Path-tracking baseline (in progress, issue #10)
+
+`--task path` pushes the disk along a reference path that starts at its reset
+position: a straight segment or a single-bend curve (`sin` profile, either
+direction) of 12–16 cm, with curve offsets of 3.5–4.5 cm. Paired straight and
+curved paths share start and end positions. The policy additionally observes
+four look-ahead path points relative to the disk. Rewards favour new progress
+along the path while near it, velocity along the path, small cross-track error,
+and a stable finish after all checkpoints. The reward weights are initial values
+and have not been tuned.
+
+Success, computed separately from the reward in `effector_geometry.paths`,
+requires checkpoints at 25/50/75/100 % of the path to be reached in order
+(within 2.5 cm), a maximum cross-track error of 2.5 cm over the episode, and the
+existing stable finish at the endpoint held for 0.3 s. Success is latched;
+an episode that times out without it fails. Freeze these settings and the path
+ranges before PPO training.
+
+```bash
+python scripts/make_path_scenarios.py --seed 1001 --count 32 --out outputs/scenarios/path_eval.json
+python scripts/check_path_push.py --panda-xml /path/to/panda_nohand.xml --scenarios outputs/scenarios/path_eval.json
+python scripts/train_pushing.py --task path --panda-xml /path/to/panda_nohand.xml --num-envs 1024 --seed 1
+python scripts/evaluate_path.py --panda-xml /path/to/panda_nohand.xml --scenarios outputs/scenarios/path_eval.json --checkpoint outputs/runs/panda_pushing/RUN/model_999.pt --out outputs/eval/path_seed1
+```
+
+`check_path_push.py` runs a scripted controller on the first 16 scenarios of
+each family. It also scores two negative controls offline, which must fail: a
+stationary disk, and the straight-path traces scored against the curves with
+the same endpoints. Use evaluation scenario seeds that are never used for
+training, and evaluate every training seed on the same scenario file. The path
+geometry and success rule are unit-tested. The mjlab task, the scripted
+controller and the evaluation have not yet been run.
+
+### Running on UCloud
+
+`deploy/ucloud` sets up and runs the baseline on a UCloud GPU job (written
+for one B200, not yet run there). Put the repository in a UCloud drive
+folder, either by uploading it or with `git clone` in a Terminal job, and mount
+that folder under `/work` when starting the job. The Python environment, uv
+cache and MuJoCo Menagerie are installed beside the repository, so they persist
+between jobs; `outputs/` stays inside the repository.
+
+```bash
+bash deploy/ucloud/setup.sh                 # first job only; reuses the environment afterwards
+bash deploy/ucloud/run.sh check             # GPU check, pytest, scripted point and path pushes
+bash deploy/ucloud/run.sh smoke             # 50-iteration PPO run
+SEEDS="1 2 3" bash deploy/ucloud/run.sh train
+bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/RUN/model_999.pt
+```
+
+`setup.sh` installs PyTorch from the CUDA 12.8 wheel index, which Blackwell GPUs
+require, and `gpu_check.py` stops early if PyTorch or Warp cannot run kernels on
+the GPU. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
+default 4096; `ITERATIONS`; `SEEDS`; `EVAL_SEED`, default 1001) and writes a
+log of each stage to `outputs/ucloud_logs`. For an unattended job, select
+`deploy/ucloud/batch.sh` as the batch script and set `STAGE` (and `CHECKPOINT`
+for `evaluate`) at its top. Batch jobs stop at their time limit; continue an
+interrupted run with `--resume`.
+
 ## Working together
 
 - `main` holds reviewed, reproducible milestones; `dev` is the integration branch.

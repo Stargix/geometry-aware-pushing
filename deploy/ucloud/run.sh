@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Run one stage of the path-tracking baseline on UCloud.
+#
+#   bash deploy/ucloud/run.sh check            # tests, scenarios and scripted path check
+#   bash deploy/ucloud/run.sh smoke            # short PPO run to check the reward terms
+#   bash deploy/ucloud/run.sh train            # one PPO run per seed in SEEDS
+#   bash deploy/ucloud/run.sh evaluate CKPT    # evaluate a checkpoint on the frozen scenarios
+#
+# Settings come from environment variables (defaults below). Outputs go to the
+# repository's outputs/ folder, which is on the persistent /work mount, and every
+# stage also writes a log under outputs/ucloud_logs.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK="${WORK_DIR:-$(dirname "$REPO")}"
+VENV="${VENV_DIR:-$WORK/venv-pushing}"
+PANDA_XML="${PANDA_XML:-${MENAGERIE_DIR:-$WORK/mujoco_menagerie}/franka_emika_panda/panda_nohand.xml}"
+TASK="${TASK:-path}"
+NUM_ENVS="${NUM_ENVS:-4096}"
+ITERATIONS="${ITERATIONS:-1000}"
+SMOKE_ITERATIONS="${SMOKE_ITERATIONS:-50}"
+SEEDS="${SEEDS:-1 2 3}"
+TOOL_SEED="${TOOL_SEED:-15}"
+# Reserved for evaluation scenarios; never use it as a training seed.
+EVAL_SEED="${EVAL_SEED:-1001}"
+SCENARIOS="${SCENARIOS:-outputs/scenarios/path_eval_seed${EVAL_SEED}.json}"
+
+stage="${1:?usage: run.sh check|smoke|train|evaluate CHECKPOINT}"
+cd "$REPO"
+source "$VENV/bin/activate"
+export PYTHONUNBUFFERED=1
+mkdir -p outputs/ucloud_logs
+stamp="$(date +%Y%m%d-%H%M%S)"
+log="outputs/ucloud_logs/${stage}_${stamp}.log"
+exec > >(tee -a "$log") 2>&1
+echo "Stage $stage, commit $(git rev-parse --short HEAD 2>/dev/null || echo unknown), log $log"
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+
+make_scenarios() {
+    if [ ! -f "$SCENARIOS" ]; then
+        python scripts/make_path_scenarios.py --seed "$EVAL_SEED" --out "$SCENARIOS"
+    fi
+}
+
+case "$stage" in
+    check)
+        python deploy/ucloud/gpu_check.py
+        python -m pytest -q
+        make_scenarios
+        python scripts/check_push.py --panda-xml "$PANDA_XML"
+        python scripts/check_path_push.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
+            --out "outputs/path_check/$stamp"
+        ;;
+    smoke)
+        python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
+            --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$SMOKE_ITERATIONS" \
+            --seed 0
+        ;;
+    train)
+        for seed in $SEEDS; do
+            python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
+                --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$ITERATIONS" \
+                --seed "$seed"
+        done
+        ;;
+    evaluate)
+        checkpoint="${2:?evaluate needs a checkpoint path}"
+        make_scenarios
+        python scripts/evaluate_path.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
+            --checkpoint "$checkpoint" --tool-seed "$TOOL_SEED" \
+            --out "outputs/eval/$(basename "$(dirname "$checkpoint")")_$(basename "$checkpoint" .pt)_$stamp"
+        ;;
+    *)
+        echo "Unknown stage: $stage" >&2
+        exit 2
+        ;;
+esac
+echo "Stage $stage finished"

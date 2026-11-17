@@ -1,4 +1,4 @@
-"""Train the single-tool Panda pushing baseline."""
+"""Train the single-tool Panda pushing baseline (point goal or reference path)."""
 
 import argparse
 import re
@@ -10,12 +10,13 @@ from mjlab.tasks.registry import register_mjlab_task
 
 from effector_geometry import generate
 from effector_geometry.model import Tool
-from effector_geometry.pushing_task import pushing_cfg
+from effector_geometry.pushing_task import TASKS, pushing_cfg
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--panda-xml", type=Path, required=True)
+    parser.add_argument("--task", choices=TASKS, default="goal")
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use a saved tool design")
     parser.add_argument("--num-envs", type=int, default=128)
@@ -32,12 +33,13 @@ def main():
     if not design_path.exists():
         tool.save(design_path)
     print(f"Tool design: {design_path}")
-    env = pushing_cfg(args.panda_xml, tool_seed, args.num_envs, tool=tool)
+    env = pushing_cfg(args.panda_xml, tool_seed, args.num_envs, tool=tool, task=args.task)
     agent = yam_lift_cube_ppo_runner_cfg()
     agent.experiment_name = "panda_pushing"
     agent.max_iterations = args.iterations
     agent.seed = args.seed
-    agent.run_name = f"tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"
+    prefix = "" if args.task == "goal" else f"{args.task}_"
+    agent.run_name = f"{prefix}tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"
     agent.clip_actions = 1.0
     agent.logger = "tensorboard"
     if args.resume:
@@ -51,7 +53,7 @@ def main():
         agent.resume = True
         agent.load_run = re.escape(checkpoint.parent.name)
         agent.load_checkpoint = re.escape(checkpoint.name)
-    task_id = "Geometry-Panda-Pushing"
+    task_id = "Geometry-Panda-Pushing" if args.task == "goal" else "Geometry-Panda-PathPushing"
     register_mjlab_task(task_id, env, env, agent)
     launch_training(task_id, TrainConfig(env=env, agent=agent, log_root="outputs/runs"))
 

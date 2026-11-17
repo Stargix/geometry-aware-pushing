@@ -29,6 +29,17 @@ from . import generate
 from .geometry import sample_surface
 from .mjlab_scene import disk_spec, panda_entity, validate_start
 from .model import Tool
+from .paths import (
+    PathTaskCfg,
+    PathTracker,
+    arc_lengths,
+    lookahead_points,
+    path_points,
+    project,
+    sample_paths,
+)
+
+DISK_HEIGHT = 0.015
 
 
 def limit_orientation(reference, desired, max_angle):
@@ -181,10 +192,174 @@ class PushingGoalCfg(LiftingCommandCfg):
         return PushingGoalCommand(self, env)
 
 
+class PathCommand(PushingGoalCommand):
+    """Reference path starting at the disk's reset position; the goal is its endpoint.
+
+    The goal position is kept in ``target_pos`` so the stable-finish check, goal
+    observations and goal rewards of the point-goal task apply to the endpoint.
+    Success is latched once the path rule in ``paths.PathTracker`` is met; an
+    episode that times out without it is a failure.
+    """
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        task = cfg.path
+        self.task = task
+        self.params = torch.zeros(self.num_envs, 5, device=self.device)
+        self.points = torch.zeros(self.num_envs, task.resolution, 2, device=self.device)
+        self.lengths = torch.zeros(self.num_envs, task.resolution, device=self.device)
+        self.tracker = PathTracker(self.num_envs, task.success, device=self.device)
+        self.scenarios = (
+            torch.tensor(cfg.scenarios, device=self.device, dtype=torch.float32)
+            if cfg.scenarios
+            else None
+        )
+        for name in ("cross_track", "max_cross_track", "checkpoints", "path_success"):
+            self.metrics[name] = torch.zeros(self.num_envs, device=self.device)
+
+    def _resample_command(self, env_ids):
+        n = len(env_ids)
+        self.episode_success[env_ids] = 0.0
+        if self.scenarios is not None:
+            # Frozen evaluation: environment i always runs scenario i.
+            params = self.scenarios[env_ids % len(self.scenarios)]
+        else:
+            params = sample_paths(
+                n, self.task.ranges, self.task.curve_probability, device=self.device
+            )
+        origins = self._env.scene.env_origins[env_ids]
+        points = path_points(params, self.task.resolution) + origins[:, None, :2]
+        self.params[env_ids] = params
+        self.points[env_ids] = points
+        self.lengths[env_ids] = arc_lengths(points)
+        self.tracker.reset(env_ids)
+        self.target_pos[env_ids, :2] = points[:, -1]
+        self.target_pos[env_ids, 2] = origins[:, 2] + DISK_HEIGHT
+
+        position = torch.cat((points[:, 0], origins[:, 2:] + DISK_HEIGHT + 1e-4), dim=-1)
+        quat = torch.zeros(n, 4, device=self.device)
+        quat[:, 0] = 1.0
+        self.object.write_root_link_pose_to_sim(torch.cat((position, quat), -1), env_ids=env_ids)
+        self.object.write_root_link_velocity_to_sim(
+            torch.zeros(n, 6, device=self.device), env_ids=env_ids
+        )
+        self._pending_forward = True
+
+    def compute(self, dt, env_ids=None):
+        # Advance the tracker once per environment step only. mjlab also calls
+        # compute on the reset path (env_ids given), where no time has passed;
+        # on auto-reset steps freshly reset environments receive dt = 0.
+        if env_ids is None:
+            planar = self.object.data.root_link_pos_w[:, :2]
+            stable = stable_at_goal(self._env)
+            self.tracker.update(planar, self.points, self.lengths, stable, dt)
+        super().compute(dt, env_ids)
+
+    def _update_metrics(self):
+        position = self.object.data.root_link_pos_w
+        stable = stable_at_goal(self._env)
+        _, cross_track, _ = project(position[:, :2], self.points, self.lengths)
+        self.episode_success = self.tracker.succeeded.float()
+        self.metrics["object_height"] = position[:, 2]
+        self.metrics["position_error"] = torch.linalg.vector_norm(
+            self.target_pos - position, dim=-1
+        )
+        self.metrics["at_goal"] = stable.float()
+        self.metrics["episode_success"] = self.episode_success
+        self.metrics["cross_track"] = cross_track
+        self.metrics["max_cross_track"] = self.tracker.max_cross_track
+        self.metrics["checkpoints"] = (
+            self.tracker.next_checkpoint.float() / self.tracker.num_checkpoints
+        )
+        self.metrics["path_success"] = self.episode_success
+
+    def compute_success(self):
+        return self.tracker.succeeded
+
+
+@dataclass(kw_only=True)
+class PathCommandCfg(PushingGoalCfg):
+    path: PathTaskCfg = field(default_factory=PathTaskCfg)
+    scenarios: tuple | None = None
+    """Frozen path parameter rows for evaluation; None samples paths per episode."""
+
+    def build(self, env):
+        return PathCommand(self, env)
+
+
+def _path_state(env):
+    command = env.command_manager.get_term("goal")
+    planar = env.scene["disk"].data.root_link_pos_w[:, :2]
+    progress, cross_track, tangent = project(planar, command.points, command.lengths)
+    return command, planar, progress, cross_track, tangent
+
+
+def path_lookahead(env):
+    """Path points ahead of the disk's projection, relative to the disk, world axes."""
+    command, planar, progress, _, _ = _path_state(env)
+    ahead = lookahead_points(
+        planar, command.points, command.lengths, progress, command.task.lookahead
+    )
+    return ahead.reshape(env.num_envs, -1)
+
+
+def path_progress(env, gate: float = 0.05, speed: float = 0.1):
+    """Reward new arc-length progress, only while the disk stays near the path.
+
+    Progress is measured against the best progress recorded so far, so moving back
+    and forth along the path earns nothing. Rewards are computed before the
+    command updates its tracker in each step.
+    """
+    command, _, progress, cross_track, _ = _path_state(env)
+    gain = (progress - command.tracker.best_progress).clamp_min(0.0)
+    return (gain / (speed * env.step_dt)).clamp(max=1.0) * (cross_track < gate)
+
+
+def velocity_along_path(env, gate: float = 0.05):
+    """Disk velocity along the local path tangent, zero when far from the path."""
+    _, _, _, cross_track, tangent = _path_state(env)
+    velocity = env.scene["disk"].data.root_link_lin_vel_w[:, :2]
+    speed = (velocity * tangent).sum(dim=-1)
+    return (speed / 0.1).clamp(-1.0, 1.0) * (cross_track < gate)
+
+
+def cross_track_penalty(env, scale: float = 0.025):
+    """Squared cross-track error in units of the success tolerance, capped."""
+    _, _, _, cross_track, _ = _path_state(env)
+    return torch.square(cross_track / scale).clamp(max=4.0)
+
+
+def path_finish(env):
+    """Goal proximity, but only once every checkpoint has been passed in order."""
+    command = env.command_manager.get_term("goal")
+    return goal_proximity(env) * command.tracker.all_checkpoints()
+
+
+def path_stable_finish(env):
+    command = env.command_manager.get_term("goal")
+    return (stable_at_goal(env) & command.tracker.all_checkpoints()).float()
+
+
+TASKS = ("goal", "path")
+
+
 def pushing_cfg(
-    panda_xml: Path, tool_seed: int = 15, num_envs: int = 128, tool: Tool | None = None
+    panda_xml: Path,
+    tool_seed: int = 15,
+    num_envs: int = 128,
+    tool: Tool | None = None,
+    task: str = "goal",
+    path: PathTaskCfg | None = None,
+    scenarios=None,
 ):
-    """Build a fixed-tool, fixed-disk goal-pushing task."""
+    """Build a fixed-tool, fixed-disk pushing task.
+
+    ``task="goal"`` pushes the disk to a point goal. ``task="path"`` pushes it along
+    a reference path from its reset position (issue #10); pass ``scenarios`` (path
+    parameter rows) to evaluate frozen paths instead of sampling them.
+    """
+    if task not in TASKS:
+        raise ValueError(f"Unknown task {task!r}; expected one of {TASKS}")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     tool = tool if tool is not None else generate(tool_seed)
     start_joints = {
@@ -213,7 +388,7 @@ def pushing_cfg(
         "disk_velocity": ObservationTermCfg(func=disk_velocity),
         "previous_action": ObservationTermCfg(func=mdp.last_action),
     }
-    goal = PushingGoalCfg(
+    command_args = dict(
         entity_name="disk",
         success_threshold=0.02,
         resampling_time_range=(1.0e9, 1.0e9),
@@ -225,6 +400,35 @@ def pushing_cfg(
             x=(0.50, 0.54), y=(-0.04, 0.04), z=(0.0151, 0.0151), yaw=(0, 0)
         ),
     )
+    approach = RewardTermCfg(func=approach_disk, weight=0.15, params={"points": points.tolist()})
+    action_rate = RewardTermCfg(func=mdp.action_rate_l2, weight=-0.01)
+    if task == "goal":
+        goal = PushingGoalCfg(**command_args)
+        rewards = {
+            "approach": approach,
+            "goal": RewardTermCfg(func=goal_proximity, weight=1.0),
+            "stable_goal": RewardTermCfg(func=stable_goal_reward, weight=2.0),
+            "goal_velocity": RewardTermCfg(func=velocity_toward_goal, weight=0.5),
+            "action_rate": action_rate,
+        }
+    else:
+        # Initial weights, not tuned: check them with the scripted controller and
+        # short PPO runs, then freeze them with the success rule before training.
+        goal = PathCommandCfg(
+            **command_args,
+            path=path or PathTaskCfg(),
+            scenarios=tuple(map(tuple, scenarios)) if scenarios is not None else None,
+        )
+        observations["path_lookahead"] = ObservationTermCfg(func=path_lookahead)
+        rewards = {
+            "approach": approach,
+            "progress": RewardTermCfg(func=path_progress, weight=1.0),
+            "path_velocity": RewardTermCfg(func=velocity_along_path, weight=0.5),
+            "cross_track": RewardTermCfg(func=cross_track_penalty, weight=-0.5),
+            "finish": RewardTermCfg(func=path_finish, weight=1.0),
+            "stable_finish": RewardTermCfg(func=path_stable_finish, weight=2.0),
+            "action_rate": action_rate,
+        }
     return ManagerBasedRlEnvCfg(
         scene=SceneCfg(
             num_envs=num_envs,
@@ -276,20 +480,7 @@ def pushing_cfg(
                 },
             ),
         },
-        rewards={
-            "approach": RewardTermCfg(
-                func=approach_disk,
-                weight=0.15,
-                params={"points": points.tolist()},
-            ),
-            "goal": RewardTermCfg(
-                func=goal_proximity,
-                weight=1.0,
-            ),
-            "stable_goal": RewardTermCfg(func=stable_goal_reward, weight=2.0),
-            "goal_velocity": RewardTermCfg(func=velocity_toward_goal, weight=0.5),
-            "action_rate": RewardTermCfg(func=mdp.action_rate_l2, weight=-0.01),
-        },
+        rewards=rewards,
         terminations={"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)},
         sim=SimulationCfg(mujoco=MujocoCfg(timestep=0.005, impratio=10)),
         decimation=4,
