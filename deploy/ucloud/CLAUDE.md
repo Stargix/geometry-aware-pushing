@@ -74,7 +74,9 @@ runs with another value get `ent<value>_` in their run name), `PATH_REWARD=base`
 (`limit` adds reward terms aimed at the 2.5 cm rule; run names get `limit_`;
 `limit3` trains with a 5 mm margin and adds end-point and pushing-pose shaping;
 run names get `limit3_`; `limit2` was an earlier version
-whose pose reward stalled training: do not evaluate `limit2_` runs),
+whose pose reward stalled training: do not evaluate `limit2_` runs; `limit4` adds
+the end-point reward to `limit` and trains on gentler bends as well, run names get
+`limit4_`; its evaluation uses the same scenario files as every other setting),
 `CLIP_ACTIONS` empty (evaluation only; another value, e.g. 0.7, evaluates with
 smaller actions and is summarized as a separate `clip<value>` group). Never use an evaluation seed (1001, 2002) as a training seed. Pass the same
 `EVAL_SEED` and `EVAL_COUNT` to `evaluate` and `summarize`. Only

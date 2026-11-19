@@ -145,3 +145,19 @@ def test_push_pose_pays_only_for_pushing_the_disk_forward_from_behind():
     behind = 1.0 - torch.tanh(torch.tensor(0.03 / 0.2))
     expected = torch.stack([0.5 * behind, torch.tensor(0.0), torch.tensor(0.0), torch.tensor(0.0)])
     assert torch.allclose(push_pose(env, [[0.0, 0.0, 0.0]]), expected, atol=1e-4)
+
+
+def test_limit4_trains_on_gentler_bends_and_more_curves():
+    pytest.importorskip("mjlab")
+
+    from effector_geometry.paths import PathRanges, PathTaskCfg
+    from effector_geometry.pushing_task import training_path_cfg
+
+    assert training_path_cfg("base") == PathTaskCfg()
+    assert training_path_cfg("limit3") == PathTaskCfg()
+    cfg = training_path_cfg("limit4")
+    assert cfg.ranges.offset == (0.0, 0.045)
+    assert cfg.curve_probability == 0.75
+    # Only the bend size and curve share change; start, heading, span and the rule do not.
+    assert cfg.ranges == PathRanges(offset=(0.0, 0.045))
+    assert cfg.success == PathTaskCfg().success

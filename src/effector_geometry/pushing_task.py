@@ -30,6 +30,7 @@ from .geometry import sample_surface
 from .mjlab_scene import disk_spec, panda_entity, validate_start
 from .model import Tool
 from .paths import (
+    PathRanges,
     PathTaskCfg,
     PathTracker,
     arc_lengths,
@@ -426,7 +427,28 @@ def cross_track_breach(env, limit: float = 0.035):
 
 
 TASKS = ("goal", "path")
-PATH_REWARDS = ("base", "limit", "limit3")
+PATH_REWARDS = ("base", "limit", "limit3", "limit4")
+# limit4 trains on bends of 0-4.5 cm (evaluation: 3.5-4.5 cm) with more curves, so
+# there are gentle bends between straight paths and the evaluated curves.
+LIMIT4_BEND_OFFSET = (0.0, 0.045)
+LIMIT4_CURVE_PROBABILITY = 0.75
+
+
+def training_path_cfg(path_reward: str = "base") -> PathTaskCfg:
+    """Path sampling for training. Frozen evaluation scenarios do not use it.
+
+    In job 11, a limit3 seed learned straight paths and then stopped exploring:
+    straight paths all start along +x, while 3.5-4.5 cm bends start 30-50 degrees
+    off it, with nothing in between to learn from. limit4 samples bend sizes from
+    zero so a straight-pushing policy can learn to steer step by step. More curves
+    keep the share of evaluation-sized bends from falling too far.
+    """
+    if path_reward == "limit4":
+        return PathTaskCfg(
+            ranges=PathRanges(offset=LIMIT4_BEND_OFFSET),
+            curve_probability=LIMIT4_CURVE_PROBABILITY,
+        )
+    return PathTaskCfg()
 
 
 def pushing_cfg(
@@ -451,6 +473,8 @@ def pushing_cfg(
     terms with a 5 mm margin (penalty from 1.5 cm, 1 at 2 cm; worst-error cost
     from 1 cm), rewards closing the last 2.5 cm to the end point once every
     checkpoint is passed, and rewards pushing the disk forward from behind.
+    ``"limit4"`` uses the limit terms and the end-point reward, and samples
+    training bends of 0-4.5 cm with 75 % curves (``training_path_cfg``).
     Use these for training only; evaluation and scripted checks use the base
     task so no episode ends early.
     """
@@ -516,7 +540,7 @@ def pushing_cfg(
         # short PPO runs, then freeze them with the success rule before training.
         goal = PathCommandCfg(
             **command_args,
-            path=path or PathTaskCfg(),
+            path=path or training_path_cfg(path_reward),
             scenarios=tuple(map(tuple, scenarios)) if scenarios is not None else None,
         )
         observations["path_lookahead"] = ObservationTermCfg(func=path_lookahead)
@@ -530,7 +554,7 @@ def pushing_cfg(
             "action_rate": action_rate,
         }
     terminations = {"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)}
-    if path_reward in ("limit", "limit3"):
+    if path_reward in ("limit", "limit3", "limit4"):
         # Initial weights, not tuned. Impulse terms are in episode-return units.
         # limit3 trains with a 5 mm margin below the 2.5 cm evaluation rule, since
         # the remaining limit failures were brief excursions to 2.5-3.3 cm.
@@ -547,8 +571,9 @@ def pushing_cfg(
             "success_bonus": RewardTermCfg(func=path_success_bonus, weight=5.0),
         }
         terminations["cross_track_breach"] = TerminationTermCfg(func=cross_track_breach)
-    if path_reward == "limit3":
+    if path_reward in ("limit3", "limit4"):
         rewards["finish_distance"] = RewardTermCfg(func=path_finish_distance, weight=2.0)
+    if path_reward == "limit3":
         rewards["push_pose"] = RewardTermCfg(
             func=push_pose, weight=0.3, params={"points": points.tolist()}
         )

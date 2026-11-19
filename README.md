@@ -269,6 +269,17 @@ first checkpoint. `--path-reward limit3` addresses all three:
   (`limit2`) did, and its policies learned to sit behind the disk without
   pushing.
 
+Over 10 seeds each, `limit3` (1500 iterations) matched `limit` (1000) on the
+seeds that learned: about 96 % straight and 95 % curve success. The finish term
+halved "no stable finish" failures; the margin did not reduce cross-track
+failures; and in both settings one seed in ten failed to learn the task. The
+`limit3` one learned straight paths, which all start along +x, and stopped
+exploring before it learned curves, which start 30-50 degrees off that axis.
+Training had no bends in between. `--path-reward limit4` keeps the limit terms
+(without the margin) and the finish term, and samples training bends of
+0-4.5 cm with 75 % curves instead of 3.5-4.5 cm with 50 %. Evaluation keeps the
+frozen 3.5-4.5 cm scenarios.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job (written
