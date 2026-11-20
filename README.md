@@ -280,6 +280,24 @@ Training had no bends in between. `--path-reward limit4` keeps the limit terms
 0-4.5 cm with 75 % curves instead of 3.5-4.5 cm with 50 %. Evaluation keeps the
 frozen 3.5-4.5 cm scenarios.
 
+`limit4` did not help (job 12, 10 seeds, 1500 iterations): 84.7 % straight and
+80.7 % curve success, against 86.6 % and 85.0 % for `limit`. One seed again
+never learned to push, and three more found pushing only after 800-1200
+iterations. Under every reward tried, about one seed in ten fails to discover
+pushing at all, so the remaining problem is exploration, not the reward.
+
+Contact starts address it directly. `scripts/make_contact_starts.py` runs the
+scripted controller's approach on sampled training paths (seed 3003, never an
+evaluation seed) and records the arm state once the tool sits 3 mm behind the
+disk, facing the start of the path, without touching it. Each start keeps its
+path and the tool digest. Training with `--contact-starts FILE` then begins a
+share of episodes (`--contact-start-probability`, default 0.5) from these
+states, on their paths; the rest start from the fixed arm pose as before. The
+method stays plain PPO with an unchanged reward, and evaluation always starts
+from the fixed pose. Training success (`Metrics/goal/path_success`) mixes both
+start types; `Metrics/goal/contact_start` shows the share. Run names get
+`cs<probability>_`.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job (written
@@ -302,6 +320,8 @@ bash deploy/ucloud/run.sh summarize        # success mean +/- sd over seeds per 
 require, and `gpu_check.py` stops early if PyTorch or Warp cannot run kernels on
 the GPU. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
 default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
+`CONTACT_STARTS`, the share of contact-start episodes, recorded with `run.sh starts`
+or automatically before training;
 `CLIP_ACTIONS` for evaluation; `EVAL_SEED`, default
 1001; `EVAL_COUNT`, paths per type, default 32) and writes a
 log of each stage to `outputs/ucloud_logs`. For an unattended job, select

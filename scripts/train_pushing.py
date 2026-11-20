@@ -25,6 +25,18 @@ def main():
         "a 5 mm margin, plus end-point and pushing-pose shaping; limit4: limit plus the "
         "end-point reward, trained on bends of 0-4.5 cm (path task only)",
     )
+    parser.add_argument(
+        "--contact-starts",
+        type=Path,
+        help="Contact starts from make_contact_starts.py: begin a share of episodes with the "
+        "tool just behind the disk (path task only)",
+    )
+    parser.add_argument(
+        "--contact-start-probability",
+        type=float,
+        default=0.5,
+        help="Share of episodes that use a contact start (with --contact-starts)",
+    )
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use a saved tool design")
     parser.add_argument("--num-envs", type=int, default=128)
@@ -39,6 +51,10 @@ def main():
     args = parser.parse_args()
     if args.path_reward != "base" and args.task != "path":
         parser.error("--path-reward applies to --task path only")
+    if args.contact_starts and args.task != "path":
+        parser.error("--contact-starts applies to --task path only")
+    if args.contact_starts and not 0.0 < args.contact_start_probability <= 1.0:
+        parser.error("--contact-start-probability must be in (0, 1]")
 
     tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
     tool_seed = tool.seed
@@ -55,6 +71,8 @@ def main():
         tool=tool,
         task=args.task,
         path_reward=args.path_reward,
+        contact_starts=args.contact_starts,
+        contact_start_probability=args.contact_start_probability,
     )
     agent = yam_lift_cube_ppo_runner_cfg()
     agent.experiment_name = "panda_pushing"
@@ -67,6 +85,8 @@ def main():
     prefix = "" if args.task == "goal" else f"{args.task}_"
     if args.path_reward != "base":
         prefix += f"{args.path_reward}_"
+    if args.contact_starts:
+        prefix += f"cs{args.contact_start_probability:g}_"
     # A non-default entropy goes first; --resume expects "_<digest>_seed<N>" at the end.
     entropy = "" if args.entropy_coef is None else f"ent{args.entropy_coef:g}_"
     agent.run_name = f"{prefix}{entropy}tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"

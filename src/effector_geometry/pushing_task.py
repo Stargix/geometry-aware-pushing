@@ -26,6 +26,7 @@ from mjlab.terrains import TerrainEntityCfg
 from mjlab.utils.lab_api.math import quat_apply
 
 from . import generate
+from .contact_starts import choose_contact_starts, load_contact_starts
 from .geometry import sample_surface
 from .mjlab_scene import disk_spec, panda_entity, validate_start
 from .model import Tool
@@ -223,12 +224,20 @@ class PathCommand(PushingGoalCommand):
             if cfg.scenarios
             else None
         )
-        for name in ("cross_track", "max_cross_track", "checkpoints", "path_success"):
+        names = ("cross_track", "max_cross_track", "checkpoints", "path_success", "contact_start")
+        for name in names:
             self.metrics[name] = torch.zeros(self.num_envs, device=self.device)
+        self.starts = None
+        if cfg.contact_starts is not None and self.scenarios is None:
+            starts = load_contact_starts(cfg.contact_starts, cfg.contact_starts_digest)
+            self.starts = {
+                key: starts[key].to(self.device) for key in ("params", "joint_pos", "joint_vel")
+            }
 
     def _resample_command(self, env_ids):
         n = len(env_ids)
         self.episode_success[env_ids] = 0.0
+        use_start = None
         if self.scenarios is not None:
             # Frozen evaluation: environment i always runs scenario i.
             params = self.scenarios[env_ids % len(self.scenarios)]
@@ -236,6 +245,16 @@ class PathCommand(PushingGoalCommand):
             params = sample_paths(
                 n, self.task.ranges, self.task.curve_probability, device=self.device
             )
+            if self.starts is not None:
+                # A contact start brings the path it was recorded for.
+                use_start, index = choose_contact_starts(
+                    n,
+                    self.cfg.contact_start_probability,
+                    len(self.starts["params"]),
+                    device=self.device,
+                )
+                params = torch.where(use_start[:, None], self.starts["params"][index], params)
+                self.metrics["contact_start"][env_ids] = use_start.float()
         origins = self._env.scene.env_origins[env_ids]
         points = path_points(params, self.task.resolution) + origins[:, None, :2]
         self.params[env_ids] = params
@@ -252,6 +271,14 @@ class PathCommand(PushingGoalCommand):
         self.object.write_root_link_velocity_to_sim(
             torch.zeros(n, 6, device=self.device), env_ids=env_ids
         )
+        if use_start is not None and use_start.any():
+            # Commands reset after the reset events, so this replaces the fixed arm pose.
+            chosen = index[use_start]
+            self._env.scene["robot"].write_joint_state_to_sim(
+                self.starts["joint_pos"][chosen],
+                self.starts["joint_vel"][chosen],
+                env_ids=env_ids[use_start],
+            )
         self._pending_forward = True
 
     def compute(self, dt, env_ids=None):
@@ -295,6 +322,10 @@ class PathCommandCfg(PushingGoalCfg):
     path: PathTaskCfg = field(default_factory=PathTaskCfg)
     scenarios: tuple | None = None
     """Frozen path parameter rows for evaluation; None samples paths per episode."""
+    contact_starts: str | None = None
+    """File of contact starts (training only; ignored with ``scenarios``)."""
+    contact_starts_digest: str | None = None
+    contact_start_probability: float = 0.0
 
     def build(self, env):
         return PathCommand(self, env)
@@ -460,6 +491,8 @@ def pushing_cfg(
     path: PathTaskCfg | None = None,
     scenarios=None,
     path_reward: str = "base",
+    contact_starts: Path | None = None,
+    contact_start_probability: float = 0.5,
 ):
     """Build a fixed-tool, fixed-disk pushing task.
 
@@ -477,6 +510,11 @@ def pushing_cfg(
     training bends of 0-4.5 cm with 75 % curves (``training_path_cfg``).
     Use these for training only; evaluation and scripted checks use the base
     task so no episode ends early.
+
+    ``contact_starts`` (a file from ``scripts/make_contact_starts.py``, recorded
+    with this tool) starts a share ``contact_start_probability`` of training
+    episodes with the tool just behind the disk, on the path it was recorded for.
+    Frozen ``scenarios`` never use them.
     """
     if task not in TASKS:
         raise ValueError(f"Unknown task {task!r}; expected one of {TASKS}")
@@ -486,6 +524,12 @@ def pushing_cfg(
         raise ValueError("path_reward applies to the path task only")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     tool = tool if tool is not None else generate(tool_seed)
+    if contact_starts is not None:
+        if task != "path" or scenarios is not None:
+            raise ValueError("contact_starts applies to path training only, not frozen scenarios")
+        if not 0.0 < contact_start_probability <= 1.0:
+            raise ValueError("contact_start_probability must be in (0, 1]")
+        load_contact_starts(contact_starts, tool.digest)  # Fail before building the scene.
     start_joints = {
         "joint1": 0.0,
         "joint2": 0.1964,
@@ -542,6 +586,9 @@ def pushing_cfg(
             **command_args,
             path=path or training_path_cfg(path_reward),
             scenarios=tuple(map(tuple, scenarios)) if scenarios is not None else None,
+            contact_starts=str(contact_starts) if contact_starts is not None else None,
+            contact_starts_digest=tool.digest,
+            contact_start_probability=contact_start_probability if contact_starts else 0.0,
         )
         observations["path_lookahead"] = ObservationTermCfg(func=path_lookahead)
         rewards = {

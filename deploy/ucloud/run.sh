@@ -3,6 +3,7 @@
 #
 #   bash deploy/ucloud/run.sh check            # tests, scenarios and scripted path check
 #   bash deploy/ucloud/run.sh sweep            # compare scripted controller settings
+#   bash deploy/ucloud/run.sh starts           # record contact starts with the scripted controller
 #   bash deploy/ucloud/run.sh smoke            # short PPO run to check the reward terms
 #   bash deploy/ucloud/run.sh train            # one PPO run per seed in SEEDS
 #   bash deploy/ucloud/run.sh evaluate CKPT... # evaluate checkpoints on the frozen scenarios
@@ -27,10 +28,17 @@ ENTROPY_COEF="${ENTROPY_COEF:-}"
 # limit3 (limit with a 5 mm margin, plus end-point and pushing-pose shaping), or
 # limit4 (limit plus the end-point reward, trained on bends of 0-4.5 cm).
 PATH_REWARD="${PATH_REWARD:-base}"
+# Share of smoke/train episodes that start with the tool just behind the disk
+# (e.g. 0.5); empty starts every episode from the fixed arm pose. The starts file
+# is recorded (stage "starts", or automatically before training) with STARTS_SEED.
+CONTACT_STARTS="${CONTACT_STARTS:-}"
+STARTS_SEED="${STARTS_SEED:-3003}"
+STARTS_COUNT="${STARTS_COUNT:-4096}"
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
+STARTS_FILE="${STARTS_FILE:-outputs/contact_starts/tool${TOOL_SEED}_seed${STARTS_SEED}_n${STARTS_COUNT}.pt}"
 # Reserved for evaluation scenarios; never use it as a training seed.
 EVAL_SEED="${EVAL_SEED:-1001}"
 # Paths per type in the evaluation set. 32 gives about +/-8 points of sampling noise on
@@ -48,7 +56,7 @@ CHECK_ARGS="${CHECK_ARGS:-}"
 # Each setting takes several values; all combinations run in one simulation.
 SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0.7 1.0 --reposition 35 180}"
 
-stage="${1:?usage: run.sh check|sweep|smoke|train|evaluate CHECKPOINT...|summarize}"
+stage="${1:?usage: run.sh check|sweep|starts|smoke|train|evaluate CHECKPOINT...|summarize}"
 cd "$REPO"
 source "$VENV/bin/activate"
 export PYTHONUNBUFFERED=1
@@ -66,6 +74,17 @@ make_scenarios() {
     fi
 }
 
+make_starts() {
+    if [ ! -f "$STARTS_FILE" ]; then
+        python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" --tool-seed "$TOOL_SEED" \
+            --count "$STARTS_COUNT" --seed "$STARTS_SEED" --out "$STARTS_FILE"
+    fi
+}
+start_args=()
+if [ -n "$CONTACT_STARTS" ]; then
+    start_args=(--contact-starts "$STARTS_FILE" --contact-start-probability "$CONTACT_STARTS")
+fi
+
 case "$stage" in
     check)
         python deploy/ucloud/gpu_check.py
@@ -80,17 +99,23 @@ case "$stage" in
         python scripts/check_path_push.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
             --out "outputs/path_sweep/$stamp" $SWEEP_ARGS
         ;;
+    starts)
+        make_starts
+        ;;
     smoke)
+        [ -z "$CONTACT_STARTS" ] || make_starts
         python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
             --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$SMOKE_ITERATIONS" \
-            --seed 0 --path-reward "$PATH_REWARD" ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"}
+            --seed 0 --path-reward "$PATH_REWARD" ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"} \
+            ${start_args[@]+"${start_args[@]}"}
         ;;
     train)
+        [ -z "$CONTACT_STARTS" ] || make_starts
         for seed in $SEEDS; do
             python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
                 --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$ITERATIONS" \
                 --seed "$seed" --path-reward "$PATH_REWARD" \
-                ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"}
+                ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"} ${start_args[@]+"${start_args[@]}"}
         done
         ;;
     evaluate)

@@ -58,6 +58,7 @@ previous one passes and the user agrees.
 | Setup (first job, or after dependency changes) | `bash deploy/ucloud/setup.sh` | Ends with "Setup complete" and "PyTorch and Warp kernels run on the GPU" |
 | Sweep (only if Check fails on curves) | `bash deploy/ucloud/run.sh sweep` | Prints a table of controller settings with straight and curve pass counts; report the best rows and the user picks one |
 | Check | `CHECK_ARGS="<chosen settings>" bash deploy/ucloud/run.sh check` | pytest passes; `check_path_push.py` reports at least 15/16 per family and both negative controls fail; ends with "Stage check finished" |
+| Starts (only with `CONTACT_STARTS`) | `bash deploy/ucloud/run.sh starts` | Prints how many starts passed each check, "valid" for at least half of them, and "Wrote ... contact starts" |
 | Smoke | `bash deploy/ucloud/run.sh smoke` | 50 iterations complete without errors; mean reward and episode length are reported |
 | Train | `SEEDS="1 2 3" bash deploy/ucloud/run.sh train` | Each seed reaches its final iteration and writes `model_<N>.pt` |
 | Evaluate | `bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/<RUN>/model_<N>.pt ...` | One `results.json` per checkpoint; every seed of a comparison on the same scenario file |
@@ -77,6 +78,12 @@ run names get `limit3_`; `limit2` was an earlier version
 whose pose reward stalled training: do not evaluate `limit2_` runs; `limit4` adds
 the end-point reward to `limit` and trains on gentler bends as well, run names get
 `limit4_`; its evaluation uses the same scenario files as every other setting),
+`CONTACT_STARTS` empty (smoke/train only; a share such as 0.5 starts that share
+of training episodes with the tool just behind the disk, from
+`outputs/contact_starts/tool<TOOL_SEED>_seed<STARTS_SEED>_n<STARTS_COUNT>.pt`,
+recorded by the `starts` stage or automatically before training; `STARTS_SEED`
+default 3003, `STARTS_COUNT` default 4096; run names get `cs<share>_`; evaluation
+is unchanged and always starts from the fixed arm pose),
 `CLIP_ACTIONS` empty (evaluation only; another value, e.g. 0.7, evaluates with
 smaller actions and is summarized as a separate `clip<value>` group). Never use an evaluation seed (1001, 2002) as a training seed. Pass the same
 `EVAL_SEED` and `EVAL_COUNT` to `evaluate` and `summarize`. Only
@@ -92,7 +99,11 @@ stop it, and reattach with `tmux attach -t train`.
   progress with `tail -n 40 <log>`.
 - GPU use: `nvidia-smi`. Note utilisation and memory when reporting.
 - Training success: `Metrics/goal/path_success` (runs before the logging fix
-  always show 0 there; read `Metrics/goal/episode_success` instead). Also report
+  always show 0 there; read `Metrics/goal/episode_success` instead). With
+  contact starts it includes the easier contact-start episodes, so it reads
+  higher than evaluation; `Metrics/goal/contact_start` should sit near the
+  chosen share. Also report `Metrics/goal/checkpoints`, and for each seed the
+  first iteration where it exceeds 0.5. Also report
   `Mean action std`; a steady rise well above 1 means the entropy bonus is too high.
 - Training runs and checkpoints: `ls outputs/runs/panda_pushing/`. Each run
   folder name ends in `path_tool<tool seed>_<digest>_seed<training seed>`.
