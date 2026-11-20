@@ -58,6 +58,11 @@ SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0
 
 stage="${1:?usage: run.sh check|sweep|starts|smoke|train|evaluate CHECKPOINT...|summarize}"
 cd "$REPO"
+# New containers lack the EGL loader MuJoCo imports; setup.sh installs it per job.
+if ! ldconfig -p | grep -q libEGL.so.1; then
+    echo "libEGL.so.1 is missing: run 'bash deploy/ucloud/setup.sh' in this job first" >&2
+    exit 1
+fi
 source "$VENV/bin/activate"
 export PYTHONUNBUFFERED=1
 mkdir -p outputs/ucloud_logs

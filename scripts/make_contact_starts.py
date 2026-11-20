@@ -99,22 +99,41 @@ def main():
     planar = disk.data.root_link_pos_w[:, :2]
     moved = torch.linalg.vector_norm(planar - start, dim=-1)
     speed = torch.linalg.vector_norm(disk.data.root_link_lin_vel_w, dim=-1)
-    placed = torch.linalg.vector_norm(tool_position[:, :2] - target[:, :2], dim=-1)
     head_height = tool_position[:, 2] - origin_z
     # Low enough that the head hits the disk's side when it moves forward.
     reaches = head_height < disk_height + head_radius - 0.002
+    # The arm settles a few mm from a commanded pose (job 14: none was within 4 mm of
+    # its target), so judge the pose reached, not the target: the gap between head and
+    # disk rim at the actual head height, and how squarely the head sits behind the disk.
+    behind = start - tool_position[:, :2]
+    centre_distance = torch.linalg.vector_norm(behind, dim=-1)
+    above_disk = (head_height - disk_height).clamp(0.0, head_radius)
+    touching = disk_radius + torch.sqrt(head_radius**2 - above_disk**2)
+    rim_gap = centre_distance - touching
+    alignment = (unit(behind) * direction).sum(dim=-1)
     checks = {
         "disk moved < 2 mm": moved < 0.002,
         "disk still": speed < 0.01,
-        "tool within 4 mm of its place": placed < 0.004,
+        "tool 0-15 mm behind the disk rim": (rim_gap > 0.0) & (rim_gap < 0.015),
+        "tool within 15 degrees of the path direction": alignment > math.cos(math.radians(15)),
         "tool low enough to push": reaches,
     }
     valid = torch.stack(list(checks.values())).all(dim=0)
     for name, passed in checks.items():
         print(f"{name}: {int(passed.sum())}/{n}")
+    misplaced = torch.linalg.vector_norm(tool_position[:, :2] - target[:, :2], dim=-1)
+    angle = torch.rad2deg(torch.acos(alignment.clamp(-1.0, 1.0)))
+    for name, value, scale, unit_name in (
+        ("rim gap", rim_gap, 100, "cm"),
+        ("distance from commanded place", misplaced, 100, "cm"),
+        ("angle off the path direction", angle, 1, "deg"),
+        ("head height", head_height, 100, "cm"),
+    ):
+        q = torch.quantile(value.float() * scale, torch.tensor([0.0, 0.5, 1.0], device=device))
+        print(f"{name}: min {q[0]:.2f}, median {q[1]:.2f}, max {q[2]:.2f} {unit_name}")
     print(
-        f"valid: {int(valid.sum())}/{n}; head height {head_height.mean().item() * 100:.2f} cm, "
-        f"disk height {disk_height * 100:.1f} cm, touch offset {touch_offset * 100:.2f} cm"
+        f"valid: {int(valid.sum())}/{n}; disk height {disk_height * 100:.1f} cm, "
+        f"disk radius {disk_radius * 100:.2f} cm, head radius {head_radius * 100:.2f} cm"
     )
     if valid.float().mean() < 0.5:
         raise RuntimeError("Fewer than half of the contact starts are valid; not saving them")

@@ -44,6 +44,11 @@ not edit code.
    is already set). Otherwise leave it empty and use the web terminal.
 5. Submit only after the user has approved this exact job.
 6. When the job is running, open its terminal and `cd` to the repository.
+7. In a web-terminal job, run `bash deploy/ucloud/setup.sh` before any stage.
+   Containers start without the OpenGL/EGL system libraries MuJoCo needs, and
+   setup installs them again (about a minute once the environment exists).
+   Without them every stage fails on import with
+   `'NoneType' object has no attribute 'eglQueryString'`.
 
 The UCloud interface may label things differently; if a field above is missing,
 describe what you see and ask rather than guessing.
@@ -55,7 +60,7 @@ previous one passes and the user agrees.
 
 | Stage | Command | Passes when |
 | --- | --- | --- |
-| Setup (first job, or after dependency changes) | `bash deploy/ucloud/setup.sh` | Ends with "Setup complete" and "PyTorch and Warp kernels run on the GPU" |
+| Setup (at the start of every new job; batch jobs do it themselves) | `bash deploy/ucloud/setup.sh` | Ends with "Setup complete" and "PyTorch and Warp kernels run on the GPU" |
 | Sweep (only if Check fails on curves) | `bash deploy/ucloud/run.sh sweep` | Prints a table of controller settings with straight and curve pass counts; report the best rows and the user picks one |
 | Check | `CHECK_ARGS="<chosen settings>" bash deploy/ucloud/run.sh check` | pytest passes; `check_path_push.py` reports at least 15/16 per family and both negative controls fail; ends with "Stage check finished" |
 | Starts (only with `CONTACT_STARTS`) | `bash deploy/ucloud/run.sh starts` | Prints how many starts passed each check, "valid" for at least half of them, and "Wrote ... contact starts" |
