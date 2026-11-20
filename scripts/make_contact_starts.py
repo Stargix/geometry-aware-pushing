@@ -72,13 +72,17 @@ def main():
     head_radius = float(model.geom_size[int(robot.indexing.geom_ids[head_id]), 0])
     disk_radius = float(model.geom_size[int(disk.indexing.geom_ids[0]), 0])
     disk_height = 2.0 * float(model.geom_size[int(disk.indexing.geom_ids[0]), 1])
-    clearance = env.action_manager.get_term("pose").cfg.floor_clearance
-    height_difference = max(0.0, head_radius + clearance - disk_height)
-    if height_difference >= head_radius:
-        raise ValueError("The tool cannot reach the disk at the configured floor clearance")
     clear_offset = head_radius + disk_radius + 0.01
-    # Planar centre distance at which the head touches the disk's rim, plus the gap.
-    touch_offset = disk_radius + math.sqrt(head_radius**2 - height_difference**2) + args.gap
+
+    def touching(head_height):
+        """Planar centre distance at which the head touches the disk rim.
+
+        Uses the head's actual height: the floor clearance applies to the lowest
+        point of the whole tool, so the head sits lower than its radius plus the
+        clearance (5.15 cm, not 5.63; job 16), where it reaches further sideways.
+        """
+        above_disk = (head_height - disk_height).clamp(0.0, head_radius)
+        return disk_radius + torch.sqrt(head_radius**2 - above_disk**2)
 
     origin_z = env.scene.env_origins[:, 2]
     start = command.points[:, 0]
@@ -91,9 +95,12 @@ def main():
     integral = torch.zeros(n, 3, device=device)
     for step in range(STEPS):
         tool_position = robot.data.geom_pos_w[:, head_id]
-        standoff = clear_offset if step < APPROACH_STEPS else touch_offset
+        if step < APPROACH_STEPS:
+            standoff = torch.full((n,), clear_offset, device=device)
+        else:
+            standoff = touching(tool_position[:, 2] - origin_z) + args.gap
         target = torch.zeros(n, 3, device=device)
-        target[:, :2] = start - direction * standoff
+        target[:, :2] = start - direction * standoff[:, None]
         target[:, 2] = origin_z + (0.15 if step < HIGH_STEPS else 0.04)
         error = (target - tool_position) / 0.015
         if step >= APPROACH_STEPS:
@@ -109,14 +116,11 @@ def main():
     head_height = tool_position[:, 2] - origin_z
     # Low enough that the head hits the disk's side when it moves forward.
     reaches = head_height < disk_height + head_radius - 0.002
-    # Judge the pose reached, not the target (the arm need not settle exactly on it):
-    # the gap between head and disk rim at the actual head height (the floor clearance
-    # keeps the head above its 4 cm target), and how squarely it sits behind the disk.
+    # Judge the pose reached, not the target: the gap between head and disk rim at
+    # the actual head height, and how squarely the head sits behind the disk.
     behind = start - tool_position[:, :2]
     centre_distance = torch.linalg.vector_norm(behind, dim=-1)
-    above_disk = (head_height - disk_height).clamp(0.0, head_radius)
-    touching = disk_radius + torch.sqrt(head_radius**2 - above_disk**2)
-    rim_gap = centre_distance - touching
+    rim_gap = centre_distance - touching(head_height)
     alignment = (unit(behind) * direction).sum(dim=-1)
     checks = {
         "disk moved < 2 mm": moved < 0.002,
