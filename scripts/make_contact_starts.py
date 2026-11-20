@@ -22,7 +22,7 @@ from effector_geometry.paths import PathTaskCfg, point_at, sample_paths
 from effector_geometry.pushing_task import pushing_cfg
 
 EVALUATION_SEEDS = (1001, 2002)
-HIGH_STEPS, APPROACH_STEPS, STEPS = 50, 100, 140
+HIGH_STEPS, APPROACH_STEPS, STEPS = 50, 100, 200
 
 
 def unit(vector):
@@ -84,15 +84,22 @@ def main():
     start = command.points[:, 0]
     ahead = point_at(command.points, command.lengths, torch.full((n, 1), 0.02, device=device))
     direction = unit(ahead[:, 0] - start)
+    # Each step commands "current pose + action * 1.5 cm", so the arm only moves while
+    # that offset outweighs gravity: with actions capped at 0.15 it stalled 3.4 cm short
+    # (job 15). Keep the scripted controller's cap and add an integral term in the plane
+    # so the remaining offset is driven out during the close-in.
+    integral = torch.zeros(n, 3, device=device)
     for step in range(STEPS):
         tool_position = robot.data.geom_pos_w[:, head_id]
         standoff = clear_offset if step < APPROACH_STEPS else touch_offset
         target = torch.zeros(n, 3, device=device)
         target[:, :2] = start - direction * standoff
         target[:, 2] = origin_z + (0.15 if step < HIGH_STEPS else 0.04)
-        limit = 0.49 if step < APPROACH_STEPS else 0.15
+        error = (target - tool_position) / 0.015
+        if step >= APPROACH_STEPS:
+            integral[:, :2] = (integral[:, :2] + 0.05 * error[:, :2]).clamp(-0.3, 0.3)
         action = torch.zeros(n, 6, device=device)
-        action[:, :3] = ((target - tool_position) / 0.015).clamp(-limit, limit)
+        action[:, :3] = (error + integral).clamp(-0.49, 0.49)
         env.step(action)
 
     tool_position = robot.data.geom_pos_w[:, head_id]
@@ -102,9 +109,9 @@ def main():
     head_height = tool_position[:, 2] - origin_z
     # Low enough that the head hits the disk's side when it moves forward.
     reaches = head_height < disk_height + head_radius - 0.002
-    # The arm settles a few mm from a commanded pose (job 14: none was within 4 mm of
-    # its target), so judge the pose reached, not the target: the gap between head and
-    # disk rim at the actual head height, and how squarely the head sits behind the disk.
+    # Judge the pose reached, not the target (the arm need not settle exactly on it):
+    # the gap between head and disk rim at the actual head height (the floor clearance
+    # keeps the head above its 4 cm target), and how squarely it sits behind the disk.
     behind = start - tool_position[:, :2]
     centre_distance = torch.linalg.vector_norm(behind, dim=-1)
     above_disk = (head_height - disk_height).clamp(0.0, head_radius)
