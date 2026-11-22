@@ -30,6 +30,7 @@ from .contact_starts import choose_contact_starts, load_contact_starts
 from .geometry import sample_surface
 from .mjlab_scene import disk_spec, panda_entity, validate_start
 from .model import Tool
+from .panda import PUSHING_START_JOINTS
 from .paths import (
     PathRanges,
     PathTaskCfg,
@@ -111,8 +112,8 @@ def mount_pose(env):
     return torch.cat((position, robot.data.site_quat_w[:, site_id]), dim=-1)
 
 
-def _tool_to_disk(env, points):
-    """Offset from the closest sampled tool surface point to the disk, and its length."""
+def tool_points_world(env, points):
+    """Tool surface points given in the mount frame, in world coordinates (B, P, 3)."""
     robot = env.scene["robot"]
     site_id = robot.find_sites("tool_mount")[0][0]
     position = robot.data.site_pos_w[:, site_id]
@@ -121,7 +122,12 @@ def _tool_to_disk(env, points):
     local = local.unsqueeze(0).expand(env.num_envs, -1, -1)
     rotation = orientation.unsqueeze(1).expand(-1, local.shape[1], -1)
     world = quat_apply(rotation.reshape(-1, 4), local.reshape(-1, 3))
-    world = world.reshape(env.num_envs, -1, 3) + position.unsqueeze(1)
+    return world.reshape(env.num_envs, -1, 3) + position.unsqueeze(1)
+
+
+def _tool_to_disk(env, points):
+    """Offset from the closest sampled tool surface point to the disk, and its length."""
+    world = tool_points_world(env, points)
     disk = env.scene["disk"].data.root_link_pos_w.unsqueeze(1)
     offsets = disk - world
     distance, index = torch.linalg.vector_norm(offsets, dim=-1).min(dim=-1)
@@ -530,15 +536,7 @@ def pushing_cfg(
         if not 0.0 < contact_start_probability <= 1.0:
             raise ValueError("contact_start_probability must be in (0, 1]")
         load_contact_starts(contact_starts, tool.digest)  # Fail before building the scene.
-    start_joints = {
-        "joint1": 0.0,
-        "joint2": 0.1964,
-        "joint3": 0.0,
-        "joint4": -2.5944,
-        "joint5": 0.0,
-        "joint6": 2.7907,
-        "joint7": -0.7853,
-    }
+    start_joints = dict(PUSHING_START_JOINTS)
     validate_start(panda_xml, tool, start_joints)
     points, _, _ = sample_surface(tool, count=128, seed=tool.seed)
     observations = {

@@ -1,28 +1,35 @@
 """Record contact starts: arm states with the tool just behind the disk.
 
-Samples training paths (the base training ranges; never an evaluation seed),
-runs the approach of the scripted path controller (``check_path_push.py``: over
-the disk, then down behind it at a clearance distance) and closes in to a small
-gap behind the disk, facing the start of the path. The disk is not touched.
-Starts where the disk stayed put and the tool reached its place are saved with
-their path parameters and the tool digest; training with ``--contact-starts``
-then begins a share of episodes from them. Existing files are never overwritten.
+Samples training paths (the base training ranges; never an evaluation seed) and
+places the tool behind the disk, facing the start of the path, without touching
+it. Any tool shape works: the controller uses the tool's sampled surface points,
+not a particular part. It moves the tool's forward-most point over a spot 1 cm
+behind the disk rim, lowers the tool to the floor margin (every other point is
+further back, so nothing lands on the disk), then moves the forward-most point
+below the disk's top to a small gap behind the rim, on the path line.
+
+Starts where the disk stayed put and the tool ended close behind it are saved
+with their path parameters and the tool digest; training with
+``--contact-starts`` then begins a share of episodes from them. Existing files
+are never overwritten.
 """
 
 import argparse
-import math
 from pathlib import Path
 
 import torch
 from mjlab.envs import ManagerBasedRlEnv
 
 from effector_geometry import generate
-from effector_geometry.contact_starts import save_contact_starts
+from effector_geometry.contact_starts import front_point, rim_clearance, save_contact_starts
+from effector_geometry.geometry import sample_surface
+from effector_geometry.model import Tool
 from effector_geometry.paths import PathTaskCfg, point_at, sample_paths
-from effector_geometry.pushing_task import pushing_cfg
+from effector_geometry.pushing_task import pushing_cfg, tool_points_world
 
 EVALUATION_SEEDS = (1001, 2002)
 HIGH_STEPS, APPROACH_STEPS, STEPS = 50, 100, 200
+SURFACE_POINTS = 2048
 
 
 def unit(vector):
@@ -33,6 +40,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--panda-xml", type=Path, required=True)
     parser.add_argument("--tool-seed", type=int, default=15)
+    parser.add_argument("--design", type=Path, help="Use a saved tool design")
     parser.add_argument("--count", type=int, default=4096, help="Starts to try")
     parser.add_argument("--seed", type=int, default=3003, help="Path sampling seed")
     parser.add_argument("--gap", type=float, default=0.003, help="Tool-to-disk gap (m)")
@@ -46,13 +54,13 @@ def main():
     if args.out.exists():
         parser.error(f"Refusing to overwrite contact starts: {args.out}")
 
-    tool = generate(args.tool_seed)
+    tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
     task = PathTaskCfg()
     generator = torch.Generator().manual_seed(args.seed)
     params = sample_paths(args.count, task.ranges, task.curve_probability, generator=generator)
     cfg = pushing_cfg(
         args.panda_xml,
-        args.tool_seed,
+        tool.seed,
         args.count,
         tool=tool,
         task="path",
@@ -65,86 +73,78 @@ def main():
     command = env.command_manager.get_term("goal")
     device, n = args.device, env.num_envs
 
-    # Same geometry as the scripted controller in check_path_push.py.
-    head = next(part for part in tool.parts if part.role.startswith("head:"))
-    head_id = robot.find_geoms(f"tool_{head.name}")[0][0]
+    local, _, _ = sample_surface(tool, count=SURFACE_POINTS, seed=tool.seed)
     model = env.sim.mj_model
-    head_radius = float(model.geom_size[int(robot.indexing.geom_ids[head_id]), 0])
     disk_radius = float(model.geom_size[int(disk.indexing.geom_ids[0]), 0])
     disk_height = 2.0 * float(model.geom_size[int(disk.indexing.geom_ids[0]), 1])
-    clear_offset = head_radius + disk_radius + 0.01
-
-    def touching(head_height):
-        """Planar centre distance at which the head touches the disk rim.
-
-        Uses the head's actual height: the floor clearance applies to the lowest
-        point of the whole tool, so the head sits lower than its radius plus the
-        clearance (5.15 cm, not 5.63; job 16), where it reaches further sideways.
-        """
-        above_disk = (head_height - disk_height).clamp(0.0, head_radius)
-        return disk_radius + torch.sqrt(head_radius**2 - above_disk**2)
-
     origin_z = env.scene.env_origins[:, 2]
     start = command.points[:, 0]
     ahead = point_at(command.points, command.lengths, torch.full((n, 1), 0.02, device=device))
     direction = unit(ahead[:, 0] - start)
+
+    def surface():
+        world = tool_points_world(env, local)
+        return world[..., :2], world[..., 2] - origin_z[:, None]
+
     # Each step commands "current pose + action * 1.5 cm", so the arm only moves while
     # that offset outweighs gravity: with actions capped at 0.15 it stalled 3.4 cm short
     # (job 15). Keep the scripted controller's cap and add an integral term in the plane
-    # so the remaining offset is driven out during the close-in.
+    # so the remaining offset is driven out during the close-in. The orientation is
+    # held, so moving the mount moves every tool point by the same amount.
     integral = torch.zeros(n, 3, device=device)
     for step in range(STEPS):
-        tool_position = robot.data.geom_pos_w[:, head_id]
-        if step < APPROACH_STEPS:
-            standoff = torch.full((n,), clear_offset, device=device)
-        else:
-            standoff = touching(tool_position[:, 2] - origin_z) + args.gap
-        target = torch.zeros(n, 3, device=device)
-        target[:, :2] = start - direction * standoff[:, None]
-        target[:, 2] = origin_z + (0.15 if step < HIGH_STEPS else 0.04)
-        error = (target - tool_position) / 0.015
+        planar, heights = surface()
+        reference, _, _, _ = front_point(planar, heights, start, direction)
+        standoff = torch.full((n,), disk_radius + 0.01, device=device)
+        if step >= APPROACH_STEPS:
+            low, _, _, any_low = front_point(planar, heights, start, direction, disk_height)
+            reference = torch.where(any_low[:, None], low, reference)
+            standoff = torch.where(any_low, disk_radius + args.gap, standoff)
+        error = torch.zeros(n, 3, device=device)
+        error[:, :2] = start - direction * standoff[:, None] - reference
+        # Lift the lowest point to 15 cm, then ask for the floor: the action's floor
+        # margin stops the tool there.
+        error[:, 2] = (0.15 if step < HIGH_STEPS else 0.0) - heights.amin(dim=-1)
+        error /= 0.015
         if step >= APPROACH_STEPS:
             integral[:, :2] = (integral[:, :2] + 0.05 * error[:, :2]).clamp(-0.3, 0.3)
         action = torch.zeros(n, 6, device=device)
         action[:, :3] = (error + integral).clamp(-0.49, 0.49)
         env.step(action)
 
-    tool_position = robot.data.geom_pos_w[:, head_id]
-    planar = disk.data.root_link_pos_w[:, :2]
-    moved = torch.linalg.vector_norm(planar - start, dim=-1)
+    planar, heights = surface()
+    centre = disk.data.root_link_pos_w[:, :2]
+    moved = torch.linalg.vector_norm(centre - start, dim=-1)
     speed = torch.linalg.vector_norm(disk.data.root_link_lin_vel_w, dim=-1)
-    head_height = tool_position[:, 2] - origin_z
-    # Low enough that the head hits the disk's side when it moves forward.
-    reaches = head_height < disk_height + head_radius - 0.002
-    # Judge the pose reached, not the target: the gap between head and disk rim at
-    # the actual head height, and how squarely the head sits behind the disk.
-    behind = start - tool_position[:, :2]
-    centre_distance = torch.linalg.vector_norm(behind, dim=-1)
-    rim_gap = centre_distance - touching(head_height)
-    alignment = (unit(behind) * direction).sum(dim=-1)
+    lowest = heights.amin(dim=-1)
+    clearance = rim_clearance(planar, heights, centre, disk_height, disk_radius)
+    _, along, lateral, _ = front_point(planar, heights, centre, direction, disk_height)
     checks = {
         "disk moved < 2 mm": moved < 0.002,
         "disk still": speed < 0.01,
-        "tool 0-15 mm behind the disk rim": (rim_gap > 0.0) & (rim_gap < 0.015),
-        "tool within 15 degrees of the path direction": alignment > math.cos(math.radians(15)),
-        "tool low enough to push": reaches,
+        # Some point at least 2 mm below the disk's top, so it hits the side.
+        "tool low enough to push": lowest < disk_height - 0.002,
+        "tool 0-15 mm behind the disk rim": (clearance > 0.0) & (clearance < 0.015),
+        "front point within 1 cm of the path line": lateral.abs() < 0.01,
     }
     valid = torch.stack(list(checks.values())).all(dim=0)
     for name, passed in checks.items():
         print(f"{name}: {int(passed.sum())}/{n}")
-    misplaced = torch.linalg.vector_norm(tool_position[:, :2] - target[:, :2], dim=-1)
-    angle = torch.rad2deg(torch.acos(alignment.clamp(-1.0, 1.0)))
-    for name, value, scale, unit_name in (
-        ("rim gap", rim_gap, 100, "cm"),
-        ("distance from commanded place", misplaced, 100, "cm"),
-        ("angle off the path direction", angle, 1, "deg"),
-        ("head height", head_height, 100, "cm"),
+    finite = torch.isfinite(clearance)
+    for name, value in (
+        ("rim clearance", clearance[finite]),
+        ("front point behind the commanded spot", -(along + disk_radius + args.gap)),
+        ("front point off the path line", lateral.abs()),
+        ("lowest tool point above the floor", lowest),
     ):
-        q = torch.quantile(value.float() * scale, torch.tensor([0.0, 0.5, 1.0], device=device))
-        print(f"{name}: min {q[0]:.2f}, median {q[1]:.2f}, max {q[2]:.2f} {unit_name}")
+        if value.numel() == 0:
+            print(f"{name}: no values")
+            continue
+        q = torch.quantile(value.float() * 100, torch.tensor([0.0, 0.5, 1.0], device=device))
+        print(f"{name}: min {q[0]:.2f}, median {q[1]:.2f}, max {q[2]:.2f} cm")
     print(
         f"valid: {int(valid.sum())}/{n}; disk height {disk_height * 100:.1f} cm, "
-        f"disk radius {disk_radius * 100:.2f} cm, head radius {head_radius * 100:.2f} cm"
+        f"disk radius {disk_radius * 100:.2f} cm, tool {tool.digest[:12]} ({tool.topology})"
     )
     if valid.float().mean() < 0.5:
         raise RuntimeError("Fewer than half of the contact starts are valid; not saving them")
@@ -153,6 +153,7 @@ def main():
         "steps": STEPS,
         "gap": args.gap,
         "tried": n,
+        "surface_points": SURFACE_POINTS,
         "panda_xml": str(args.panda_xml),
     }
     save_contact_starts(

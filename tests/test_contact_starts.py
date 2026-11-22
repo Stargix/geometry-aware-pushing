@@ -5,7 +5,9 @@ import torch
 
 from effector_geometry.contact_starts import (
     choose_contact_starts,
+    front_point,
     load_contact_starts,
+    rim_clearance,
     save_contact_starts,
 )
 
@@ -49,3 +51,39 @@ def test_choose_contact_starts_uses_the_requested_share():
     assert index.min() >= 0 and index.max() < 7
     assert choose_contact_starts(100, 0.0, 7)[0].sum() == 0
     assert choose_contact_starts(100, 1.0, 7)[0].all()
+
+
+def test_front_point_is_the_forward_most_point_below_the_limit():
+    # Push along +y past a disk at the origin. The highest point is furthest forward,
+    # so with a height limit the forward-most low point is chosen instead.
+    points = torch.tensor([[[0.01, -0.05], [-0.02, -0.04], [0.0, -0.03]]])
+    heights = torch.tensor([[0.02, 0.02, 0.05]])
+    centre, direction = torch.zeros(1, 2), torch.tensor([[0.0, 1.0]])
+    position, along, lateral, any_low = front_point(points, heights, centre, direction)
+    assert torch.allclose(position, torch.tensor([[0.0, -0.03]])) and any_low.all()
+    position, along, lateral, any_low = front_point(points, heights, centre, direction, 0.03)
+    assert torch.allclose(position, torch.tensor([[-0.02, -0.04]]))
+    assert torch.allclose(along, torch.tensor([-0.04])) and torch.allclose(
+        lateral, torch.tensor([0.02])
+    )
+    assert not front_point(points, heights, centre, direction, 0.01)[3].any()
+
+
+def test_rim_clearance_matches_the_sphere_head_from_job_16():
+    # Job 16: a 3.63 cm sphere head centred 5.15 cm above the floor touches a 3 cm
+    # disk (3 cm tall) at a planar centre distance of 5.92 cm. Placed 3 mm further
+    # back, the sampled clearance must be about 3 mm.
+    radius, height, disk_radius, top = 0.0363, 0.0515, 0.03, 0.03
+    touching = disk_radius + (radius**2 - (height - top) ** 2) ** 0.5
+    k = torch.arange(20000, dtype=torch.float64) + 0.5
+    polar = torch.acos(1 - 2 * k / len(k))
+    azimuth = torch.pi * (1 + 5**0.5) * k
+    centre_x = -(touching + 0.003)
+    x = centre_x + radius * torch.sin(polar) * torch.cos(azimuth)
+    y = radius * torch.sin(polar) * torch.sin(azimuth)
+    z = height + radius * torch.cos(polar)
+    points, heights = torch.stack((x, y), dim=-1)[None], z[None]
+    clearance = rim_clearance(points, heights, torch.zeros(1, 2, dtype=torch.float64), top, 0.03)
+    assert abs(clearance.item() - 0.003) < 0.0005
+    # Without points below the disk's top there is nothing to hit.
+    assert torch.isinf(rim_clearance(points, heights + 1.0, torch.zeros(1, 2), top, 0.03)).all()

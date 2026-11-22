@@ -56,6 +56,35 @@ def _check(data, path):
         raise ValueError(f"Contact starts in {path} need one joint state per path")
 
 
+def front_point(points, heights, centre, direction, top=None):
+    """The tool point furthest along ``direction``, optionally among points below ``top``.
+
+    ``points`` are planar tool surface points (B, P, 2), ``heights`` their heights
+    above the floor (B, P), ``centre`` the disk centre (B, 2) and ``direction`` the
+    unit push direction (B, 2). Returns, for that point, its position (B, 2), its
+    distance along ``direction`` from the disk centre (negative behind it), its
+    signed lateral offset from the line through the centre (B,), and whether any
+    point qualified (B,). For a tool moved along ``direction``, this is the point
+    that reaches the disk first when it is centred on the line.
+    """
+    relative = points - centre[:, None]
+    along = (relative * direction[:, None]).sum(dim=-1)
+    lateral = direction[:, None, 0] * relative[..., 1] - direction[:, None, 1] * relative[..., 0]
+    allowed = torch.ones_like(along, dtype=torch.bool) if top is None else heights < top
+    index = torch.where(allowed, along, torch.full_like(along, -torch.inf)).argmax(dim=-1)
+    rows = torch.arange(points.shape[0], device=points.device)
+    return points[rows, index], along[rows, index], lateral[rows, index], allowed.any(dim=-1)
+
+
+def rim_clearance(points, heights, centre, top, radius):
+    """Smallest planar distance from tool points below ``top`` to the disk rim (B,).
+
+    Negative inside the disk's footprint; infinite when no point is below ``top``.
+    """
+    distance = torch.linalg.vector_norm(points - centre[:, None], dim=-1) - radius
+    return torch.where(heights < top, distance, torch.full_like(distance, torch.inf)).amin(dim=-1)
+
+
 def choose_contact_starts(
     count: int, probability: float, num_starts: int, generator=None, device="cpu"
 ):

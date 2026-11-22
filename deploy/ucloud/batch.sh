@@ -4,7 +4,7 @@
 # submitting; any other run.sh variable (NUM_ENVS, ITERATIONS, ...) can be added.
 set -euo pipefail
 
-export STAGE="${STAGE:-check}"      # check | sweep | starts | smoke | train | evaluate | summarize
+export STAGE="${STAGE:-check}"      # check | sweep | starts | smoke | train | evaluate | summarize | contacts | benchmark
 export SEEDS="${SEEDS:-1 2 3}"      # used by train
 export CHECKPOINT="${CHECKPOINT:-}" # used by evaluate; several paths separated by spaces
 

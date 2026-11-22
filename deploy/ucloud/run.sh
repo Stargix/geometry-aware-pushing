@@ -8,6 +8,8 @@
 #   bash deploy/ucloud/run.sh train            # one PPO run per seed in SEEDS
 #   bash deploy/ucloud/run.sh evaluate CKPT... # evaluate checkpoints on the frozen scenarios
 #   bash deploy/ucloud/run.sh summarize        # mean and spread over seeds per training setting
+#   bash deploy/ucloud/run.sh contacts         # native MuJoCo vs Warp pushes, per generated tool
+#   bash deploy/ucloud/run.sh benchmark        # throughput and GPU memory, to size multi-tool runs
 #
 # Settings come from environment variables (defaults below). Outputs go to the
 # repository's outputs/ folder, which is on the persistent /work mount, and every
@@ -53,10 +55,15 @@ SCENARIOS="${SCENARIOS:-$default_scenarios}"
 # Extra check_path_push.py arguments for the gate, e.g. the best sweep settings:
 # CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"
 CHECK_ARGS="${CHECK_ARGS:-}"
+# Tools for the contact check (generator seeds; the default ones fit the task's start
+# posture, tools 1, 2, 4, 6, 7, 10 and 11 do not), and extra benchmark_training.py
+# arguments, e.g. BENCH_ARGS="--envs 4096 8192 --splits 1 2".
+CONTACT_TOOLS="${CONTACT_TOOLS:-15 3 5 8 9 12 13 14}"
+BENCH_ARGS="${BENCH_ARGS:-}"
 # Each setting takes several values; all combinations run in one simulation.
 SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0.7 1.0 --reposition 35 180}"
 
-stage="${1:?usage: run.sh check|sweep|starts|smoke|train|evaluate CHECKPOINT...|summarize}"
+stage="${1:?usage: run.sh check|sweep|starts|smoke|train|evaluate CHECKPOINT...|summarize|contacts|benchmark}"
 cd "$REPO"
 # New containers lack the EGL loader MuJoCo imports; setup.sh installs it per job.
 if ! ldconfig -p | grep -q libEGL.so.1; then
@@ -138,6 +145,14 @@ case "$stage" in
     summarize)
         python scripts/summarize_path_evals.py outputs/eval/*/ --scenarios "$SCENARIOS" \
             --out "outputs/eval_summaries/$(basename "$SCENARIOS" .json)_$stamp.json"
+        ;;
+    contacts)
+        python scripts/check_tool_contacts.py --panda-xml "$PANDA_XML" --tool-seeds $CONTACT_TOOLS \
+            --out "outputs/contact_check/$stamp/summary.json"
+        ;;
+    benchmark)
+        python scripts/benchmark_training.py --panda-xml "$PANDA_XML" \
+            --out "outputs/benchmark/$stamp/benchmark.json" $BENCH_ARGS
         ;;
     *)
         echo "Unknown stage: $stage" >&2

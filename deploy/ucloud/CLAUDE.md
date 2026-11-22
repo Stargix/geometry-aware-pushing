@@ -68,6 +68,8 @@ previous one passes and the user agrees.
 | Train | `SEEDS="1 2 3" bash deploy/ucloud/run.sh train` | Each seed reaches its final iteration and writes `model_<N>.pt` |
 | Evaluate | `bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/<RUN>/model_<N>.pt ...` | One `results.json` per checkpoint; every seed of a comparison on the same scenario file |
 | Summarize | `bash deploy/ucloud/run.sh summarize` | Prints success mean +/- sd over seeds per training setting and writes `outputs/eval_summaries/<set>_<timestamp>.json` |
+| Contacts (multi-tool preparation) | `bash deploy/ucloud/run.sh contacts` | Prints one row per tool and push direction (disk moved in native MuJoCo and Warp, difference, contact counts) and the flagged tools; report the whole table. Flagged tools are a finding, not a failure |
+| Benchmark (multi-tool preparation) | `bash deploy/ucloud/run.sh benchmark` | Prints steps/s and GPU memory per environment count, per tool and per process split, and writes `outputs/benchmark/<timestamp>/benchmark.json`; report every line, including failed or out-of-memory configurations. Takes about 30-60 minutes |
 
 For Check, `CHECK_ARGS` holds the scripted controller settings the user chose from a sweep, for example
 `CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"`; leave it empty to use the defaults.
@@ -117,6 +119,9 @@ stop it, and reattach with `tmux attach -t train`.
   whether it cut inside the bend or drifted outside; include this in reports.
 - Sweep results: `outputs/path_sweep/<timestamp>/summary.json`.
 - Evaluation results: `outputs/eval/<run>_<checkpoint>_<timestamp>/results.json`.
+- Contact check: `outputs/contact_check/<timestamp>/summary.json`. Benchmark:
+  `outputs/benchmark/<timestamp>/benchmark.json`, with one log per worker process
+  in `benchmark_logs/` next to it; quote the end of a failed worker's log.
 - Check the job's remaining time on its UCloud page. If a training run will not
   finish in time, tell the user early. Continuing later uses
   `python scripts/train_pushing.py ... --resume <checkpoint>` with the same
