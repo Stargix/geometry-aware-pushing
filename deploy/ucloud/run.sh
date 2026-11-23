@@ -45,11 +45,15 @@ STARTS_FILE="${STARTS_FILE:-outputs/contact_starts/tool${TOOL_SEED}_seed${STARTS
 # TOOL_SEED). NUM_ENVS must be a multiple of their number. Contact starts are
 # recorded per tool, with the tool's parts converted to meshes.
 TRAIN_TOOLS="${TRAIN_TOOLS:-}"
-# Tools a multi-tool checkpoint is evaluated on, one evaluation per tool; the
-# planned held-out set is 200-207 (training tools 100-115).
-EVAL_TOOLS="${EVAL_TOOLS:-}"
+# Tools a multi-tool checkpoint is evaluated on, one evaluation per tool. The
+# default is the protocol's held-out set (effector_geometry/protocol.py); set it to
+# "$(seq 100 115)" for the training tools (generalization gap).
+EVAL_TOOLS="${EVAL_TOOLS:-200 201 202 203 204 205 206 207}"
 # 1: the policy observes the tool's surface points (geometry-aware policy).
 GEOMETRY_OBS="${GEOMETRY_OBS:-0}"
+# Policy network: mlp (current observation only) or lstm (recurrent: can use the
+# history of its motions and the disk's reactions); run names get lstm_.
+POLICY="${POLICY:-mlp}"
 # Reserved for evaluation scenarios; never use it as a training seed.
 EVAL_SEED="${EVAL_SEED:-1001}"
 # Paths per type in the evaluation set. 32 gives about +/-8 points of sampling noise on
@@ -64,10 +68,10 @@ SCENARIOS="${SCENARIOS:-$default_scenarios}"
 # Extra check_path_push.py arguments for the gate, e.g. the best sweep settings:
 # CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"
 CHECK_ARGS="${CHECK_ARGS:-}"
-# Tools for the contact check (generator seeds; the default ones fit the task's start
-# posture, tools 1, 2, 4, 6, 7, 10 and 11 do not), and extra benchmark_training.py
+# Tools for the contact check (generator seeds; default: the protocol's training and
+# held-out tools, checked as multi-tool training simulates them), and extra benchmark_training.py
 # arguments, e.g. BENCH_ARGS="--envs 4096 8192 --splits 1 2".
-CONTACT_TOOLS="${CONTACT_TOOLS:-15 3 5 8 9 12 13 14}"
+CONTACT_TOOLS="${CONTACT_TOOLS:-$(seq 100 115) $(seq 200 207)}"
 BENCH_ARGS="${BENCH_ARGS:-}"
 # Each setting takes several values; all combinations run in one simulation.
 SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0.7 1.0 --reposition 35 180}"
@@ -117,6 +121,7 @@ if [ -n "$TRAIN_TOOLS" ]; then
     tool_args=(--tool-seeds $TRAIN_TOOLS)
 fi
 [ "$GEOMETRY_OBS" = 1 ] && tool_args+=(--geometry-obs)
+tool_args+=(--policy "$POLICY")
 start_args=()
 if [ -n "$CONTACT_STARTS" ]; then
     start_args=(--contact-start-probability "$CONTACT_STARTS" --contact-starts)
@@ -168,12 +173,13 @@ case "$stage" in
             run="$(basename "$(dirname "$checkpoint")")"
             name="${run}_$(basename "$checkpoint" .pt)"
             # Multi-tool runs ("_tools<K>_" in the name) are evaluated tool by tool with
-            # mesh parts; "_geo_" runs observe the tool's geometry.
+            # mesh parts; "_geo_" runs observe the tool's geometry; "_lstm_" runs use
+            # the recurrent policy.
             geometry=()
             case "$run" in *_geo_*) geometry=(--geometry-obs) ;; esac
+            case "$run" in *_lstm_*) geometry+=(--policy lstm) ;; esac
             case "$run" in
                 *_tools[0-9]*_*)
-                    [ -n "$EVAL_TOOLS" ] || { echo "Set EVAL_TOOLS for $run" >&2; exit 2; }
                     for tool in $EVAL_TOOLS; do
                         python scripts/evaluate_path.py --panda-xml "$PANDA_XML" \
                             --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
@@ -197,7 +203,8 @@ case "$stage" in
             --out "outputs/eval_summaries/$(basename "$SCENARIOS" .json)_$stamp.json"
         ;;
     contacts)
-        python scripts/check_tool_contacts.py --panda-xml "$PANDA_XML" --tool-seeds $CONTACT_TOOLS \
+        python scripts/check_tool_contacts.py --panda-xml "$PANDA_XML" --mesh-parts \
+            --tool-seeds $CONTACT_TOOLS \
             --out "outputs/contact_check/$stamp/summary.json"
         ;;
     benchmark)

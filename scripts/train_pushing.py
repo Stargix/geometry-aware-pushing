@@ -7,12 +7,13 @@ import re
 from pathlib import Path
 
 from mjlab.scripts.train import TrainConfig, launch_training
-from mjlab.tasks.manipulation.config.yam.rl_cfg import yam_lift_cube_ppo_runner_cfg
 from mjlab.tasks.registry import register_mjlab_task
 
 from effector_geometry import generate
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
+from effector_geometry.policies import POLICIES, runner_cfg
+from effector_geometry.protocol import check_training_tools
 from effector_geometry.pushing_task import PATH_REWARDS, TASKS, pushing_cfg
 
 
@@ -51,6 +52,13 @@ def main():
         "(path task only)",
     )
     parser.add_argument(
+        "--policy",
+        choices=POLICIES,
+        default="mlp",
+        help="mlp: feed-forward (sees the current observation only); lstm: recurrent, "
+        "can use the history of its motions and the disk's reactions",
+    )
+    parser.add_argument(
         "--geometry-obs",
         action="store_true",
         help="Observe the tool's surface points (the geometry-aware policy)",
@@ -81,6 +89,10 @@ def main():
         tools = [generate(seed) for seed in args.tool_seeds]
     else:
         tools = [Tool.load(args.design) if args.design else generate(args.tool_seed)]
+    try:
+        check_training_tools([tool.seed for tool in tools])
+    except ValueError as error:
+        parser.error(str(error))
     for tool in tools:
         design_path = Path("outputs/designs") / f"{tool.digest}.json"
         if design_path.exists() and Tool.load(design_path).digest != tool.digest:
@@ -119,7 +131,7 @@ def main():
         tools=tools if multi else None,
         geometry_obs=args.geometry_obs,
     )
-    agent = yam_lift_cube_ppo_runner_cfg()
+    agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"
     agent.max_iterations = args.iterations
     agent.seed = args.seed
@@ -134,6 +146,8 @@ def main():
         prefix += f"cs{args.contact_start_probability:g}_"
     if args.geometry_obs:
         prefix += "geo_"
+    if args.policy != "mlp":
+        prefix += f"{args.policy}_"
     # A non-default entropy goes first; --resume expects "_<digest>_seed<N>" at the end.
     entropy = "" if args.entropy_coef is None else f"ent{args.entropy_coef:g}_"
     agent.run_name = f"{prefix}{entropy}{tool_label}_{digest[:12]}_seed{args.seed}"

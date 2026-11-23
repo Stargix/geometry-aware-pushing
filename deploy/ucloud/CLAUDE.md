@@ -89,11 +89,15 @@ the end-point reward to `limit` and trains on gentler bends as well, run names g
 e.g. `TRAIN_TOOLS="$(seq 100 115)"`, trains one multi-tool policy; `NUM_ENVS` must
 be a multiple of their number; with `CONTACT_STARTS`, starts are recorded per tool
 as `outputs/contact_starts/tool<seed>_mesh_seed<STARTS_SEED>_n<STARTS_COUNT>.pt`;
-run names get `tools<K>_`), `EVAL_TOOLS` empty (evaluate: the tools a multi-tool
-checkpoint is evaluated on, one evaluation per tool; required for `tools<K>_`
-runs; the held-out set is 200-207, never train on those), `GEOMETRY_OBS=0`
+run names get `tools<K>_`), `EVAL_TOOLS` = the held-out tools 200-207 (evaluate:
+the tools a multi-tool checkpoint is evaluated on, one evaluation per tool; set
+`EVAL_TOOLS="$(seq 100 115)"` to also evaluate the training tools; training and
+contact starts refuse tools 200-207; follow the evaluation protocol in the README
+and never change its tools, paths or seeds on your own), `GEOMETRY_OBS=0`
 (1: the policy observes the tool's surface points; run names get `geo_`;
-evaluation picks this up from the run name),
+evaluation picks this up from the run name), `POLICY=mlp` (`lstm`: the recurrent
+"memory" policy of the protocol; run names get `lstm_`; evaluation picks this up
+from the run name),
 `CONTACT_STARTS` empty (smoke/train only; a share such as 0.5 starts that share
 of training episodes with the tool just behind the disk, from
 `outputs/contact_starts/tool<TOOL_SEED>_seed<STARTS_SEED>_n<STARTS_COUNT>.pt`,

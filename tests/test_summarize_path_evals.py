@@ -79,3 +79,57 @@ def test_action_limit_evaluations_form_their_own_group(summary_module, tmp_path)
     summary = summary_module.summarize(summary_module.load(files))
     assert summary["path_ent0.002_tool15_abc model_999"]["straight"]["success_mean"] == 0.25
     assert summary["path_ent0.002_tool15_abc model_999 clip0.7"]["straight"]["success_mean"] == 1.0
+
+
+def write_tool_eval(root, seed, tool, straight, curve):
+    run = f"2026-01-01_00-00-00_path_limit_geo_tools16_abc_seed{seed}"
+    folder = root / f"{run}_model_999_tool{tool}"
+    folder.mkdir()
+
+    def family(success):
+        return {
+            "success": success,
+            "max_cross_track_m": [0.01] * len(success),
+            "completion": [1.0] * len(success),
+        }
+
+    report = {
+        "checkpoint": f"outputs/runs/panda_pushing/{run}/model_999.pt",
+        "scenarios": "outputs/scenarios/path_eval_seed2002_n128.json",
+        "families": {"straight": family(straight), "curve": family(curve)},
+        "tool_seed": tool,
+        "mesh_parts": True,
+    }
+    (folder / "results.json").write_text(json.dumps(report))
+    return folder / "results.json"
+
+
+def test_multi_tool_evaluations_are_averaged_over_each_tool_set(summary_module, tmp_path):
+    files = []
+    # Seed 1: tool 200 all straight paths succeed, tool 201 none; curves half each.
+    files.append(write_tool_eval(tmp_path, 1, 200, [True] * 4, [True, True, False, False]))
+    files.append(write_tool_eval(tmp_path, 1, 201, [False] * 4, [True, True, False, False]))
+    # Seed 2: everything succeeds on both tools.
+    files.append(write_tool_eval(tmp_path, 2, 200, [True] * 4, [True] * 4))
+    files.append(write_tool_eval(tmp_path, 2, 201, [True] * 4, [True] * 4))
+    summary = summary_module.summarize(summary_module.load(files))
+    assert "path_limit_geo_tools16_abc model_999 on tool200" in summary
+    sets = {"held-out tools": (200, 201), "training tools": (100,)}
+    aggregates = summary_module.aggregate_tool_sets(summary, sets)
+    entry = aggregates["path_limit_geo_tools16_abc model_999 on held-out tools"]
+    assert entry["complete"] and entry["seeds"] == [1, 2]
+    assert entry["straight"]["per_seed"] == [0.5, 1.0]
+    assert entry["curve"]["per_seed"] == [0.5, 1.0]
+    assert entry["both"]["mean"] == pytest.approx(0.75)
+    # A set with no evaluated tool is left out; a partial one would be labelled.
+    assert not any("training tools" in label for label in aggregates)
+    partial = summary_module.aggregate_tool_sets(summary, {"held-out tools": (200, 201, 202)})
+    assert list(partial) == ["path_limit_geo_tools16_abc model_999 on held-out tools (2 of 3)"]
+
+
+def test_bootstrap_difference_separates_clear_gaps_from_noise(summary_module):
+    clear = summary_module.bootstrap_difference([0.9, 0.92, 0.91, 0.93], [0.7, 0.72, 0.71, 0.69])
+    assert clear["difference"] == pytest.approx(0.21) and clear["excludes_zero"]
+    assert clear["low"] > 0.15
+    noisy = summary_module.bootstrap_difference([0.9, 0.5, 0.8, 0.6], [0.7, 0.9, 0.4, 0.8])
+    assert not noisy["excludes_zero"]

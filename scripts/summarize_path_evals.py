@@ -10,6 +10,13 @@ the per-seed values, together with the median cross-track error and the
 completion. Single episodes are not repeatable on the GPU, so compare groups by
 these seed statistics, not by individual seeds or cases.
 
+For multi-tool checkpoints, the protocol's tool sets (``effector_geometry.protocol``:
+held-out and training tools) are also aggregated: per seed, success is averaged
+over the set's tools (straight, curve, and both path types together), then
+reported as mean and standard deviation over seeds. Success on the held-out
+tools, both path types, is the protocol's primary metric. A set is complete when
+every tool in it was evaluated for that seed; partial sets are labelled.
+
 A seed whose mean completion over both path types is below --stalled is listed
 as stalled (the policy never learned to push); it is still included in the
 statistics. When a seed was evaluated more than once on the same scenario
@@ -23,7 +30,10 @@ from pathlib import Path
 
 import numpy as np
 
+from effector_geometry.protocol import TOOL_SETS
+
 FAMILIES = ("straight", "curve")
+TOOL_GROUP = re.compile(r"^(?P<base>.+) on tool(?P<tool>\d+)$")
 # Optional "YYYY-MM-DD_hh-mm-ss_" prefix added by the runner, then the setting and seed.
 RUN_NAME = re.compile(
     r"^(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_)?(?P<setting>.+)_seed(?P<seed>\d+)$"
@@ -107,6 +117,85 @@ def summarize(evaluations, stalled=0.2):
     return summary
 
 
+def spread(values):
+    values = np.asarray(values, dtype=float)
+    return {
+        "mean": float(values.mean()),
+        "std": float(values.std(ddof=1)) if len(values) > 1 else 0.0,
+        "per_seed": values.tolist(),
+    }
+
+
+def aggregate_tool_sets(summary, tool_sets=TOOL_SETS):
+    """Average success over each tool set per seed, for groups evaluated tool by tool."""
+    by_base = {}
+    for group, entry in summary.items():
+        match = TOOL_GROUP.match(group)
+        if match:
+            by_base.setdefault(match["base"], {})[int(match["tool"])] = entry
+    aggregates = {}
+    for base, tools in sorted(by_base.items()):
+        for name, members in tool_sets.items():
+            present = [t for t in members if t in tools]
+            if not present:
+                continue
+            # Seeds evaluated on every present tool of the set.
+            seeds = sorted(set.intersection(*(set(tools[t]["seeds"]) for t in present)))
+            if not seeds:
+                continue
+            per_family = {}
+            for family in FAMILIES:
+                rows = []
+                for t in present:
+                    entry = tools[t]
+                    lookup = dict(zip(entry["seeds"], entry[family]["success_per_seed"]))
+                    rows.append([lookup[s] for s in seeds])
+                per_family[family] = np.mean(rows, axis=0)
+            label = f"{base} on {name}"
+            if len(present) < len(members):
+                label += f" ({len(present)} of {len(members)})"
+            aggregates[label] = {
+                "tools": present,
+                "complete": len(present) == len(members),
+                "seeds": seeds,
+                **{family: spread(per_family[family]) for family in FAMILIES},
+                "both": spread(np.mean([per_family[f] for f in FAMILIES], axis=0)),
+            }
+    return aggregates
+
+
+def bootstrap_difference(first, second, samples=10000, seed=0):
+    """Mean of ``first`` minus mean of ``second`` with a 95 % bootstrap interval.
+
+    Each policy's per-seed values are resampled independently (the seeds of two
+    policies are not paired), as the evaluation protocol specifies.
+    """
+    rng = np.random.default_rng(seed)
+    first, second = np.asarray(first, dtype=float), np.asarray(second, dtype=float)
+    draws = rng.choice(first, (samples, len(first))).mean(axis=1) - rng.choice(
+        second, (samples, len(second))
+    ).mean(axis=1)
+    low, high = np.percentile(draws, [2.5, 97.5])
+    return {
+        "difference": float(first.mean() - second.mean()),
+        "low": float(low),
+        "high": float(high),
+        "excludes_zero": bool(low > 0 or high < 0),
+    }
+
+
+def print_aggregates(aggregates):
+    if not aggregates:
+        return
+    print("tool set | seeds | tools | straight | curve | both path types (mean +/- sd over seeds)")
+    for label, entry in aggregates.items():
+        cells = " | ".join(
+            f"{entry[k]['mean'] * 100:.1f} +/- {entry[k]['std'] * 100:.1f} %"
+            for k in (*FAMILIES, "both")
+        )
+        print(f"{label} | {len(entry['seeds'])} | {len(entry['tools'])} | {cells}")
+
+
 def print_table(summary):
     print(
         "group | seeds | path type | success mean +/- sd [min-max] | per seed | "
@@ -138,6 +227,14 @@ def main():
     parser.add_argument("--scenarios", type=Path, help="Only evaluations on this scenario file")
     parser.add_argument("--stalled", type=float, default=0.2, help="Completion threshold")
     parser.add_argument("--out", type=Path, help="Also write the summary as JSON")
+    parser.add_argument(
+        "--compare",
+        nargs=2,
+        metavar=("FIRST", "SECOND"),
+        help="Two tool-set labels as printed (e.g. the geometry-aware and -blind settings "
+        "'on held-out tools'); prints FIRST minus SECOND for both path types together, "
+        "with a 95 %% bootstrap interval over seeds",
+    )
     args = parser.parse_args()
     files = [p / "results.json" if p.is_dir() else p for p in args.results]
     evaluations = load(files, args.scenarios)
@@ -145,11 +242,27 @@ def main():
         parser.error("No checkpoint evaluations found for these inputs")
     summary = summarize(evaluations, args.stalled)
     print_table(summary)
+    aggregates = aggregate_tool_sets(summary)
+    print_aggregates(aggregates)
+    if args.compare:
+        missing = [label for label in args.compare if label not in aggregates]
+        if missing:
+            parser.error(f"Unknown tool-set labels: {missing}")
+        first, second = (aggregates[label]["both"]["per_seed"] for label in args.compare)
+        result = bootstrap_difference(first, second)
+        verdict = "excludes zero" if result["excludes_zero"] else "includes zero"
+        print(
+            f"{args.compare[0]} minus {args.compare[1]}: "
+            f"{result['difference'] * 100:+.1f} points, 95 % interval "
+            f"[{result['low'] * 100:+.1f}, {result['high'] * 100:+.1f}] ({verdict})"
+        )
+        aggregates["comparison"] = {"first": args.compare[0], "second": args.compare[1], **result}
     if args.out:
         if args.out.exists():
             parser.error(f"Refusing to overwrite: {args.out}")
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(summary, indent=2) + "\n")
+        report = {"groups": summary, "tool_sets": aggregates} if aggregates else summary
+        args.out.write_text(json.dumps(report, indent=2) + "\n")
         print(f"Summary written to {args.out}")
 
 

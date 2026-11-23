@@ -26,6 +26,7 @@ from effector_geometry.geometry import sample_surface
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.paths import PathTaskCfg, point_at, sample_paths
+from effector_geometry.protocol import check_training_tools
 from effector_geometry.pushing_task import pushing_cfg, tool_points_world
 
 EVALUATION_SEEDS = (1001, 2002)
@@ -73,6 +74,10 @@ def main():
         parser.error(f"Refusing to overwrite contact starts: {args.out}")
 
     tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
+    try:
+        check_training_tools([tool.seed])  # Starts are training data.
+    except ValueError as error:
+        parser.error(str(error))
     if args.mesh_parts:
         tool = mesh_parts(tool)
     task = PathTaskCfg()
