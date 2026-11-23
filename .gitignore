@@ -16,3 +16,7 @@ MUJOCO_LOG.TXT
 
 # Presentation decks
 Final Project Tools G13.pptx
+
+# UCloud transfer files (bundles and downloaded results)
+*.bundle
+results_*.zip

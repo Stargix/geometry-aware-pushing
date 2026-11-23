@@ -12,6 +12,17 @@ import mujoco
 from .mjcf import add_tool, as_xml
 from .model import Tool
 
+# Arm posture at the start of every pushing episode, chosen for the default tool.
+PUSHING_START_JOINTS = {
+    "joint1": 0.0,
+    "joint2": 0.1964,
+    "joint3": 0.0,
+    "joint4": -2.5944,
+    "joint5": 0.0,
+    "joint6": 2.7907,
+    "joint7": -0.7853,
+}
+
 
 def panda_scene_xml(panda_xml: Path, tool: Tool) -> str:
     """Attach a tool to the Menagerie no-hand Panda's attachment body."""

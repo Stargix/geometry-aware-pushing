@@ -1,4 +1,4 @@
-"""Train the single-tool Panda pushing baseline."""
+"""Train the single-tool Panda pushing baseline (point goal or reference path)."""
 
 import argparse
 import re
@@ -10,19 +10,51 @@ from mjlab.tasks.registry import register_mjlab_task
 
 from effector_geometry import generate
 from effector_geometry.model import Tool
-from effector_geometry.pushing_task import pushing_cfg
+from effector_geometry.pushing_task import PATH_REWARDS, TASKS, pushing_cfg
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--panda-xml", type=Path, required=True)
+    parser.add_argument("--task", choices=TASKS, default="goal")
+    parser.add_argument(
+        "--path-reward",
+        choices=PATH_REWARDS,
+        default="base",
+        help="limit: add terms aimed at the 2.5 cm cross-track rule; limit3: the same with "
+        "a 5 mm margin, plus end-point and pushing-pose shaping; limit4: limit plus the "
+        "end-point reward, trained on bends of 0-4.5 cm (path task only)",
+    )
+    parser.add_argument(
+        "--contact-starts",
+        type=Path,
+        help="Contact starts from make_contact_starts.py: begin a share of episodes with the "
+        "tool just behind the disk (path task only)",
+    )
+    parser.add_argument(
+        "--contact-start-probability",
+        type=float,
+        default=0.5,
+        help="Share of episodes that use a contact start (with --contact-starts)",
+    )
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use a saved tool design")
     parser.add_argument("--num-envs", type=int, default=128)
     parser.add_argument("--iterations", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--entropy-coef",
+        type=float,
+        help="PPO entropy bonus (runner default 0.005); lower it if the action std keeps growing",
+    )
     parser.add_argument("--resume", type=Path, help="Checkpoint under outputs/runs/panda_pushing")
     args = parser.parse_args()
+    if args.path_reward != "base" and args.task != "path":
+        parser.error("--path-reward applies to --task path only")
+    if args.contact_starts and args.task != "path":
+        parser.error("--contact-starts applies to --task path only")
+    if args.contact_starts and not 0.0 < args.contact_start_probability <= 1.0:
+        parser.error("--contact-start-probability must be in (0, 1]")
 
     tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
     tool_seed = tool.seed
@@ -32,12 +64,32 @@ def main():
     if not design_path.exists():
         tool.save(design_path)
     print(f"Tool design: {design_path}")
-    env = pushing_cfg(args.panda_xml, tool_seed, args.num_envs, tool=tool)
+    env = pushing_cfg(
+        args.panda_xml,
+        tool_seed,
+        args.num_envs,
+        tool=tool,
+        task=args.task,
+        path_reward=args.path_reward,
+        contact_starts=args.contact_starts,
+        contact_start_probability=args.contact_start_probability,
+    )
     agent = yam_lift_cube_ppo_runner_cfg()
     agent.experiment_name = "panda_pushing"
     agent.max_iterations = args.iterations
     agent.seed = args.seed
-    agent.run_name = f"tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"
+    if args.entropy_coef is not None:
+        if args.entropy_coef < 0:
+            parser.error("--entropy-coef must be non-negative")
+        agent.algorithm.entropy_coef = args.entropy_coef
+    prefix = "" if args.task == "goal" else f"{args.task}_"
+    if args.path_reward != "base":
+        prefix += f"{args.path_reward}_"
+    if args.contact_starts:
+        prefix += f"cs{args.contact_start_probability:g}_"
+    # A non-default entropy goes first; --resume expects "_<digest>_seed<N>" at the end.
+    entropy = "" if args.entropy_coef is None else f"ent{args.entropy_coef:g}_"
+    agent.run_name = f"{prefix}{entropy}tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"
     agent.clip_actions = 1.0
     agent.logger = "tensorboard"
     if args.resume:
@@ -51,7 +103,7 @@ def main():
         agent.resume = True
         agent.load_run = re.escape(checkpoint.parent.name)
         agent.load_checkpoint = re.escape(checkpoint.name)
-    task_id = "Geometry-Panda-Pushing"
+    task_id = "Geometry-Panda-Pushing" if args.task == "goal" else "Geometry-Panda-PathPushing"
     register_mjlab_task(task_id, env, env, agent)
     launch_training(task_id, TrainConfig(env=env, agent=agent, log_root="outputs/runs"))
 

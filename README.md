@@ -190,6 +190,209 @@ Saved designs from earlier versions of the composed generator can be loaded,
 but their configuration is migrated and the resulting digest may differ. Keep
 the original files and manifest when reproducing an older asset bank.
 
+## Path-tracking baseline (issue #10)
+
+`--task path` pushes the disk along a reference path that starts at its reset
+position: a straight segment or a single-bend curve (`sin` profile, either
+direction) of 12–16 cm, with curve offsets of 3.5–4.5 cm. Paired straight and
+curved paths share start and end positions. The policy additionally observes
+four look-ahead path points relative to the disk. Rewards favour new progress
+along the path while near it, velocity along the path, small cross-track error,
+and a stable finish after all checkpoints. The reward weights are initial values
+and have not been tuned.
+
+Success, computed separately from the reward in `effector_geometry.paths`,
+requires checkpoints at 25/50/75/100 % of the path to be reached in order
+(within 2.5 cm), a maximum cross-track error of 2.5 cm over the episode, and the
+existing stable finish at the endpoint held for 0.3 s. Success is latched;
+an episode that times out without it fails. Freeze these settings and the path
+ranges before PPO training.
+
+```bash
+python scripts/make_path_scenarios.py --seed 1001 --count 32 --out outputs/scenarios/path_eval.json
+python scripts/check_path_push.py --panda-xml /path/to/panda_nohand.xml --scenarios outputs/scenarios/path_eval.json
+python scripts/train_pushing.py --task path --panda-xml /path/to/panda_nohand.xml --num-envs 1024 --seed 1
+python scripts/evaluate_path.py --panda-xml /path/to/panda_nohand.xml --scenarios outputs/scenarios/path_eval.json --checkpoint outputs/runs/panda_pushing/RUN/model_999.pt --out outputs/eval/path_seed1
+```
+
+`check_path_push.py` runs a scripted controller on the first 16 scenarios of
+each family. It also scores two negative controls offline, which must fail: a
+stationary disk, and the straight-path traces scored against the curves with
+the same endpoints. Use evaluation scenario seeds that are never used for
+training, and evaluate every training seed on the same scenario file. The
+scripted controller's look-ahead, pull toward the path, speed and repositioning
+angle accept several values; all combinations then run in one simulation and
+are compared in a table (`run.sh sweep` on UCloud) instead of applying the
+gate. Failed cases report where the disk was furthest off the path and, for
+curves, whether it cut inside the bend. The path geometry and success rule are
+unit-tested. On a first UCloud run, the original controller passed 15/16
+straight paths but only 3/16 curves, all failing on cross-track error
+(2.5–3.6 cm) with accurate endpoints; the revised controller passed 16/16
+on both.
+
+Evaluation is not repeatable episode by episode on the GPU: re-running the
+same checkpoint on the same scenarios gives identical traces until first
+contact, then rounding-level differences that pushing amplifies. With 32
+paths per type, sampling noise alone is about ±8 points on a 75 % success
+rate. Compare training settings over several seeds on a larger frozen set
+(for example 128 paths per type) with `summarize_path_evals.py`, which
+groups evaluations by run setting and evaluation action limit and reports
+success mean ± sd over seeds:
+
+```bash
+python scripts/summarize_path_evals.py outputs/eval/*/ --scenarios path_eval_seed2002_n128.json
+```
+
+Most PPO failures miss the 2.5 cm cross-track rule by less than 1 cm. Training
+with `--path-reward limit` adds terms aimed at that rule: a per-step penalty
+rising steeply from 2 cm, a cost for each new episode maximum of the
+cross-track error above 1.5 cm, a one-time success bonus, and termination
+beyond 3.5 cm. The one-time terms are expressed in episode-return units. Their
+weights are initial values and have not been tuned. Evaluation always uses the
+base task, so no evaluation episode ends early.
+
+With the limit reward, most remaining failures were "no stable finish": the
+disk passed the last checkpoint (within 2.5 cm of the end) and came to rest
+2.0-2.2 cm short, just outside the 2 cm stable-finish radius. The base finish
+reward barely changes over that range and penalizes motion near the goal.
+The other failures were brief mid-path excursions to 2.5-3.3 cm, and one seed
+in five never learned to push: it approached the disk but never reached the
+first checkpoint. `--path-reward limit3` addresses all three:
+
+- a finish term, active after the last checkpoint, that rises linearly from 0
+  at 2.5 cm to 1 at the end point, with no speed penalty;
+- the limit terms with a 5 mm training margin: the steep penalty starts at
+  1.5 cm and reaches 1 at 2.0 cm, and the worst-error cost starts at 1.0 cm;
+- a pushing term: tool proximity to the disk, times how well the tool-to-disk
+  direction matches the path direction, times the disk's forward speed along
+  the path. It pays nothing for holding a pose; an earlier version
+  (`limit2`) did, and its policies learned to sit behind the disk without
+  pushing.
+
+Over 10 seeds each, `limit3` (1500 iterations) matched `limit` (1000) on the
+seeds that learned: about 96 % straight and 95 % curve success. The finish term
+halved "no stable finish" failures; the margin did not reduce cross-track
+failures; and in both settings one seed in ten failed to learn the task. The
+`limit3` one learned straight paths, which all start along +x, and stopped
+exploring before it learned curves, which start 30-50 degrees off that axis.
+Training had no bends in between. `--path-reward limit4` keeps the limit terms
+(without the margin) and the finish term, and samples training bends of
+0-4.5 cm with 75 % curves instead of 3.5-4.5 cm with 50 %. Evaluation keeps the
+frozen 3.5-4.5 cm scenarios.
+
+`limit4` did not help (job 12, 10 seeds, 1500 iterations): 84.7 % straight and
+80.7 % curve success, against 86.6 % and 85.0 % for `limit`. One seed again
+never learned to push, and three more found pushing only after 800-1200
+iterations. Under every reward tried, about one seed in ten fails to discover
+pushing at all, so the remaining problem is exploration, not the reward.
+
+Contact starts address it directly. `scripts/make_contact_starts.py` runs the
+scripted controller's approach on sampled training paths (seed 3003, never an
+evaluation seed) and records the arm state once the tool sits 3 mm behind the
+disk, facing the start of the path, without touching it. Each start keeps its
+path and the tool digest. Training with `--contact-starts FILE` then begins a
+share of episodes (`--contact-start-probability`, default 0.5) from these
+states, on their paths; the rest start from the fixed arm pose as before. The
+method stays plain PPO with an unchanged reward, and evaluation always starts
+from the fixed pose. Training success (`Metrics/goal/path_success`) mixes both
+start types; `Metrics/goal/contact_start` shows the share. Run names get
+`cs<probability>_`.
+
+With contact starts every seed learned (job 16: `limit` reward, share 0.5,
+entropy 0.002, 1000 iterations, 10 seeds). On the frozen 128-path set (seed
+2002), success was 96.5 ± 2.3 % on straight paths and 95.7 ± 2.6 % on curves,
+with no seed below 91 %:
+
+| Training setting (10 seeds each) | Straight | Curve | Worst seed | Stalled seeds |
+| --- | --- | --- | --- | --- |
+| `limit`, 1000 iterations | 86.6 ± 30.5 % | 85.0 ± 30.7 % | 0 % | 1 |
+| `limit3`, 1500 iterations | 96.0 ± 4.2 % | 85.6 ± 30.4 % | 0 % (curves) | 1 |
+| `limit4`, 1500 iterations | 84.7 ± 30.1 % | 80.7 ± 29.3 % | 0 % | 1 |
+| `limit` + contact starts, 1000 iterations | 96.5 ± 2.3 % | 95.7 ± 2.6 % | 91 % | 0 |
+
+The `limit` seeds that learned reached about the same level (96.3 % and
+94.4 %), so contact starts remove the failed seeds rather than improve the good
+ones. Every seed first passed half of its checkpoints between iterations 201
+and 408; without contact starts this ranged from about 180 to never. Of the
+2560 evaluation episodes, 106 failed: 79 on a brief cross-track excursion
+(median 3.0 cm), 13 without a stable finish and 14 on a missed checkpoint.
+This setting is the single-tool baseline for issue #10:
+
+```bash
+CONTACT_STARTS=0.5 PATH_REWARD=limit ENTROPY_COEF=0.002 ITERATIONS=1000 \
+    SEEDS="1 2 3 4 5 6 7 8 9 10" bash deploy/ucloud/run.sh train
+EVAL_SEED=2002 EVAL_COUNT=128 bash deploy/ucloud/run.sh evaluate \
+    outputs/runs/panda_pushing/*_path_limit_cs0.5_*/model_999.pt
+EVAL_SEED=2002 EVAL_COUNT=128 bash deploy/ucloud/run.sh summarize
+```
+
+The contact starts are recorded for one tool (the file stores its digest and
+training refuses another), so each new tool design needs its own starts file.
+
+### Preparing multi-tool training
+
+The contact-start generator works for any tool shape: it uses the tool's
+sampled surface points instead of a spherical head. It places the
+forward-most point 1 cm behind the disk rim, lowers the tool to the floor
+margin, and then moves the forward-most point below the disk's top to the gap
+behind the rim, on the path line. A start counts when the smallest distance
+from any low point to the rim is 0-15 mm. For the job 16 sphere, the sampled
+clearance matches the analytic one within 0.5 mm (unit-tested).
+
+Two checks size the step to several tools:
+
+- `scripts/check_tool_contacts.py` (`run.sh contacts`) pushes each generated
+  tool, as a kinematic body in the start orientation, 12 cm into the disk along
+  three directions (0 and ±40°) in native MuJoCo and MuJoCo Warp, and reports the
+  final disk-position difference and contact counts. A first native-only run
+  on six tools gave 1 tool-disk contact for spheres and ellipsoids but up to 3-5
+  for boxes, prisms and polyhedra, the pairs where Warp keeps at most one.
+- `scripts/benchmark_training.py` (`run.sh benchmark`) measures simulation
+  steps per second and GPU memory of the baseline task over environment counts,
+  over single tools, and with the environments split over several processes
+  with one tool each (one way to train on several tools, since MuJoCo Warp
+  compiles one model for all worlds).
+
+The fixed start posture limits which tools can be used: 65 of the first 100
+generated tools pass the start check (22 intersect the floor, 13 the disk's
+reset area). Of tools 1-15, tools 3, 5, 8, 9, 12, 13, 14 and 15 pass; the
+contact check and benchmark use these by default. A multi-tool task needs a
+start posture per tool, or a higher shared one.
+
+### Running on UCloud
+
+`deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
+above come from a B200 MIG slice (1g.23gb: one seventh of the GPU, 20 GiB) with
+4096 environments: about 0.62 s per PPO iteration, so about 10.5 minutes per
+1000-iteration seed and under 2 hours for 10 seeds; evaluating 10 checkpoints
+on 256 paths takes about 20 minutes. Put the repository in a UCloud drive
+folder, either by uploading it or with `git clone` in a Terminal job, and mount
+that folder under `/work` when starting the job. The Python environment, uv
+cache and MuJoCo Menagerie are installed beside the repository, so they persist
+between jobs; `outputs/` stays inside the repository.
+
+```bash
+bash deploy/ucloud/setup.sh                 # every new job; reuses the Python environment
+bash deploy/ucloud/run.sh check             # GPU check, pytest, scripted point and path pushes
+bash deploy/ucloud/run.sh smoke             # 50-iteration PPO run
+SEEDS="1 2 3" bash deploy/ucloud/run.sh train
+bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/RUN*/model_999.pt
+bash deploy/ucloud/run.sh summarize        # success mean +/- sd over seeds per setting
+```
+
+`setup.sh` installs PyTorch from the CUDA 12.8 wheel index, which Blackwell GPUs
+require, and `gpu_check.py` stops early if PyTorch or Warp cannot run kernels on
+the GPU. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
+default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
+`CONTACT_STARTS`, the share of contact-start episodes, recorded with `run.sh starts`
+or automatically before training;
+`CLIP_ACTIONS` for evaluation; `EVAL_SEED`, default
+1001; `EVAL_COUNT`, paths per type, default 32) and writes a
+log of each stage to `outputs/ucloud_logs`. For an unattended job, select
+`deploy/ucloud/batch.sh` as the batch script and set `STAGE` (and `CHECKPOINT`,
+space-separated, for `evaluate`) at its top. Batch jobs stop at their time limit; continue an
+interrupted run with `--resume`.
+
 ## Working together
 
 - `main` holds reviewed, reproducible milestones; `dev` is the integration branch.
