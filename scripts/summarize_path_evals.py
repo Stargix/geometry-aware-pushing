@@ -2,8 +2,9 @@
 
 Reads the results.json files written by evaluate_path.py, keeps those for one
 scenario file, and groups them by training setting: the run name without its
-date and seed, plus the checkpoint file and any non-default evaluation action
-limit (--clip-actions). For each group and path type it
+date and seed, plus the checkpoint file, any non-default evaluation action
+limit (--clip-actions) and, for multi-tool checkpoints (evaluated with
+--mesh-parts), the evaluation tool. For each group and path type it
 reports success as the mean and standard deviation over seeds, the range, and
 the per-seed values, together with the median cross-track error and the
 completion. Single episodes are not repeatable on the GPU, so compare groups by
@@ -35,6 +36,11 @@ def clip_tag(report):
     return "" if clip == 1.0 else f" clip{clip:g}"
 
 
+def tool_tag(report):
+    """Multi-tool checkpoints are evaluated tool by tool; each tool is its own group."""
+    return f" on tool{report['tool_seed']}" if report.get("mesh_parts") else ""
+
+
 def load(results_files, scenarios=None):
     """Load evaluations, optionally only those run on a given scenario file."""
     evaluations = []
@@ -50,7 +56,7 @@ def load(results_files, scenarios=None):
             raise ValueError(f"Unrecognised run name: {checkpoint.parent.name}")
         evaluations.append(
             {
-                "group": f"{match['setting']} {checkpoint.stem}{clip_tag(report)}",
+                "group": f"{match['setting']} {checkpoint.stem}{clip_tag(report)}{tool_tag(report)}",
                 "seed": int(match["seed"]),
                 "scenarios": Path(report["scenarios"]).name,
                 "families": report["families"],

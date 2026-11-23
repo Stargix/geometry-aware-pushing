@@ -339,25 +339,62 @@ behind the rim, on the path line. A start counts when the smallest distance
 from any low point to the rim is 0-15 mm. For the job 16 sphere, the sampled
 clearance matches the analytic one within 0.5 mm (unit-tested).
 
-Two checks size the step to several tools:
+On UCloud (job 17), the generator gave 4090 of 4096 valid starts for tool 15 and
+4096 of 4096 for tool 3 (a box). For tool 15 the starts match the job 16 ones
+(same paths; median joint difference 0.001 rad). The close-in has 300 steps: a
+long, bent tool (tool 1) saturates the wrist's 12 Nm limit and moves about 1 mm
+per step.
+
+Two checks sized the step to several tools (job 17, 1/7 of a B200):
 
 - `scripts/check_tool_contacts.py` (`run.sh contacts`) pushes each generated
   tool, as a kinematic body in the start orientation, 12 cm into the disk along
-  three directions (0 and ±40°) in native MuJoCo and MuJoCo Warp, and reports the
-  final disk-position difference and contact counts. A first native-only run
-  on six tools gave 1 tool-disk contact for spheres and ellipsoids but up to 3-5
-  for boxes, prisms and polyhedra, the pairs where Warp keeps at most one.
+  three directions (0 and ±40°) in native MuJoCo and MuJoCo Warp. On 8 tools,
+  Warp kept one tool-disk contact where native MuJoCo had up to 5, yet 23 of 24
+  pushes ended within 0.9 cm of each other (sphere: identical). The exception
+  (9.4 cm) was a push where the disk slid off a polyhedron face; such unstable
+  pushes diverge either way.
 - `scripts/benchmark_training.py` (`run.sh benchmark`) measures simulation
-  steps per second and GPU memory of the baseline task over environment counts,
-  over single tools, and with the environments split over several processes
-  with one tool each (one way to train on several tools, since MuJoCo Warp
-  compiles one model for all worlds).
+  steps per second and GPU memory. One tool: 93 k steps/s at 1024 environments,
+  266 k at 4096, 339 k at 8192 and 400 k at 16384 (8.6 of 22 GB); the slice is
+  compute-bound. All 8 tools ran within 3 % of each other. Splitting 4096
+  environments over 2, 4 or 8 processes (one tool each) lost 24, 51 and 77 % of
+  the throughput, since processes on one GPU take turns, so several tools must
+  share one batched simulation.
 
-The fixed start posture limits which tools can be used: 65 of the first 100
-generated tools pass the start check (22 intersect the floor, 13 the disk's
-reset area). Of tools 1-15, tools 3, 5, 8, 9, 12, 13, 14 and 15 pass; the
-contact check and benchmark use these by default. A multi-tool task needs a
-start posture per tool, or a higher shared one.
+### Multi-tool training
+
+`--tool-seeds` (`TRAIN_TOOLS` in `run.sh`) trains on several generated tools in
+one batched simulation: the environments are split into equal blocks, one tool
+each. It uses mjlab's per-world mesh variants, which let worlds differ in mesh
+geoms (and their sizes, masses and inertias) while sharing everything else.
+mjlab supports this only for floating-base entities, so
+`effector_geometry.fixed_variants` applies it to the fixed-base Panda: each
+variant is mocap-wrapped the way mjlab wraps any fixed-base entity, and the
+rest is mjlab's own code (a pinned copy of one mjlab 1.6.0 function; recheck it
+when upgrading mjlab). Because only meshes may differ, every tool part except
+the shared mount is converted to a convex mesh (`mesh_parts`: boxes exactly,
+spheres and ellipsoids as 642-vertex icospheres). Tool surface points for the
+floor limit, the approach reward and the geometry observation are looked up per
+world.
+
+Each tool starts from its own posture: the standard one when it fits, otherwise
+the mount is raised (orientation unchanged) until the tool clears the disk's
+reset area by 5 mm. With this, all of the first 40 generated tools have a valid
+start, instead of 65 %. `--geometry-obs` adds the tool's 64 surface points (mount
+frame, sorted by height) to the observations: the geometry-aware policy. Without
+it, the same task trains the geometry-blind comparison. Contact starts are
+recorded per tool with `--mesh-parts`, and each world draws from its own tool's
+starts. A multi-tool checkpoint is evaluated tool by tool (`EVAL_TOOLS`, with
+`--mesh-parts`), and the summary groups results per evaluation tool.
+
+Checked on the CPU with mjlab 1.6.0 (3 tools, 6 environments): each world gets
+its tool's mesh, its mass (equal to a native compile of that tool within
+0.1 g), its start posture and its geometry observation; empty mesh slots of
+smaller tools never produce contacts; and starts, a two-iteration training run
+with geometry observation and contact starts, evaluation on a held-out tool and
+the summary all run end to end. The planned split is training tools 100-115
+and held-out tools 200-207.
 
 ### Running on UCloud
 

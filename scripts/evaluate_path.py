@@ -25,7 +25,14 @@ STEPS = 500
 
 def evaluate_family(args, tool, params):
     cfg = pushing_cfg(
-        args.panda_xml, args.tool_seed, len(params), tool=tool, task="path", scenarios=params
+        args.panda_xml,
+        args.tool_seed,
+        len(params),
+        tool=tool,
+        task="path",
+        scenarios=params,
+        geometry_obs=args.geometry_obs,
+        mesh_tools=args.mesh_parts,
     )
     cfg.seed = args.seed
     # Longer than STEPS so no environment resets during evaluation.
@@ -76,6 +83,17 @@ def main():
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use the tool design from training")
+    parser.add_argument(
+        "--geometry-obs",
+        action="store_true",
+        help="The checkpoint observes tool geometry (trained with --geometry-obs)",
+    )
+    parser.add_argument(
+        "--mesh-parts",
+        action="store_true",
+        help="Convert the tool's non-mesh parts to meshes, as multi-tool training does; use "
+        "for every evaluation of a multi-tool checkpoint",
+    )
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--clip-actions", type=float, default=1.0)
     parser.add_argument("--device", default="cuda:0")
@@ -94,6 +112,8 @@ def main():
         "scenarios": str(args.scenarios),
         "tool_seed": args.tool_seed,
         "design": str(args.design) if args.design else None,
+        "geometry_obs": args.geometry_obs,
+        "mesh_parts": args.mesh_parts,
         "seed": args.seed,
         "clip_actions": args.clip_actions,
         "families": {},

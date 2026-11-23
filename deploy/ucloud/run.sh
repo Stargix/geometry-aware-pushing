@@ -41,6 +41,15 @@ CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
 STARTS_FILE="${STARTS_FILE:-outputs/contact_starts/tool${TOOL_SEED}_seed${STARTS_SEED}_n${STARTS_COUNT}.pt}"
+# Multi-tool training: generator seeds of the training tools (empty: one tool,
+# TOOL_SEED). NUM_ENVS must be a multiple of their number. Contact starts are
+# recorded per tool, with the tool's parts converted to meshes.
+TRAIN_TOOLS="${TRAIN_TOOLS:-}"
+# Tools a multi-tool checkpoint is evaluated on, one evaluation per tool; the
+# planned held-out set is 200-207 (training tools 100-115).
+EVAL_TOOLS="${EVAL_TOOLS:-}"
+# 1: the policy observes the tool's surface points (geometry-aware policy).
+GEOMETRY_OBS="${GEOMETRY_OBS:-0}"
 # Reserved for evaluation scenarios; never use it as a training seed.
 EVAL_SEED="${EVAL_SEED:-1001}"
 # Paths per type in the evaluation set. 32 gives about +/-8 points of sampling noise on
@@ -86,21 +95,42 @@ make_scenarios() {
     fi
 }
 
+tool_starts_file() {
+    echo "outputs/contact_starts/tool${1}_mesh_seed${STARTS_SEED}_n${STARTS_COUNT}.pt"
+}
 make_starts() {
-    if [ ! -f "$STARTS_FILE" ]; then
+    if [ -n "$TRAIN_TOOLS" ]; then
+        for tool in $TRAIN_TOOLS; do
+            file="$(tool_starts_file "$tool")"
+            [ -f "$file" ] || python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" \
+                --tool-seed "$tool" --mesh-parts --count "$STARTS_COUNT" --seed "$STARTS_SEED" \
+                --out "$file"
+        done
+    elif [ ! -f "$STARTS_FILE" ]; then
         python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" --tool-seed "$TOOL_SEED" \
             --count "$STARTS_COUNT" --seed "$STARTS_SEED" --out "$STARTS_FILE"
     fi
 }
+# Tool and observation arguments shared by smoke and train.
+tool_args=(--tool-seed "$TOOL_SEED")
+if [ -n "$TRAIN_TOOLS" ]; then
+    tool_args=(--tool-seeds $TRAIN_TOOLS)
+fi
+[ "$GEOMETRY_OBS" = 1 ] && tool_args+=(--geometry-obs)
 start_args=()
 if [ -n "$CONTACT_STARTS" ]; then
-    start_args=(--contact-starts "$STARTS_FILE" --contact-start-probability "$CONTACT_STARTS")
+    start_args=(--contact-start-probability "$CONTACT_STARTS" --contact-starts)
+    if [ -n "$TRAIN_TOOLS" ]; then
+        for tool in $TRAIN_TOOLS; do start_args+=("$(tool_starts_file "$tool")"); done
+    else
+        start_args+=("$STARTS_FILE")
+    fi
 fi
 
 case "$stage" in
     check)
         python deploy/ucloud/gpu_check.py
-        python -m pytest -q
+        PANDA_XML="$PANDA_XML" python -m pytest -q
         make_scenarios
         python scripts/check_push.py --panda-xml "$PANDA_XML"
         python scripts/check_path_push.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
@@ -117,7 +147,7 @@ case "$stage" in
     smoke)
         [ -z "$CONTACT_STARTS" ] || make_starts
         python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
-            --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$SMOKE_ITERATIONS" \
+            "${tool_args[@]}" --num-envs "$NUM_ENVS" --iterations "$SMOKE_ITERATIONS" \
             --seed 0 --path-reward "$PATH_REWARD" ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"} \
             ${start_args[@]+"${start_args[@]}"}
         ;;
@@ -125,7 +155,7 @@ case "$stage" in
         [ -z "$CONTACT_STARTS" ] || make_starts
         for seed in $SEEDS; do
             python scripts/train_pushing.py --panda-xml "$PANDA_XML" --task "$TASK" \
-                --tool-seed "$TOOL_SEED" --num-envs "$NUM_ENVS" --iterations "$ITERATIONS" \
+                "${tool_args[@]}" --num-envs "$NUM_ENVS" --iterations "$ITERATIONS" \
                 --seed "$seed" --path-reward "$PATH_REWARD" \
                 ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"} ${start_args[@]+"${start_args[@]}"}
         done
@@ -136,10 +166,30 @@ case "$stage" in
         set_name="$(basename "$SCENARIOS" .json)${CLIP_ACTIONS:+_clip$CLIP_ACTIONS}"
         for checkpoint in "${@:2}"; do
             run="$(basename "$(dirname "$checkpoint")")"
-            python scripts/evaluate_path.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" \
-                --checkpoint "$checkpoint" --tool-seed "$TOOL_SEED" \
-                ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} \
-                --out "outputs/eval/${run}_$(basename "$checkpoint" .pt)_${set_name}_$stamp"
+            name="${run}_$(basename "$checkpoint" .pt)"
+            # Multi-tool runs ("_tools<K>_" in the name) are evaluated tool by tool with
+            # mesh parts; "_geo_" runs observe the tool's geometry.
+            geometry=()
+            case "$run" in *_geo_*) geometry=(--geometry-obs) ;; esac
+            case "$run" in
+                *_tools[0-9]*_*)
+                    [ -n "$EVAL_TOOLS" ] || { echo "Set EVAL_TOOLS for $run" >&2; exit 2; }
+                    for tool in $EVAL_TOOLS; do
+                        python scripts/evaluate_path.py --panda-xml "$PANDA_XML" \
+                            --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
+                            --tool-seed "$tool" --mesh-parts ${geometry[@]+"${geometry[@]}"} \
+                            ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} \
+                            --out "outputs/eval/${name}_tool${tool}_${set_name}_$stamp"
+                    done
+                    ;;
+                *)
+                    python scripts/evaluate_path.py --panda-xml "$PANDA_XML" \
+                        --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
+                        --tool-seed "$TOOL_SEED" ${geometry[@]+"${geometry[@]}"} \
+                        ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} \
+                        --out "outputs/eval/${name}_${set_name}_$stamp"
+                    ;;
+            esac
         done
         ;;
     summarize)

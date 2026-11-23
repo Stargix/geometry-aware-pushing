@@ -69,7 +69,7 @@ previous one passes and the user agrees.
 | Evaluate | `bash deploy/ucloud/run.sh evaluate outputs/runs/panda_pushing/<RUN>/model_<N>.pt ...` | One `results.json` per checkpoint; every seed of a comparison on the same scenario file |
 | Summarize | `bash deploy/ucloud/run.sh summarize` | Prints success mean +/- sd over seeds per training setting and writes `outputs/eval_summaries/<set>_<timestamp>.json` |
 | Contacts (multi-tool preparation) | `bash deploy/ucloud/run.sh contacts` | Prints one row per tool and push direction (disk moved in native MuJoCo and Warp, difference, contact counts) and the flagged tools; report the whole table. Flagged tools are a finding, not a failure |
-| Benchmark (multi-tool preparation) | `bash deploy/ucloud/run.sh benchmark` | Prints steps/s and GPU memory per environment count, per tool and per process split, and writes `outputs/benchmark/<timestamp>/benchmark.json`; report every line, including failed or out-of-memory configurations. Takes about 30-60 minutes |
+| Benchmark (multi-tool preparation) | `bash deploy/ucloud/run.sh benchmark` | Prints steps/s and GPU memory per environment count, per tool and per multi-tool model (1, 4 and 16 tools), and writes `outputs/benchmark/<timestamp>/benchmark.json`; report every line, including failed or out-of-memory configurations. Defaults are sized for a full B200 (up to 65536 environments) |
 
 For Check, `CHECK_ARGS` holds the scripted controller settings the user chose from a sweep, for example
 `CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"`; leave it empty to use the defaults.
@@ -85,6 +85,15 @@ run names get `limit3_`; `limit2` was an earlier version
 whose pose reward stalled training: do not evaluate `limit2_` runs; `limit4` adds
 the end-point reward to `limit` and trains on gentler bends as well, run names get
 `limit4_`; its evaluation uses the same scenario files as every other setting),
+`TRAIN_TOOLS` empty (smoke/train; generator seeds of several training tools,
+e.g. `TRAIN_TOOLS="$(seq 100 115)"`, trains one multi-tool policy; `NUM_ENVS` must
+be a multiple of their number; with `CONTACT_STARTS`, starts are recorded per tool
+as `outputs/contact_starts/tool<seed>_mesh_seed<STARTS_SEED>_n<STARTS_COUNT>.pt`;
+run names get `tools<K>_`), `EVAL_TOOLS` empty (evaluate: the tools a multi-tool
+checkpoint is evaluated on, one evaluation per tool; required for `tools<K>_`
+runs; the held-out set is 200-207, never train on those), `GEOMETRY_OBS=0`
+(1: the policy observes the tool's surface points; run names get `geo_`;
+evaluation picks this up from the run name),
 `CONTACT_STARTS` empty (smoke/train only; a share such as 0.5 starts that share
 of training episodes with the tool just behind the disk, from
 `outputs/contact_starts/tool<TOOL_SEED>_seed<STARTS_SEED>_n<STARTS_COUNT>.pt`,
