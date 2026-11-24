@@ -40,6 +40,12 @@ def test_extrapolation_tools_are_the_held_out_tools_outside_the_training_range()
     assert outside == set(EXTRAPOLATION_TOOLS)
 
 
+def test_training_size_splits_evenly_over_the_training_tools():
+    from effector_geometry.protocol import TRAINING_ENVS, TRAINING_ITERATIONS
+
+    assert TRAINING_ENVS % len(TRAINING_TOOLS) == 0 and TRAINING_ITERATIONS > 0
+
+
 def test_policy_arms_and_comparisons_are_consistent():
     from effector_geometry.policies import POLICIES
     from effector_geometry.protocol import COMPARISONS, POLICY_ARMS

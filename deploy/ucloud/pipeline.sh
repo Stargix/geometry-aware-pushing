@@ -22,8 +22,8 @@
 # GPU idles: in a UCloud batch job the job ends with this script anyway; in a
 # web-terminal job the container's main process is signalled (STOP_GRACE seconds
 # after the status is written, default 30); if the job survives that, the log says
-# so and it must be stopped by hand. In a batch job the plan file is renamed to
-# <plan>.used-<timestamp>, and a copy of every plan is kept next to its log.
+# so and it must be stopped by hand. A copy of every plan is kept next to its log;
+# batch.sh renames the plan file it runs, so it never runs twice.
 set -uo pipefail
 
 plan="${1:?usage: pipeline.sh PLAN [--stop]}"
@@ -73,11 +73,6 @@ echo "Pipeline, commit $(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 echo "Steps:"
 printf '  %s\n' "${steps[@]}"
 cp "$plan" "outputs/ucloud_logs/pipeline_${stamp}.plan"
-if [ -n "${UCLOUD_BATCH:-}" ]; then
-    # A batch job runs a plan found on /work; rename it so a later batch job does
-    # not run the same plan again by accident.
-    mv "$plan" "$plan.used-$stamp"
-fi
 
 if [ "${SKIP_SETUP:-0}" != 1 ]; then
     set_status "RUNNING setup"

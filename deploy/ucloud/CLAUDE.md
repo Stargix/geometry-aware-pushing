@@ -79,9 +79,12 @@ while working, then `DONE <n>/<n>` or `FAILED <k>/<n> (exit <code>): <command>`.
 Its own log is `outputs/ucloud_logs/pipeline_<timestamp>.log`; each command
 still writes its stage log as usual.
 
-- **Batch job:** `batch.sh` finds `/work/<folder>/plan.txt`, runs it with
-  `--stop`, and renames it to `plan.txt.used-<timestamp>` so it never runs
-  twice. Write a new `plan.txt` for each job.
+- **Batch job:** `batch.sh` claims `/work/<folder>/plan.txt`, or else the first
+  `/work/<folder>/plans/*.txt` in name order, by renaming it to
+  `<plan>.used-<timestamp>-<pid>`, and runs it with `--stop`. A plan never runs
+  twice, and several batch jobs started together each take a different plan:
+  for parallel jobs, put one plan per job in `plans/` (and no `plan.txt`), then
+  start that many identical batch jobs.
 - **Web-terminal job:** run
   `bash deploy/ucloud/pipeline.sh /work/<folder>/plan.txt --stop` inside tmux.
   About 30 s after the plan ends, it tries to end the container. If the

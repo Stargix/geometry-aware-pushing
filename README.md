@@ -420,9 +420,11 @@ tools at all, is answered on the way by the policy that gets neither.
 | geometry | feed-forward | told the shape: 64 surface points in the mount frame (`--geometry-obs`) | what explicit knowledge gives |
 
 Everything else is shared: the `limit` reward, contact starts with share 0.5
-recorded per training tool, entropy 0.002, the same environment and iteration
-counts (set once from the B200 benchmark, before the first comparison run), and
-training seeds 1-10. An RMA policy (a teacher that sees the shape, and a student
+recorded per training tool, entropy 0.002, 16384 environments (1024 per tool) and
+1000 PPO iterations (`TRAINING_ENVS`, `TRAINING_ITERATIONS`; set from the B200
+benchmark before the first comparison run: job 16's 1000 updates with four times
+the samples per update), training seeds 1-10, and resetting any world whose
+physics diverges (`nan_reset`; a handful of worlds per run). An RMA policy (a teacher that sees the shape, and a student
 that learns to estimate the teacher's shape encoding from history) is an optional
 fourth policy if time allows; it would be added as version 3 before it is run.
 
@@ -487,6 +489,21 @@ stalled seed. Otherwise one retry with twice the iterations; if that also fails,
 the study switches to the fallback: one fixed tool and varying pushed objects,
 with the same question, policies and metric. The go/no-go runs are not part of the
 study's results, and held-out tools are not evaluated for them.
+
+*Result (job 20, 24 November): go.* Mean success on the 16 training tools
+(per seed: mean over tools and both path types):
+
+| Policy | Straight | Curve | Per seed | Mean | Tools at 0 % per seed |
+| --- | --- | --- | --- | --- | --- |
+| blind | 54.0 ± 7.9 % | 48.9 ± 9.4 % | 41.5, 57.7, 55.1 | 51.4 % | 6, 3, 5 |
+| geometry | 85.9 ± 3.9 % | 82.5 ± 5.0 % | 85.4, 87.9, 79.3 | 84.2 % | 0, 0, 1 |
+
+No seed stalled. The blind policy failed on three of the four shortest tools
+(109, 113, 111: 4.8-7.8 cm long; success 0-8 %, completion 6-25 %), which
+the geometry policy pushed at 88-94 %, and on tool 100. Both did poorly on the
+shortest tool, 105 (3.5 cm; geometry 24 % straight, 15 % curve). These runs were
+moved out of `outputs/` before the study, so they are not mixed into its
+summaries; the study retrains seeds 1-3.
 
 **Simulation accuracy.** No tool is excluded. Before any training, the contact
 check (`run.sh contacts`, mesh-converted tools, native MuJoCo against MuJoCo

@@ -31,6 +31,12 @@ EVALUATION_PATHS_PER_TYPE = 128
 # PPO seeds per policy; each policy is evaluated at its final checkpoint.
 TRAINING_SEEDS = tuple(range(1, 11))
 
+# Environments and PPO iterations of every study run, set from the B200 benchmark
+# (24 November) before the first comparison run: job 16's 1000 updates with four
+# times the samples per update (16 tools x 1024 worlds), about 12 min per MLP seed.
+TRAINING_ENVS = 16384
+TRAINING_ITERATIONS = 1000
+
 # The three policies: (train_pushing.py --policy, --geometry-obs). They share
 # everything else (reward, contact starts, environments, iterations, seeds).
 POLICY_ARMS = {
