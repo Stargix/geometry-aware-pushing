@@ -77,3 +77,22 @@ def test_multi_tool_task_gives_each_world_its_own_tool():
     assert torch.equal(geometry[0], geometry[1]) and not torch.equal(geometry[0], geometry[2])
     env.step(torch.zeros(6, 6))
     env.close()
+
+
+def test_nan_reset_resets_a_diverged_world():
+    pytest.importorskip("mjlab")
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+
+    from effector_geometry.pushing_task import pushing_cfg
+
+    cfg = pushing_cfg(panda_xml(), num_envs=3, task="path", nan_reset=True)
+    env = ManagerBasedRlEnv(cfg, device="cpu")
+    env.reset()
+    env.step(torch.zeros(3, 6))
+    env.sim.data.qvel[1] = float("nan")  # world 1 diverges
+    obs, _, terminated, _, _ = env.step(torch.zeros(3, 6))
+    assert terminated.tolist() == [False, True, False]
+    assert all(torch.isfinite(group).all() for group in obs.values())
+    assert torch.isfinite(env.sim.data.qvel).all()
+    env.close()

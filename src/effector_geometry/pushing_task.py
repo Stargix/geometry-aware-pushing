@@ -582,6 +582,7 @@ def pushing_cfg(
     tools: list[Tool] | None = None,
     geometry_obs: bool = False,
     mesh_tools: bool = False,
+    nan_reset: bool = False,
 ):
     """Build a fixed-disk pushing task with one tool, or several tools across worlds.
 
@@ -614,6 +615,11 @@ def pushing_cfg(
     (``start_posture``: the standard one when the tool fits it, else raised).
     ``geometry_obs`` adds the tool's 64 surface points (mount frame, sorted by
     height) to the observations, for the geometry-aware policy.
+
+    ``nan_reset`` (training) ends and resets any world whose physics state turned
+    NaN or Inf (mjlab ``nan_detection``; the reset rebuilds that world's data), so
+    one diverging world among thousands does not stop training. Its rate is logged
+    as ``Episode_Termination/physics_nan``.
     """
     if task not in TASKS:
         raise ValueError(f"Unknown task {task!r}; expected one of {TASKS}")
@@ -718,6 +724,8 @@ def pushing_cfg(
             "action_rate": action_rate,
         }
     terminations = {"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)}
+    if nan_reset:
+        terminations["physics_nan"] = TerminationTermCfg(func=mdp.nan_detection)
     if path_reward in ("limit", "limit3", "limit4"):
         # Initial weights, not tuned. Impulse terms are in episode-return units.
         # limit3 trains with a 5 mm margin below the 2.5 cm evaluation rule, since

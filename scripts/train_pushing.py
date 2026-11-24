@@ -130,6 +130,9 @@ def main():
         contact_start_probability=args.contact_start_probability,
         tools=tools if multi else None,
         geometry_obs=args.geometry_obs,
+        # A world whose physics diverges is reset instead of stopping the run with
+        # NaN observations (seen once in 16 x 1024 multi-tool worlds, job 19).
+        nan_reset=True,
     )
     agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"
