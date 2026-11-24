@@ -20,8 +20,13 @@ not edit code.
   choosing a larger machine uses the project's GPU allocation. Before each one,
   state the app, machine, time limit and the command you will run, and wait for
   a clear yes in chat. One yes covers one job.
-- **Stop idle jobs.** When a stage finishes or fails and nothing else is
-  approved, say so and offer to stop the job. Do not leave a B200 idling.
+- **Stop the job when a stage fails.** Report the stage, the command and the
+  last 30 lines of its log, then stop the job right away, without asking. Logs
+  and outputs are on the persistent `/work` mount, so nothing is lost; a retry
+  always happens in a new job, after the user has pushed a new bundle. Never
+  keep a job running to wait for a fix.
+- **Stop idle jobs.** When a stage finishes and nothing else is approved, say
+  so and offer to stop the job. Do not leave a B200 idling.
 - **Never delete or overwrite** anything under `outputs/`, the environment
   folders (`venv-pushing`, `.uv-cache`, `.uv-python`, `mujoco_menagerie`) or the
   scenario files. The scripts refuse to overwrite results; do not work around
@@ -38,10 +43,12 @@ not edit code.
 1. Open Apps and choose **Terminal** (Ubuntu).
 2. Select the project, the B200 machine type and the time limit.
 3. Under "Select folders to use", add `<folder>` so it appears under `/work`.
-4. For an unattended run, set the batch processing script to
-   `/work/<folder>/geometry-aware-pushing/deploy/ucloud/batch.sh` and set
-   `STAGE` at the top of that file first (ask the user to edit it, or confirm it
-   is already set). Otherwise leave it empty and use the web terminal.
+4. For an unattended run (preferred for anything longer than a check), write
+   the approved commands to the plan file `/work/<folder>/plan.txt` (see
+   "Plans" below) and set the batch processing script to
+   `/work/<folder>/geometry-aware-pushing/deploy/ucloud/batch.sh`. The job then
+   sets up, runs the plan, stops at the first failure and ends by itself.
+   Otherwise leave the batch field empty and use the web terminal.
 5. Submit only after the user has approved this exact job.
 6. When the job is running, open its terminal and `cd` to the repository.
 7. In a web-terminal job, run `bash deploy/ucloud/setup.sh` before any stage.
@@ -52,6 +59,37 @@ not edit code.
 
 The UCloud interface may label things differently; if a field above is missing,
 describe what you see and ask rather than guessing.
+
+## Plans
+
+A plan is a text file with one command per line, exactly as the user gave
+them, run in order from the repository root; blank lines and `#` lines are
+skipped. Keep it outside the repository (`/work/<folder>/plan.txt`), so writing
+it changes no code. For example:
+
+```bash
+bash deploy/ucloud/run.sh check
+TRAIN_TOOLS="$(seq 100 115)" NUM_ENVS=16384 SEEDS="1 2 3" bash deploy/ucloud/run.sh train
+```
+
+`deploy/ucloud/pipeline.sh PLAN --stop` runs `setup.sh`, then each command,
+stops at the first failing one and ends the job either way. It writes
+`outputs/ucloud_logs/pipeline_latest.status`: `RUNNING <k>/<n>: <command>`
+while working, then `DONE <n>/<n>` or `FAILED <k>/<n> (exit <code>): <command>`.
+Its own log is `outputs/ucloud_logs/pipeline_<timestamp>.log`; each command
+still writes its stage log as usual.
+
+- **Batch job:** `batch.sh` finds `/work/<folder>/plan.txt`, runs it with
+  `--stop`, and renames it to `plan.txt.used-<timestamp>` so it never runs
+  twice. Write a new `plan.txt` for each job.
+- **Web-terminal job:** run
+  `bash deploy/ucloud/pipeline.sh /work/<folder>/plan.txt --stop` inside tmux.
+  About 30 s after the plan ends, it tries to end the container. If the
+  log then says "The job is still running", stop the job on its UCloud page.
+
+Afterwards, read `pipeline_latest.status` first. On `FAILED`, report the
+stage log's last 30 lines as under "When something fails". Make sure the job
+has ended; if it is still running, stop it.
 
 ## Stages, in order
 
@@ -148,6 +186,9 @@ Stop, do not retry blindly, and report:
 - the stage and exact command;
 - the last 30 lines of the log, including the error;
 - `nvidia-smi` output if the error mentions CUDA, memory or the GPU.
+
+Then stop the job at once (take `nvidia-smi` first if needed). Do not keep it
+running for a retry; the retry is a new job with the user's new bundle.
 
 Common cases:
 

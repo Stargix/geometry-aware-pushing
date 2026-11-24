@@ -527,10 +527,15 @@ default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
 or automatically before training;
 `CLIP_ACTIONS` for evaluation; `EVAL_SEED`, default
 1001; `EVAL_COUNT`, paths per type, default 32) and writes a
-log of each stage to `outputs/ucloud_logs`. For an unattended job, select
-`deploy/ucloud/batch.sh` as the batch script and set `STAGE` (and `CHECKPOINT`,
-space-separated, for `evaluate`) at its top. Batch jobs stop at their time limit; continue an
-interrupted run with `--resume`.
+log of each stage to `outputs/ucloud_logs`. For an unattended job, write the
+commands, one per line, to a plan file `plan.txt` next to the repository on
+`/work` and select `deploy/ucloud/batch.sh` as the batch script: it runs
+`pipeline.sh`, which sets up, runs the plan in order, stops at the first failure,
+writes `outputs/ucloud_logs/pipeline_latest.status` (`DONE` or `FAILED <step>`)
+and ends the job, so no GPU idles after a failure. Without a plan, `batch.sh` runs
+the single `STAGE` (and `CHECKPOINT`, space-separated, for `evaluate`) set at its
+top. Batch jobs stop at their time limit; continue an interrupted run with
+`--resume`.
 
 ## Working together
 
