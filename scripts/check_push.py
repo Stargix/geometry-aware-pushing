@@ -72,7 +72,7 @@ def main():
         env.step(action)
         mount_pos = robot.data.site_pos_w[:, mount_id]
         mount_quat = robot.data.site_quat_w[:, mount_id]
-        points = control.surface_points.unsqueeze(0).expand(args.num_envs, -1, -1)
+        points = control.surface_points  # one point set per world: (num_envs, P, 3)
         quats = mount_quat.unsqueeze(1).expand(-1, points.shape[1], -1)
         heights = quat_apply(quats.reshape(-1, 4), points.reshape(-1, 3))
         heights = heights.reshape(args.num_envs, -1, 3)[:, :, 2]
