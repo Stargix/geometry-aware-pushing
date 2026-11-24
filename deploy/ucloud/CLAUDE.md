@@ -72,7 +72,8 @@ previous one passes and the user agrees.
 | Benchmark (multi-tool preparation) | `bash deploy/ucloud/run.sh benchmark` | Prints steps/s and GPU memory per environment count, per tool and per multi-tool model (1, 4 and 16 tools), and writes `outputs/benchmark/<timestamp>/benchmark.json`; report every line, including failed or out-of-memory configurations. Defaults are sized for a full B200 (up to 65536 environments) |
 
 For Check, `CHECK_ARGS` holds the scripted controller settings the user chose from a sweep, for example
-`CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"`; leave it empty to use the defaults.
+`CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 1 --reposition 35"`; leave it empty to use the defaults
+(these values, which passed the gate).
 Other settings are environment variables in front of the command, for example
 `NUM_ENVS=2048 ITERATIONS=1500 bash deploy/ucloud/run.sh train`. Defaults:
 `NUM_ENVS=4096`, `ITERATIONS=1000`, `SEEDS="1 2 3"`, `EVAL_SEED=1001`,

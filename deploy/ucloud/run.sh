@@ -66,7 +66,7 @@ else
 fi
 SCENARIOS="${SCENARIOS:-$default_scenarios}"
 # Extra check_path_push.py arguments for the gate, e.g. the best sweep settings:
-# CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 0.7 --reposition 35"
+# CHECK_ARGS="--lookahead 0.02 --gain 1 --speed 1 --reposition 35" (the defaults)
 CHECK_ARGS="${CHECK_ARGS:-}"
 # Tools for the contact check (generator seeds; default: the protocol's training and
 # held-out tools, checked as multi-tool training simulates them), and extra benchmark_training.py
