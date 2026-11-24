@@ -84,7 +84,10 @@ still writes its stage log as usual.
   `<plan>.used-<timestamp>-<pid>`, and runs it with `--stop`. A plan never runs
   twice, and several batch jobs started together each take a different plan:
   for parallel jobs, put one plan per job in `plans/` (and no `plan.txt`), then
-  start that many identical batch jobs.
+  start that many identical batch jobs. UCloud runs the batch script as a copy,
+  `/work/batch.sh`; `batch.sh` therefore finds the clone as the only
+  `/work/*/geometry-aware-pushing` (mount only one folder holding a clone, or
+  it stops and asks for `REPO_DIR`).
 - **Web-terminal job:** run
   `bash deploy/ucloud/pipeline.sh /work/<folder>/plan.txt --stop` inside tmux.
   About 30 s after the plan ends, it tries to end the container. If the
