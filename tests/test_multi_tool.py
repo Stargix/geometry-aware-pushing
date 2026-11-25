@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import mujoco
+import numpy as np
 import pytest
 
 from effector_geometry import generate
@@ -95,4 +96,42 @@ def test_nan_reset_resets_a_diverged_world():
     assert terminated.tolist() == [False, True, False]
     assert all(torch.isfinite(group).all() for group in obs.values())
     assert torch.isfinite(env.sim.data.qvel).all()
+    env.close()
+
+
+def test_every_world_matches_its_tools_native_compile():
+    """Mass, centre of mass, inertia and collision geoms per world (issue #4).
+
+    Tool 104 (a scoop of 88 mirrored pieces) checks that mesh frames with
+    differently signed principal axes still compare equal.
+    """
+    pytest.importorskip("mjlab")
+    import importlib.util
+
+    import torch  # noqa: F401
+    from mjlab.envs import ManagerBasedRlEnv
+
+    from effector_geometry.pushing_task import pushing_cfg, tool_index
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "check_tool_variants.py"
+    spec = importlib.util.spec_from_file_location("check_tool_variants", script)
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+
+    panda = panda_xml()
+    tools = [generate(seed) for seed in (15, 104)]
+    env = ManagerBasedRlEnv(pushing_cfg(panda, num_envs=2, task="path", tools=tools), device="cpu")
+    env.reset()
+    mj = env.sim.mj_model
+    body = mujoco.mj_name2id(mj, mujoco.mjtObj.mjOBJ_BODY, "robot/tool")
+    geoms = check.collision_geoms(mj, body)
+    for world, k in enumerate(tool_index(env).tolist()):
+        got = check.world_tool(env, world, body, geoms)
+        expected = check.native_tool(panda, mesh_parts(tools[k]))
+        other = check.native_tool(panda, mesh_parts(tools[1 - k]))
+        assert check.close(got["mass"], expected["mass"])
+        assert check.close(got["ipos"], expected["ipos"])
+        assert check.close(np.sort(got["inertia"]), np.sort(expected["inertia"]))
+        assert check.close(got["geoms"], expected["geoms"])
+        assert not check.close(got["geoms"], other["geoms"])
     env.close()

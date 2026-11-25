@@ -395,6 +395,19 @@ smaller tools never produce contacts; and starts, a two-iteration training run
 with geometry observation and contact starts, evaluation on a held-out tool and
 the summary all run end to end.
 
+**Verification for all protocol tools (issue #4).** `scripts/check_tool_variants.py`
+builds one batched model with all 24 protocol tools (one world each) and compares
+every world's tool with a native MuJoCo compile of that tool alone: mass, centre
+of mass and principal inertia of the tool body, and its collision geoms (count,
+type, bounding radius, mesh vertex count, and bounding box in the body frame).
+All 24 worlds match within 0.01 % (24 November, CPU). Comparing a world with the
+wrong tool, or with the same tool with one part stretched by 1 %, fails the check.
+The only geometry change is the deliberate conversion of parts to meshes
+(`mesh_parts`), which applies to training and evaluation alike and whose effect
+on contacts the contact check measured (see the protocol's simulation accuracy).
+`tests/test_multi_tool.py` repeats the comparison for two tools, including the
+88-piece scoop 104, whose mirrored pieces get differently signed mesh frames.
+
 ### Evaluation protocol (issue #2)
 
 Version 2, fixed before any multi-tool result; the values live in
@@ -549,10 +562,22 @@ types, blind / memory / geometry): sphere 200 (7.1 cm) 19 / **91** / 80; frustum
 203 (6.6 cm) 20 / **87** / 28; cross 205 72 for memory against 53-57; sphere 207
 and cylinder 201 about equal for memory and geometry (49-62); the extrapolation
 tools: 206 (largest lever arm, 13 cm) 0 / 26 / **45**, and the two longest, 202
-(30 cm) 4 / 26 / 11 and 204 (25.7 cm) 10 / 20 / 18. Memory leads on short tools
-(also the shortest training tool, 105, 3.5 cm: 9 / 73 / 22), geometry on the tool
-whose tip sits far off the axis, and no policy handles tools longer than any in
-training.
+(30 cm) 4 / 26 / 11 and 204 (25.7 cm) 10 / 20 / 18; the shortest training tool,
+105 (3.5 cm), 9 / 73 / 22. Over all 24 tools (`scripts/analyze_tools.py`,
+Spearman rank correlation with a permutation p-value; 28 correlations, so
+descriptive), no descriptor explains a single policy's success well (all |rho| ≤
+0.41), but which of memory and geometry does better follows how far the tool
+reaches sideways: the per-tool difference memory minus geometry falls with lever
+arm (rho −0.61, p = 0.002), tip offset (−0.59, p = 0.004) and tip width (−0.49,
+p = 0.02), and not with length (−0.01). Memory leads on tools whose tip sits on
+the mount axis (105, 200, 203: tip offset at most 0.7 cm), geometry on tools
+whose tip sits far to the side (103, 111, 206: 6.6-10.9 cm). No policy handles
+tools longer than any in training.
+
+![Success against tool shape](docs/figures/success_vs_shape.png)
+
+*Success per tool (mean over 10 seeds, both path types) against length, tip
+offset, lever arm and mass; circles training tools, triangles held-out tools.*
 
 **How** (`scripts/analyze_traces.py`, from the saved disk traces): the
 differences come mostly from whether the policy makes contact at all, not from
@@ -582,8 +607,35 @@ similarly. On the long tools 202 and 204 the memory and geometry policies reach
 the disk (92-99 % of episodes) but lose it (largest error after the first
 checkpoint 3.3-6.8 cm).
 
-**Why** (failure reasons per policy and tool) and the rank correlations against
-all descriptors are still to be done.
+**Why** (how episodes end, by the success rule's first unmet condition and the
+trace; `analyze_traces.py --out`, `analyze_tools.py`; % of episodes, mean over
+the set's tools and seeds):
+
+| Policy, tool set | Success | Never moved the disk | Stopped short | Left the path | No stable finish |
+| --- | --- | --- | --- | --- | --- |
+| blind, held-out | 18.1 | 36.3 | 29.1 | 15.4 | 1.1 |
+| memory, held-out | 54.3 | 11.7 | 10.7 | 22.1 | 1.3 |
+| geometry, held-out | 44.4 | 5.4 | 14.3 | 29.7 | 6.2 |
+| blind, training | 51.1 | 23.4 | 17.3 | 7.3 | 0.9 |
+| memory, training | 71.7 | 4.8 | 5.7 | 17.0 | 0.8 |
+| geometry, training | 81.5 | 3.4 | 5.0 | 8.2 | 1.8 |
+
+The blind policy mostly fails before pushing (never moves the disk, or moves it
+a little and stops). The geometry policy almost always pushes but on unseen
+tools leaves the path most often (29.7 %, against 8.2 % on training tools): told
+a new shape, it acts on it confidently and wrongly. The memory policy's failures
+are spread out, with leaving the path the largest. On the long tools 202 and 204
+every policy fails mainly by leaving the path (memory 52-62 %, geometry 76-81 %);
+on tool 206 the memory policy mainly never moves the disk (51 %). The per-tool
+table is printed by `analyze_tools.py`.
+
+**Simulation accuracy.** The tools the contact check flagged do not fare worse:
+on the training tools all three policies succeed more often on the six flagged
+tools than on the other ten (blind 62 against 44 %, memory 76 against 69 %,
+geometry 93 against 75 %). The flagged held-out tool, 204, is among the worst,
+but it is also an extrapolation tool, so this cannot be told apart from its
+length. There is no sign that the less accurate contact simulation drives the
+results.
 
 ### Running on UCloud
 

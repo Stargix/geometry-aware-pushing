@@ -16,6 +16,10 @@ A policy that infers the tool from contact should err early and then recover
 throughout. Episodes in which the disk never moved count for success and engage
 (as never) but not for the error measures.
 
+The "why": each episode's outcome (``outcome``: success, never moved, stopped
+short, left the path, no stable finish), as shares per checkpoint in the CSV;
+``analyze_tools.py`` reads that CSV for the per-tool analysis.
+
 Each measure is averaged over a checkpoint's episodes (both path types), then
 reported per policy and tool as mean over training seeds, next to success, and
 per policy and tool set (held-out, training). ``--out`` writes one CSV row per
@@ -80,15 +84,41 @@ def episode_measures(trace: np.ndarray, path: np.ndarray) -> dict:
     }
 
 
+OUTCOMES = ("success", "never_moved", "stopped_short", "left_path", "no_stable_finish")
+
+
+def outcome(reason: str, engaged: bool) -> str:
+    """Why an episode ended as it did, from the success rule's reason and the trace.
+
+    Failures by the rule's first unmet condition: the disk left the path (cross-track
+    beyond 2.5 cm), stopped short of a checkpoint, or reached the end but did not
+    stay there. Episodes in which the disk never moved 5 mm are counted apart from
+    stopping short, since the policy never pushed.
+    """
+    if reason == "success":
+        return "success"
+    if reason.startswith("cross-track"):
+        return "left_path"
+    if reason.startswith("checkpoints"):
+        return "stopped_short" if engaged else "never_moved"
+    if reason == "no stable finish":
+        return "no_stable_finish"
+    raise ValueError(f"Unknown failure reason: {reason!r}")
+
+
 def checkpoint_measures(folder: Path) -> dict:
     """Averages over one evaluation folder's episodes (both path types)."""
     report = json.loads((folder / "results.json").read_text())
-    episodes, success = [], []
+    episodes, success, outcomes = [], [], []
     for family in FAMILIES:
         data = np.load(folder / f"{family}_traces.npz")
         trace, paths = data["trace"], data["path"]  # (T, E, 2), (E, N, 2)
-        episodes += [episode_measures(trace[:, e], paths[e]) for e in range(paths.shape[0])]
+        measures = [episode_measures(trace[:, e], paths[e]) for e in range(paths.shape[0])]
+        episodes += measures
         success += report["families"][family]["success"]
+        reasons = report["families"][family].get("reasons")
+        if reasons is not None:
+            outcomes += [outcome(r, m["engaged"]) for r, m in zip(reasons, measures)]
     engaged = [e for e in episodes if e["engaged"]]
     def mean(key):
         return float(np.mean([e[key] for e in engaged])) if engaged else math.nan
@@ -107,6 +137,10 @@ def checkpoint_measures(folder: Path) -> dict:
         ),
         "early_error_cm": mean("early_error") * 100,
         "late_error_cm": mean("late_error") * 100,
+        **{
+            f"share_{name}": (outcomes.count(name) / len(outcomes) if outcomes else math.nan)
+            for name in OUTCOMES
+        },
     }
 
 

@@ -49,6 +49,16 @@ def test_disk_that_never_moves(analysis):
     assert not m["engaged"] and math.isnan(m["engage_s"]) and math.isnan(m["early_error"])
 
 
+def test_outcomes_follow_the_success_rule_and_the_trace(analysis):
+    assert analysis.outcome("success", True) == "success"
+    assert analysis.outcome("cross-track 3.1 cm", True) == "left_path"
+    assert analysis.outcome("checkpoints 2/4", True) == "stopped_short"
+    assert analysis.outcome("checkpoints 0/4", False) == "never_moved"
+    assert analysis.outcome("no stable finish", True) == "no_stable_finish"
+    with pytest.raises(ValueError):
+        analysis.outcome("something else", True)
+
+
 def test_checkpoint_measures_and_policy_labels(analysis, tmp_path):
     folder = tmp_path / "run_lstm_tools16_x_seed4_model_999_tool203_eval"
     folder.mkdir()
@@ -59,12 +69,17 @@ def test_checkpoint_measures_and_policy_labels(analysis, tmp_path):
         "checkpoint": "outputs/runs/panda_pushing/2026_path_lstm_tools16_x_seed4/model_999.pt",
         "scenarios": "outputs/scenarios/path_eval_seed2002_n128.json",
         "tool_seed": 203, "policy": "lstm", "geometry_obs": False,
-        "families": {f: {"success": [True, False]} for f in analysis.FAMILIES},
+        "families": {
+            f: {"success": [True, False], "reasons": ["success", "checkpoints 0/4"]}
+            for f in analysis.FAMILIES
+        },
     }
     (folder / "results.json").write_text(json.dumps(report))
     row = analysis.checkpoint_measures(folder)
     assert (row["policy"], row["tool"], row["seed"]) == ("memory", 203, 4)
     assert row["success"] == 0.5 and row["engaged"] == 0.5
     assert row["worst_in_first_quarter"] == 1.0
+    assert row["share_success"] == 0.5 and row["share_never_moved"] == 0.5
+    assert row["share_stopped_short"] == 0.0
     assert analysis.policy_name({"policy": "mlp", "geometry_obs": True}) == "geometry"
     assert analysis.policy_name({"policy": "mlp"}) == "blind"
