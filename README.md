@@ -716,6 +716,21 @@ replay of the evaluation one. Rollouts run with the training action limit
 (`clip_actions = 1.0`, set in `runner_cfg`); without it the policies' raw outputs
 reach the arm and the rollouts do not resemble the evaluation.
 
+![Rollouts on tool 203](docs/figures/rollout_tool203_curve0.gif)
+
+*Tool 203 (tip on the mount axis), curved path 0, one episode per policy
+(blind, memory and geometry; training seeds 6, 9 and 8): the memory policy follows
+the path to a stable finish; the blind and geometry policies stop after the
+first checkpoint.*
+
+![Rollouts on tool 206](docs/figures/rollout_tool206_curve2.gif)
+
+*Tool 206 (tip 11 cm to the side), curved path 2 (seeds 1, 5 and 7): the blind
+and memory policies move the tip past the disk without pushing it; the geometry
+policy pushes the disk along the whole path but does not bring it to rest. Green:
+reference path and its four checkpoints; blue: the disk's trail. Half-rate GIFs;
+the full MP4s are attached to the pull request.*
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
