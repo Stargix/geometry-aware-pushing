@@ -39,9 +39,20 @@ if [ ! -x "$VENV/bin/python" ]; then
     uv venv --python 3.12 "$VENV"
 fi
 # B200 (Blackwell, sm_100) needs PyTorch wheels built for CUDA 12.8 or newer.
-uv pip install --python "$VENV/bin/python" torch --index-url "$TORCH_INDEX"
+# Pinned versions (deploy/ucloud/constraints.txt) keep every job on the same stack.
+CONSTRAINTS="$REPO/deploy/ucloud/constraints.txt"
+uv pip install --python "$VENV/bin/python" torch --index-url "$TORCH_INDEX" -c "$CONSTRAINTS"
 uv pip install --python "$VENV/bin/python" "mjlab==1.6.0" -e "$REPO[dev]" \
-    --extra-index-url "$TORCH_INDEX" --index-strategy unsafe-best-match
+    --extra-index-url "$TORCH_INDEX" --index-strategy unsafe-best-match -c "$CONSTRAINTS"
+# Environments built before the pins may hold mujoco-core (pulled in by mjviser
+# 0.0.17) next to mujoco: remove it and restore mujoco's own files, which a second
+# MuJoCo distribution may have overwritten.
+if uv pip show --python "$VENV/bin/python" mujoco-core >/dev/null 2>&1; then
+    echo "Removing mujoco-core and reinstalling mujoco 3.11.0"
+    uv pip uninstall --python "$VENV/bin/python" mujoco-core
+    uv pip install --python "$VENV/bin/python" --reinstall-package mujoco "mujoco==3.11.0" \
+        -c "$CONSTRAINTS"
+fi
 
 if [ ! -f "$MENAGERIE/franka_emika_panda/panda_nohand.xml" ]; then
     git clone --depth 1 --filter=blob:none --sparse \
