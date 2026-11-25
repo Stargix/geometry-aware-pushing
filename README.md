@@ -570,6 +570,41 @@ On the training tools the order of the two reverses (geometry minus memory +9.9
 points [+2.6, +17.5]): told the shape, the policy fits the 16 tools it saw best,
 but this advantage carries over less to new shapes (a 37-point drop against 17).
 
+**How robust these are** (sensitivity checks added after the study; the planned
+comparisons above stay as specified). The planned interval resamples training
+seeds only, so it treats the 8 held-out tools as fixed. Resampling the tools as
+well (`summarize_path_evals.py --compare` prints both; the same tools for both
+policies):
+
+| Comparison | Difference | Seeds only (planned) | Seeds and tools |
+| --- | --- | --- | --- |
+| geometry − blind, held-out | +26.3 | [+14.0, +37.4] | [+6.9, +45.9] |
+| memory − blind, held-out | +36.2 | [+25.5, +45.9] | [+19.3, +56.4] |
+| geometry − memory, held-out | −9.8 | [−20.3, −0.1] | [−29.3, +8.1] |
+| geometry − memory, training | +9.9 | [+2.6, +17.5] | [−3.0, +22.5] |
+
+Both learning policies beating the blind one holds either way. Which of memory
+and geometry is better does not: with other tools held out, the order could
+differ, on unseen and on training tools alike. Read it as: memory is at least as
+good as geometry on unseen tools, and the per-tool pattern below (when) says on
+which kinds of tools each one leads.
+
+The training budget also favours one side. Training success (contact-start
+episodes included; `scripts/plot_training_curves.py`) had levelled off for the
+geometry policy but not for the memory policy:
+
+| Policy | Iterations 400-499 | 700-799 | 900-999 | Seeds still rising (> 3 points over the last 200) |
+| --- | --- | --- | --- | --- |
+| blind | 38.9 % | 60.3 % | 63.2 % | 3 of 10 |
+| memory | 46.3 % | 78.2 % | 84.1 % | 6 of 10 |
+| geometry | 53.0 % | 91.4 % | 92.8 % | 1 of 10 |
+
+![Training curves](docs/figures/training_curves.png)
+
+With more iterations the memory policy would probably improve further, so its
+deficit on the training tools may partly reflect the fixed budget of 1000
+iterations rather than a limit of the approach.
+
 **When** (descriptive; success per held-out tool, mean over seeds, both path
 types, blind / memory / geometry): sphere 200 (7.1 cm) 19 / **91** / 80; frustum
 203 (6.6 cm) 20 / **87** / 28; cross 205 72 for memory against 53-57; sphere 207
@@ -650,6 +685,35 @@ but it is also an extrapolation tool, so this cannot be told apart from its
 length. There is no sign that the less accurate contact simulation drives the
 results.
 
+**Visualizations.** `scripts/plot_results.py` draws these from the saved
+evaluations (only measured traces; per policy and tool, the training seed whose
+success there is closest to the policy's mean, so the pictures are typical):
+
+![Held-out tools](docs/figures/heldout_per_tool.png)
+
+*Success per held-out tool, mean ± sd over 10 seeds, both path types, with each
+tool rendered above its bars.*
+
+![Disk paths](docs/figures/trajectories.png)
+
+*The disk's path in the first 24 curved evaluation paths on tool 203 (tip on the
+mount axis) and tool 206 (tip 11 cm to the side), each drawn in its path's frame;
+green episodes succeed, red fail. On 203 the blind policy stalls early, the
+geometry policy loops around the start, the memory policy follows the path; on
+206 the blind policy never moves the disk and the memory policy often fails to
+start, the geometry policy pushes in most episodes.*
+
+![Disk motion](docs/figures/disk_motion.gif)
+
+*The same episodes over the 10 s horizon.*
+
+Rollout videos of the robot need the trained checkpoints, which stay on UCloud:
+`run.sh render` (`scripts/render_rollouts.py`) runs one frozen path per policy
+with the same tool and renders the runs side by side, with the reference path,
+its checkpoints and the disk's trail drawn into the scene, as MP4 and GIF. A
+single rollout shows behaviour, not a success rate: it is a new episode, not a
+replay of the evaluation one.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
@@ -673,7 +737,13 @@ bash deploy/ucloud/run.sh summarize        # success mean +/- sd over seeds per 
 
 `setup.sh` installs PyTorch from the CUDA 12.8 wheel index, which Blackwell GPUs
 require, and `gpu_check.py` stops early if PyTorch or Warp cannot run kernels on
-the GPU. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
+the GPU. The simulation and training stack is pinned to the versions of the
+protocol v2 study (`deploy/ucloud/constraints.txt`: torch 2.15.0, warp-lang
+1.19.0, mujoco and mujoco-warp 3.11.0, mjlab 1.6.0, numpy 2.5.5, mjviser 0.0.16),
+so a later job does not pick up newer releases. mjviser 0.0.17, mjlab's viewer,
+pulls in `mujoco-core` 4.0.1 next to mujoco 3.11.0; `setup.sh` removes it from
+older environments, and `gpu_check.py` stops if it is present or if the MuJoCo
+library that loads differs from the installed package. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
 default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
 `CONTACT_STARTS`, the share of contact-start episodes, recorded with `run.sh starts`
 or automatically before training;

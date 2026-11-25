@@ -1,15 +1,31 @@
-"""Fail early if PyTorch or Warp cannot run kernels on this GPU."""
+"""Fail early if PyTorch or Warp cannot run kernels on this GPU, or MuJoCo is mixed up."""
 
 import importlib.metadata as metadata
 
 import torch
 import warp as wp
 
-for package in ("torch", "warp-lang", "mujoco", "mujoco-warp", "mjlab"):
+for package in ("torch", "warp-lang", "mujoco", "mujoco-warp", "mjlab", "mjviser", "numpy"):
     try:
         print(f"{package} {metadata.version(package)}")
     except metadata.PackageNotFoundError:
         print(f"{package} not installed")
+
+# The library MuJoCo actually loads, not only the installed package's label: a second
+# MuJoCo distribution (mujoco-core) can replace its files without changing the label.
+import mujoco  # noqa: E402
+
+print(f"MuJoCo runtime {mujoco.mj_versionString()}")
+try:
+    metadata.version("mujoco-core")
+    raise SystemExit("mujoco-core is installed next to mujoco; rerun setup.sh to remove it")
+except metadata.PackageNotFoundError:
+    pass
+if mujoco.mj_versionString() != metadata.version("mujoco"):
+    raise SystemExit(
+        f"MuJoCo runtime {mujoco.mj_versionString()} differs from the installed "
+        f"mujoco package {metadata.version('mujoco')}"
+    )
 
 if not torch.cuda.is_available():
     raise SystemExit("PyTorch cannot see a CUDA GPU")

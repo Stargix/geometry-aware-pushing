@@ -142,3 +142,17 @@ def test_bootstrap_difference_separates_clear_gaps_from_noise(summary_module):
     assert clear["low"] > 0.15
     noisy = summary_module.bootstrap_difference([0.9, 0.5, 0.8, 0.6], [0.7, 0.9, 0.4, 0.8])
     assert not noisy["excludes_zero"]
+
+
+def test_tool_bootstrap_widens_the_interval_when_tools_disagree(summary_module):
+    # Policy A is better on half the tools and worse on the other half; seeds agree.
+    a = [[0.9] * 10] * 4 + [[0.3] * 10] * 4
+    b = [[0.5] * 10] * 8
+    seeds_only = summary_module.bootstrap_difference(
+        [sum(col) / 8 for col in zip(*a)], [sum(col) / 8 for col in zip(*b)]
+    )
+    tools = summary_module.bootstrap_difference_tools(a, b)
+    assert seeds_only["difference"] == pytest.approx(0.1) == tools["difference"]
+    assert seeds_only["excludes_zero"] and not tools["excludes_zero"]
+    with pytest.raises(ValueError):
+        summary_module.bootstrap_difference_tools(a, b[:4])

@@ -10,6 +10,7 @@
 #   bash deploy/ucloud/run.sh summarize        # mean and spread over seeds per training setting
 #   bash deploy/ucloud/run.sh contacts         # native MuJoCo vs Warp pushes, per generated tool
 #   bash deploy/ucloud/run.sh benchmark        # throughput and GPU memory, to size multi-tool runs
+#   bash deploy/ucloud/run.sh render ARGS...   # side-by-side rollout videos of checkpoints
 #
 # Settings come from environment variables (defaults below). Outputs go to the
 # repository's outputs/ folder, which is on the persistent /work mount, and every
@@ -76,7 +77,7 @@ BENCH_ARGS="${BENCH_ARGS:-}"
 # Each setting takes several values; all combinations run in one simulation.
 SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0.7 1.0 --reposition 35 180}"
 
-stage="${1:?usage: run.sh check|sweep|starts|smoke|train|evaluate CHECKPOINT...|summarize|contacts|benchmark}"
+stage="${1:?usage: run.sh check|sweep|starts|smoke|train|evaluate CHECKPOINT...|summarize|contacts|benchmark|render ARGS...}"
 cd "$REPO"
 # New containers lack the EGL loader MuJoCo imports; setup.sh installs it per job.
 if ! ldconfig -p | grep -q libEGL.so.1; then
@@ -210,6 +211,12 @@ case "$stage" in
     benchmark)
         python scripts/benchmark_training.py --panda-xml "$PANDA_XML" \
             --out "outputs/benchmark/$stamp/benchmark.json" $BENCH_ARGS
+        ;;
+    render)
+        # Rollout videos: run.sh render --tool-seed 203 --run memory=CKPT --run geometry=CKPT
+        # ... --out outputs/videos/<name>.mp4 (see scripts/render_rollouts.py).
+        make_scenarios
+        python scripts/render_rollouts.py --panda-xml "$PANDA_XML" --scenarios "$SCENARIOS" "${@:2}"
         ;;
     *)
         echo "Unknown stage: $stage" >&2

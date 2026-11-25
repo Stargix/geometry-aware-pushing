@@ -149,7 +149,7 @@ def aggregate_tool_sets(summary, tool_sets=TOOL_SETS):
             seeds = sorted(set.intersection(*(set(tools[t]["seeds"]) for t in present)))
             if not seeds:
                 continue
-            per_family = {}
+            per_family, per_tool = {}, {}
             for family in FAMILIES:
                 rows = []
                 for t in present:
@@ -157,6 +157,7 @@ def aggregate_tool_sets(summary, tool_sets=TOOL_SETS):
                     lookup = dict(zip(entry["seeds"], entry[family]["success_per_seed"]))
                     rows.append([lookup[s] for s in seeds])
                 per_family[family] = np.mean(rows, axis=0)
+                per_tool[family] = np.array(rows)
             label = f"{base} on {name}"
             if len(present) < len(members):
                 label += f" ({len(present)} of {len(members)})"
@@ -166,6 +167,9 @@ def aggregate_tool_sets(summary, tool_sets=TOOL_SETS):
                 "seeds": seeds,
                 **{family: spread(per_family[family]) for family in FAMILIES},
                 "both": spread(np.mean([per_family[f] for f in FAMILIES], axis=0)),
+                # Success per tool (rows, in "tools" order) and seed (columns), both
+                # path types: what the tool-and-seed bootstrap resamples.
+                "both_per_tool": np.mean([per_tool[f] for f in FAMILIES], axis=0).tolist(),
             }
     return aggregates
 
@@ -181,6 +185,36 @@ def bootstrap_difference(first, second, samples=10000, seed=0):
     draws = rng.choice(first, (samples, len(first))).mean(axis=1) - rng.choice(
         second, (samples, len(second))
     ).mean(axis=1)
+    low, high = np.percentile(draws, [2.5, 97.5])
+    return {
+        "difference": float(first.mean() - second.mean()),
+        "low": float(low),
+        "high": float(high),
+        "excludes_zero": bool(low > 0 or high < 0),
+    }
+
+
+def bootstrap_difference_tools(first, second, samples=10000, seed=0):
+    """As ``bootstrap_difference``, but also resampling the tools.
+
+    ``first`` and ``second`` are (tools x seeds) success tables on the same tools in
+    the same order. Each draw resamples each policy's seeds independently and one
+    set of tools for both (the tools are shared, so the comparison stays paired by
+    tool). This adds the uncertainty from which tools happened to be held out,
+    which the planned comparison (seeds only) leaves out; it is a sensitivity
+    check, not a replacement for the planned comparison.
+    """
+    rng = np.random.default_rng(seed)
+    first, second = np.asarray(first, dtype=float), np.asarray(second, dtype=float)
+    if first.shape[0] != second.shape[0]:
+        raise ValueError("Both tables need the same tools")
+    tools = first.shape[0]
+    draws = np.empty(samples)
+    for i in range(samples):
+        t = rng.integers(0, tools, tools)
+        a = first[t][:, rng.integers(0, first.shape[1], first.shape[1])]
+        b = second[t][:, rng.integers(0, second.shape[1], second.shape[1])]
+        draws[i] = a.mean() - b.mean()
     low, high = np.percentile(draws, [2.5, 97.5])
     return {
         "difference": float(first.mean() - second.mean()),
@@ -262,7 +296,17 @@ def main():
             f"{result['difference'] * 100:+.1f} points, 95 % interval "
             f"[{result['low'] * 100:+.1f}, {result['high'] * 100:+.1f}] ({verdict})"
         )
-        aggregates["comparison"] = {"first": args.compare[0], "second": args.compare[1], **result}
+        comparison = {"first": args.compare[0], "second": args.compare[1], **result}
+        a, b = (aggregates[label] for label in args.compare)
+        if a["tools"] == b["tools"] and len(a["tools"]) > 1:
+            tools = bootstrap_difference_tools(a["both_per_tool"], b["both_per_tool"])
+            verdict = "excludes zero" if tools["excludes_zero"] else "includes zero"
+            print(
+                f"  sensitivity, resampling seeds and the {len(a['tools'])} tools: 95 % "
+                f"interval [{tools['low'] * 100:+.1f}, {tools['high'] * 100:+.1f}] ({verdict})"
+            )
+            comparison["seeds_and_tools"] = tools
+        aggregates["comparison"] = comparison
     if args.out:
         if args.out.exists():
             parser.error(f"Refusing to overwrite: {args.out}")
