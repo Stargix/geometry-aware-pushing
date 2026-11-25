@@ -55,6 +55,15 @@ def test_groups_by_setting_and_reports_seed_spread(summary_module, tmp_path):
     assert summary["path_tool15_abc model_999"]["stalled_seeds"] == [1]
 
 
+def test_unfinished_evaluations_are_skipped(summary_module, tmp_path, capsys):
+    done = write_eval(tmp_path, "path_tool15_abc_seed1", "20261125-040000", [True] * 4)
+    running = tmp_path / "path_tool15_abc_seed2_model_999_20261125-043217"
+    running.mkdir()  # a parallel job's evaluation that has not written results.json yet
+    evaluations = summary_module.load([done, running / "results.json"])
+    assert [e["seed"] for e in evaluations] == [1]
+    assert "Skipping unfinished evaluation" in capsys.readouterr().out
+
+
 def test_latest_evaluation_per_seed_and_scenario_filter(summary_module, tmp_path):
     run = "2026-11-17_04-31-39_path_tool15_abc_seed1"
     files = [

@@ -515,6 +515,76 @@ that in mind. Converting parts to meshes changed this only for sphere heads
 (tool 114: 0.2 to 3.4 cm; the faceted sphere touches the disk at five points,
 of which Warp keeps one) and slightly for cross heads.
 
+### Study results (protocol v2)
+
+Three parallel batch jobs (24-25 November): blind, memory and geometry, seeds
+1-10 each, 16384 environments and 1000 iterations, every final checkpoint
+evaluated on the 8 held-out and the 16 training tools (720 evaluations, 256 paths
+each). No run crashed; the NaN guard reset a few diverging worlds per run.
+
+**Primary metric** (success on the held-out tools, mean ± sd over 10 seeds, both
+path types; training tools for comparison):
+
+| Policy | Held-out tools | Training tools | Gap |
+| --- | --- | --- | --- |
+| blind | 18.1 ± 14.3 % | 51.1 ± 15.6 % | 33 points |
+| memory | **54.3 ± 9.6 %** | 71.7 ± 11.4 % | 17 points |
+| geometry | 44.4 ± 13.9 % | **81.5 ± 5.3 %** | 37 points |
+
+**Planned comparisons** (held-out tools, 95 % bootstrap interval over seeds; all
+three exclude zero):
+
+- geometry minus blind: +26.3 points [+14.0, +37.4]: being told the shape helps;
+- memory minus blind: +36.2 points [+25.5, +45.9]: inferring the tool from
+  interaction helps more;
+- geometry minus memory: −9.8 points [−20.3, −0.1]: on unseen tools the memory
+  policy is better, though the interval only just excludes zero.
+
+On the training tools the order of the two reverses (geometry minus memory +9.9
+points [+2.6, +17.5]): told the shape, the policy fits the 16 tools it saw best,
+but this advantage carries over less to new shapes (a 37-point drop against 17).
+
+**When** (descriptive; success per held-out tool, mean over seeds, both path
+types, blind / memory / geometry): sphere 200 (7.1 cm) 19 / **91** / 80; frustum
+203 (6.6 cm) 20 / **87** / 28; cross 205 72 for memory against 53-57; sphere 207
+and cylinder 201 about equal for memory and geometry (49-62); the extrapolation
+tools: 206 (largest lever arm, 13 cm) 0 / 26 / **45**, and the two longest, 202
+(30 cm) 4 / 26 / 11 and 204 (25.7 cm) 10 / 20 / 18. Memory leads on short tools
+(also the shortest training tool, 105, 3.5 cm: 9 / 73 / 22), geometry on the tool
+whose tip sits far off the axis, and no policy handles tools longer than any in
+training.
+
+**How** (`scripts/analyze_traces.py`, from the saved disk traces): the
+differences come mostly from whether the policy makes contact at all, not from
+how well it tracks the path afterwards. Share of episodes in which the disk moved
+at least 5 mm, and the time until it did, on the held-out tools:
+
+| Policy | Disk moved | Time to move it | Worst error before the first checkpoint | Largest error before / after it |
+| --- | --- | --- | --- | --- |
+| blind | 64 % | 1.68 s | 58 % | 1.33 / 1.51 cm |
+| memory | 88 % | 1.44 s | 28 % | 1.70 / 2.24 cm |
+| geometry | 95 % | 0.94 s | 21 % | 1.64 / 2.87 cm |
+
+The blind policy fails mostly by never moving the disk (on the short tools 200
+and 203 in 55-58 % of episodes). The memory policy reaches the disk on short
+tools almost always (99-100 % on 105, 109, 113, 200 and 203), later than the
+geometry policy on tools it fits well but far more reliably on 105 and 203
+(geometry 63 % and 76 %). On tool 206, whose tip is 11 cm off the axis, it is the
+other way round: memory moves the disk in only 49 % of episodes, after 4.2 s,
+geometry in 97 % after 1.1 s. The protocol's hypothesis that a policy inferring
+the tool from contact errs early and then recovers is not supported: the memory
+policy's worst error falls before the first checkpoint in 28 % of episodes,
+about as often as the geometry policy's (21 %). A reading consistent with these
+numbers, not tested further: the memory policy finds the disk by searching until
+it touches it, which works when the unknown is how far down the tool reaches and
+fails when the tip is far to the side; once in contact, all policies track
+similarly. On the long tools 202 and 204 the memory and geometry policies reach
+the disk (92-99 % of episodes) but lose it (largest error after the first
+checkpoint 3.3-6.8 cm).
+
+**Why** (failure reasons per policy and tool) and the rank correlations against
+all descriptors are still to be done.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results

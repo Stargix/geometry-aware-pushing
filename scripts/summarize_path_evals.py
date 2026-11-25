@@ -20,7 +20,8 @@ every tool in it was evaluated for that seed; partial sets are labelled.
 A seed whose mean completion over both path types is below --stalled is listed
 as stalled (the policy never learned to push); it is still included in the
 statistics. When a seed was evaluated more than once on the same scenario
-file, the latest evaluation is used.
+file, the latest evaluation is used. Folders without results.json (evaluations
+still running, e.g. in a parallel job) are skipped with a message.
 """
 
 import argparse
@@ -55,6 +56,11 @@ def load(results_files, scenarios=None):
     """Load evaluations, optionally only those run on a given scenario file."""
     evaluations = []
     for path in results_files:
+        if not Path(path).is_file():
+            # An evaluation still running (e.g. in a parallel job) has its folder but
+            # no results.json yet; leave it out rather than fail the whole summary.
+            print(f"Skipping unfinished evaluation (no results.json): {Path(path).parent}")
+            continue
         report = json.loads(Path(path).read_text())
         if scenarios and Path(report["scenarios"]).name != Path(scenarios).name:
             continue
