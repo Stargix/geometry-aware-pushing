@@ -85,6 +85,19 @@ def rim_clearance(points, heights, centre, top, radius):
     return torch.where(heights < top, distance, torch.full_like(distance, torch.inf)).amin(dim=-1)
 
 
+def choose_tool_starts(tools, probability, offsets, counts, generator=None):
+    """Contact starts for several tools stored back to back.
+
+    ``tools`` is each resetting episode's tool index (n,); tool k's starts occupy
+    ``offsets[k]`` to ``offsets[k] + counts[k]`` of the combined table. Returns
+    which episodes use a contact start and the combined-table index of each.
+    """
+    use = torch.rand(len(tools), generator=generator, device=tools.device) < probability
+    draw = torch.rand(len(tools), generator=generator, device=tools.device)
+    within = (draw * counts[tools]).long().clamp(max=counts[tools] - 1)
+    return use, offsets[tools] + within
+
+
 def choose_contact_starts(
     count: int, probability: float, num_starts: int, generator=None, device="cpu"
 ):

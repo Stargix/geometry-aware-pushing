@@ -339,25 +339,316 @@ behind the rim, on the path line. A start counts when the smallest distance
 from any low point to the rim is 0-15 mm. For the job 16 sphere, the sampled
 clearance matches the analytic one within 0.5 mm (unit-tested).
 
-Two checks size the step to several tools:
+On UCloud (job 17), the generator gave 4090 of 4096 valid starts for tool 15 and
+4096 of 4096 for tool 3 (a box). For tool 15 the starts match the job 16 ones
+(same paths; median joint difference 0.001 rad). The close-in has 300 steps: a
+long, bent tool (tool 1) saturates the wrist's 12 Nm limit and moves about 1 mm
+per step.
+
+Two checks sized the step to several tools (job 17, 1/7 of a B200):
 
 - `scripts/check_tool_contacts.py` (`run.sh contacts`) pushes each generated
   tool, as a kinematic body in the start orientation, 12 cm into the disk along
-  three directions (0 and ±40°) in native MuJoCo and MuJoCo Warp, and reports the
-  final disk-position difference and contact counts. A first native-only run
-  on six tools gave 1 tool-disk contact for spheres and ellipsoids but up to 3-5
-  for boxes, prisms and polyhedra, the pairs where Warp keeps at most one.
+  three directions (0 and ±40°) in native MuJoCo and MuJoCo Warp. On 8 tools,
+  Warp kept one tool-disk contact where native MuJoCo had up to 5, yet 23 of 24
+  pushes ended within 0.9 cm of each other (sphere: identical). The exception
+  (9.4 cm) was a push where the disk slid off a polyhedron face; such unstable
+  pushes diverge either way.
 - `scripts/benchmark_training.py` (`run.sh benchmark`) measures simulation
-  steps per second and GPU memory of the baseline task over environment counts,
-  over single tools, and with the environments split over several processes
-  with one tool each (one way to train on several tools, since MuJoCo Warp
-  compiles one model for all worlds).
+  steps per second and GPU memory. One tool: 93 k steps/s at 1024 environments,
+  266 k at 4096, 339 k at 8192 and 400 k at 16384 (8.6 of 22 GB); the slice is
+  compute-bound. All 8 tools ran within 3 % of each other. Splitting 4096
+  environments over 2, 4 or 8 processes (one tool each) lost 24, 51 and 77 % of
+  the throughput, since processes on one GPU take turns, so several tools must
+  share one batched simulation.
 
-The fixed start posture limits which tools can be used: 65 of the first 100
-generated tools pass the start check (22 intersect the floor, 13 the disk's
-reset area). Of tools 1-15, tools 3, 5, 8, 9, 12, 13, 14 and 15 pass; the
-contact check and benchmark use these by default. A multi-tool task needs a
-start posture per tool, or a higher shared one.
+### Multi-tool training
+
+`--tool-seeds` (`TRAIN_TOOLS` in `run.sh`) trains on several generated tools in
+one batched simulation: the environments are split into equal blocks, one tool
+each. It uses mjlab's per-world mesh variants, which let worlds differ in mesh
+geoms (and their sizes, masses and inertias) while sharing everything else.
+mjlab supports this only for floating-base entities, so
+`effector_geometry.fixed_variants` applies it to the fixed-base Panda: each
+variant is mocap-wrapped the way mjlab wraps any fixed-base entity, and the
+rest is mjlab's own code (a pinned copy of one mjlab 1.6.0 function; recheck it
+when upgrading mjlab). Because only meshes may differ, every tool part except
+the shared mount is converted to a convex mesh (`mesh_parts`: boxes exactly,
+spheres and ellipsoids as 642-vertex icospheres). Tool surface points for the
+floor limit, the approach reward and the geometry observation are looked up per
+world.
+
+Each tool starts from its own posture: the standard one when it fits, otherwise
+the mount is raised (orientation unchanged) until the tool clears the disk's
+reset area by 5 mm. With this, all of the first 40 generated tools have a valid
+start, instead of 65 %. `--geometry-obs` adds the tool's 64 surface points (mount
+frame, sorted by height) to the observations: the geometry-aware policy. Without
+it, the same task trains the geometry-blind comparison.
+
+No dedicated geometry encoder (issue #5) was used: the 64 points (192 numbers)
+are concatenated with the robot, disk and path observations and go straight into
+the policy's MLP, which therefore learns its own shape features. The points are
+sampled from each tool's surface with a fixed seed and sorted by height, so the
+observation is the same at every step and consistent across tools. A dedicated
+encoder (for example a shared per-point network with max pooling, which does not
+depend on point order) was left out to keep the three policies of the protocol
+identical apart from how they learn about the tool. It remains a candidate
+explanation for one result: the geometry policy fits the 16 training tools best
+but transfers worst to new ones, which is what a network that memorises 16 raw
+point lists instead of learning general shape features would do. Testing that
+needs a fourth policy under a new protocol version. Contact starts are
+recorded per tool with `--mesh-parts`, and each world draws from its own tool's
+starts. A multi-tool checkpoint is evaluated tool by tool (`EVAL_TOOLS`, with
+`--mesh-parts`), and the summary groups results per evaluation tool.
+
+Checked on the CPU with mjlab 1.6.0 (3 tools, 6 environments): each world gets
+its tool's mesh, its mass (equal to a native compile of that tool within
+0.1 g), its start posture and its geometry observation; empty mesh slots of
+smaller tools never produce contacts; and starts, a two-iteration training run
+with geometry observation and contact starts, evaluation on a held-out tool and
+the summary all run end to end.
+
+**Verification for all protocol tools (issue #4).** `scripts/check_tool_variants.py`
+builds one batched model with all 24 protocol tools (one world each) and compares
+every world's tool with a native MuJoCo compile of that tool alone: mass, centre
+of mass and principal inertia of the tool body, and its collision geoms (count,
+type, bounding radius, mesh vertex count, and bounding box in the body frame).
+All 24 worlds match within 0.01 % (24 November, CPU). Comparing a world with the
+wrong tool, or with the same tool with one part stretched by 1 %, fails the check.
+The only geometry change is the deliberate conversion of parts to meshes
+(`mesh_parts`), which applies to training and evaluation alike and whose effect
+on contacts the contact check measured (see the protocol's simulation accuracy).
+`tests/test_multi_tool.py` repeats the comparison for two tools, including the
+88-piece scoop 104, whose mirrored pieces get differently signed mesh frames.
+
+### Evaluation protocol (issue #2)
+
+Version 2, fixed before any multi-tool result; the values live in
+`effector_geometry/protocol.py`, which training, contact starts, `run.sh` and the
+summary read. Change it only by a new version recorded here, never after looking
+at held-out results. Version 1 compared a geometry-aware with a geometry-blind
+policy only; the course feedback (meeting of 11 November) judged that answer
+predictable, since being told the shape should help, and pointed to adaptation
+methods (RMA, meta-learning, in-context learning). Version 2 asks the question
+below instead; the tools, paths, seeds and metric of version 1 are unchanged.
+
+**Question.** Can a pushing policy work out an unseen tool's shape from how the
+disk reacts, or does it need to be told the shape, and for which tools does it
+matter? The plain version of this, whether model-free RL generalizes to unseen
+tools at all, is answered on the way by the policy that gets neither.
+
+**Policies.** Three, differing only in how they can know the tool:
+
+| Policy | Network | Tool information | Role |
+| --- | --- | --- | --- |
+| blind | feed-forward (`--policy mlp`) | none, current observation only | does plain model-free RL generalize? |
+| memory | recurrent (`--policy lstm`, one 256-unit LSTM layer) | none, but sees the history of its motions and the disk's reactions | can it infer the tool from interaction (in-context adaptation)? |
+| geometry | feed-forward | told the shape: 64 surface points in the mount frame (`--geometry-obs`) | what explicit knowledge gives |
+
+Everything else is shared: the `limit` reward, contact starts with share 0.5
+recorded per training tool, entropy 0.002, 16384 environments (1024 per tool) and
+1000 PPO iterations (`TRAINING_ENVS`, `TRAINING_ITERATIONS`; set from the B200
+benchmark before the first comparison run: job 16's 1000 updates with four times
+the samples per update), training seeds 1-10, and resetting any world whose
+physics diverges (`nan_reset`; a handful of worlds per run). An RMA policy (a teacher that sees the shape, and a student
+that learns to estimate the teacher's shape encoding from history) is an optional
+fourth policy if time allows; it would be added as version 3 before it is run.
+
+**Tools.** Generated with the default generator configuration. Training tools:
+seeds 100-115 (16 tools). Held-out tools: seeds 200-207 (8 tools). The ranges
+were fixed by seed, not chosen by looking at the tools. Held-out tools are never
+used for training, contact starts, tuning or checkpoint selection; training and
+`make_contact_starts.py` refuse them. Both sets come from the same generator
+distribution, so this mainly measures generalization to new instances of seen
+kinds of tools; a new seed alone does not establish out-of-distribution
+generalization. Three held-out tools lie outside the training range and are
+named here as extrapolation cases: 202 is longer (30 cm; training at most 25 cm),
+204 has the only head type absent from training (a prism) and is slightly longer
+(25.7 cm), and 206 has the largest lever arm and tip offset (13 and 11 cm;
+training at most 11 and 9 cm). They are the only held-out tools outside the
+training tools' range on any descriptor (a test checks this). All tools are simulated with
+their parts as convex meshes (`mesh_parts`), in training and evaluation alike.
+`scripts/describe_tools.py` lists the shape descriptors of all 24 tools.
+
+**Evaluation.** The final checkpoint of every run; no checkpoint is selected by
+held-out performance. Each checkpoint is evaluated on every held-out tool with
+the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and
+the unchanged success rule (checkpoints within 2.5 cm, maximum cross-track 2.5 cm,
+stable finish for 0.3 s).
+
+**Primary metric.** Success on the held-out tools: per training seed, the mean
+over the 8 tools and both path types; reported as mean ± sd over the 10 seeds
+(`summarize_path_evals.py` prints it as "on held-out tools").
+
+**Comparisons.** Three planned differences in the primary metric, each with a 95 %
+bootstrap interval over seeds (resampling each policy's 10 seeds;
+`summarize_path_evals.py --compare`): geometry minus blind (the value of being
+told the shape), memory minus blind (the value of inferring it from
+interaction), and geometry minus memory (what interaction leaves to explicit
+knowledge). A difference counts only if its interval excludes zero; smaller ones
+are reported as no detectable difference, not as a trend. These three are the
+only confirmatory comparisons; everything else below is descriptive.
+
+**When, how and why** (descriptive analysis, planned now):
+
+- *When:* per-tool success of each policy against the shape descriptors (length,
+  lever arm, tip offset, tip width, mass, bends, head) over all 24 tools, as rank
+  correlations and plots; separately for the three extrapolation tools.
+- *How:* whether the memory policy adapts within an episode: from the saved
+  evaluation traces, where along the path each policy's worst cross-track error
+  occurs (first quarter, before the first checkpoint, against the rest). A policy
+  that infers the tool from contact should err early and recover; one that cannot
+  should err throughout.
+- *Why:* failure reasons per policy and tool (cross-track, missed checkpoint, no
+  stable finish), and whether tools whose simulation is less accurate (below)
+  stand out.
+
+**Also reported.** Success per held-out tool and per path type; success on the
+training tools (same procedure) and the gap to held-out tools; stalled seeds
+(completion below 20 %), counted, not dropped. The single-tool baseline (tool 15:
+96.5 % straight, 95.7 % curve) is the reference for what one tool can reach.
+
+**Go/no-go before the full study.** First, blind and geometry are trained with
+seeds 1-3 only and evaluated on the training tools. Go (the full study above) if
+either reaches a mean success of at least 50 % (both path types) with at most one
+stalled seed. Otherwise one retry with twice the iterations; if that also fails,
+the study switches to the fallback: one fixed tool and varying pushed objects,
+with the same question, policies and metric. The go/no-go runs are not part of the
+study's results, and held-out tools are not evaluated for them.
+
+*Result (job 20, 24 November): go.* Mean success on the 16 training tools
+(per seed: mean over tools and both path types):
+
+| Policy | Straight | Curve | Per seed | Mean | Tools at 0 % per seed |
+| --- | --- | --- | --- | --- | --- |
+| blind | 54.0 ± 7.9 % | 48.9 ± 9.4 % | 41.5, 57.7, 55.1 | 51.4 % | 6, 3, 5 |
+| geometry | 85.9 ± 3.9 % | 82.5 ± 5.0 % | 85.4, 87.9, 79.3 | 84.2 % | 0, 0, 1 |
+
+No seed stalled. The blind policy failed on three of the four shortest tools
+(109, 113, 111: 4.8-7.8 cm long; success 0-8 %, completion 6-25 %), which
+the geometry policy pushed at 88-94 %, and on tool 100. Both did poorly on the
+shortest tool, 105 (3.5 cm; geometry 24 % straight, 15 % curve). These runs were
+moved out of `outputs/` before the study, so they are not mixed into its
+summaries; the study retrains seeds 1-3.
+
+**Simulation accuracy.** No tool is excluded. Before any training, the contact
+check (`run.sh contacts`, mesh-converted tools, native MuJoCo against MuJoCo
+Warp on the CPU) gave a median final disk-position difference of 0.14 cm over
+the 72 pushes of the 24 tools; 64 were within 1 cm. Training tools 102, 103, 106,
+108, 112 and 114 and held-out tool 204 had at least one push differing by more
+than 1 cm (tool 204: 3.2 cm); per-tool results for these tools are read with
+that in mind. Converting parts to meshes changed this only for sphere heads
+(tool 114: 0.2 to 3.4 cm; the faceted sphere touches the disk at five points,
+of which Warp keeps one) and slightly for cross heads.
+
+### Study results (protocol v2)
+
+Three parallel batch jobs (24-25 November): blind, memory and geometry, seeds
+1-10 each, 16384 environments and 1000 iterations, every final checkpoint
+evaluated on the 8 held-out and the 16 training tools (720 evaluations, 256 paths
+each). No run crashed; the NaN guard reset a few diverging worlds per run.
+
+**Primary metric** (success on the held-out tools, mean ± sd over 10 seeds, both
+path types; training tools for comparison):
+
+| Policy | Held-out tools | Training tools | Gap |
+| --- | --- | --- | --- |
+| blind | 18.1 ± 14.3 % | 51.1 ± 15.6 % | 33 points |
+| memory | **54.3 ± 9.6 %** | 71.7 ± 11.4 % | 17 points |
+| geometry | 44.4 ± 13.9 % | **81.5 ± 5.3 %** | 37 points |
+
+**Planned comparisons** (held-out tools, 95 % bootstrap interval over seeds; all
+three exclude zero):
+
+- geometry minus blind: +26.3 points [+14.0, +37.4]: being told the shape helps;
+- memory minus blind: +36.2 points [+25.5, +45.9]: inferring the tool from
+  interaction helps more;
+- geometry minus memory: −9.8 points [−20.3, −0.1]: on unseen tools the memory
+  policy is better, though the interval only just excludes zero.
+
+On the training tools the order of the two reverses (geometry minus memory +9.9
+points [+2.6, +17.5]): told the shape, the policy fits the 16 tools it saw best,
+but this advantage carries over less to new shapes (a 37-point drop against 17).
+
+**When** (descriptive; success per held-out tool, mean over seeds, both path
+types, blind / memory / geometry): sphere 200 (7.1 cm) 19 / **91** / 80; frustum
+203 (6.6 cm) 20 / **87** / 28; cross 205 72 for memory against 53-57; sphere 207
+and cylinder 201 about equal for memory and geometry (49-62); the extrapolation
+tools: 206 (largest lever arm, 13 cm) 0 / 26 / **45**, and the two longest, 202
+(30 cm) 4 / 26 / 11 and 204 (25.7 cm) 10 / 20 / 18; the shortest training tool,
+105 (3.5 cm), 9 / 73 / 22. Over all 24 tools (`scripts/analyze_tools.py`,
+Spearman rank correlation with a permutation p-value; 28 correlations, so
+descriptive), no descriptor explains a single policy's success well (all |rho| ≤
+0.41), but which of memory and geometry does better follows how far the tool
+reaches sideways: the per-tool difference memory minus geometry falls with lever
+arm (rho −0.61, p = 0.002), tip offset (−0.59, p = 0.004) and tip width (−0.49,
+p = 0.02), and not with length (−0.01). Memory leads on tools whose tip sits on
+the mount axis (105, 200, 203: tip offset at most 0.7 cm), geometry on tools
+whose tip sits far to the side (103, 111, 206: 6.6-10.9 cm). No policy handles
+tools longer than any in training.
+
+![Success against tool shape](docs/figures/success_vs_shape.png)
+
+*Success per tool (mean over 10 seeds, both path types) against length, tip
+offset, lever arm and mass; circles training tools, triangles held-out tools.*
+
+**How** (`scripts/analyze_traces.py`, from the saved disk traces): the
+differences come mostly from whether the policy makes contact at all, not from
+how well it tracks the path afterwards. Share of episodes in which the disk moved
+at least 5 mm, and the time until it did, on the held-out tools:
+
+| Policy | Disk moved | Time to move it | Worst error before the first checkpoint | Largest error before / after it |
+| --- | --- | --- | --- | --- |
+| blind | 64 % | 1.68 s | 58 % | 1.33 / 1.51 cm |
+| memory | 88 % | 1.44 s | 28 % | 1.70 / 2.24 cm |
+| geometry | 95 % | 0.94 s | 21 % | 1.64 / 2.87 cm |
+
+The blind policy fails mostly by never moving the disk (on the short tools 200
+and 203 in 55-58 % of episodes). The memory policy reaches the disk on short
+tools almost always (99-100 % on 105, 109, 113, 200 and 203), later than the
+geometry policy on tools it fits well but far more reliably on 105 and 203
+(geometry 63 % and 76 %). On tool 206, whose tip is 11 cm off the axis, it is the
+other way round: memory moves the disk in only 49 % of episodes, after 4.2 s,
+geometry in 97 % after 1.1 s. The protocol's hypothesis that a policy inferring
+the tool from contact errs early and then recovers is not supported: the memory
+policy's worst error falls before the first checkpoint in 28 % of episodes,
+about as often as the geometry policy's (21 %). A reading consistent with these
+numbers, not tested further: the memory policy finds the disk by searching until
+it touches it, which works when the unknown is how far down the tool reaches and
+fails when the tip is far to the side; once in contact, all policies track
+similarly. On the long tools 202 and 204 the memory and geometry policies reach
+the disk (92-99 % of episodes) but lose it (largest error after the first
+checkpoint 3.3-6.8 cm).
+
+**Why** (how episodes end, by the success rule's first unmet condition and the
+trace; `analyze_traces.py --out`, `analyze_tools.py`; % of episodes, mean over
+the set's tools and seeds):
+
+| Policy, tool set | Success | Never moved the disk | Stopped short | Left the path | No stable finish |
+| --- | --- | --- | --- | --- | --- |
+| blind, held-out | 18.1 | 36.3 | 29.1 | 15.4 | 1.1 |
+| memory, held-out | 54.3 | 11.7 | 10.7 | 22.1 | 1.3 |
+| geometry, held-out | 44.4 | 5.4 | 14.3 | 29.7 | 6.2 |
+| blind, training | 51.1 | 23.4 | 17.3 | 7.3 | 0.9 |
+| memory, training | 71.7 | 4.8 | 5.7 | 17.0 | 0.8 |
+| geometry, training | 81.5 | 3.4 | 5.0 | 8.2 | 1.8 |
+
+The blind policy mostly fails before pushing (never moves the disk, or moves it
+a little and stops). The geometry policy almost always pushes but on unseen
+tools leaves the path most often (29.7 %, against 8.2 % on training tools): told
+a new shape, it acts on it confidently and wrongly. The memory policy's failures
+are spread out, with leaving the path the largest. On the long tools 202 and 204
+every policy fails mainly by leaving the path (memory 52-62 %, geometry 76-81 %);
+on tool 206 the memory policy mainly never moves the disk (51 %). The per-tool
+table is printed by `analyze_tools.py`.
+
+**Simulation accuracy.** The tools the contact check flagged do not fare worse:
+on the training tools all three policies succeed more often on the six flagged
+tools than on the other ten (blind 62 against 44 %, memory 76 against 69 %,
+geometry 93 against 75 %). The flagged held-out tool, 204, is among the worst,
+but it is also an extrapolation tool, so this cannot be told apart from its
+length. There is no sign that the less accurate contact simulation drives the
+results.
 
 ### Running on UCloud
 
@@ -388,10 +679,15 @@ default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
 or automatically before training;
 `CLIP_ACTIONS` for evaluation; `EVAL_SEED`, default
 1001; `EVAL_COUNT`, paths per type, default 32) and writes a
-log of each stage to `outputs/ucloud_logs`. For an unattended job, select
-`deploy/ucloud/batch.sh` as the batch script and set `STAGE` (and `CHECKPOINT`,
-space-separated, for `evaluate`) at its top. Batch jobs stop at their time limit; continue an
-interrupted run with `--resume`.
+log of each stage to `outputs/ucloud_logs`. For an unattended job, write the
+commands, one per line, to a plan file `plan.txt` next to the repository on
+`/work` and select `deploy/ucloud/batch.sh` as the batch script: it runs
+`pipeline.sh`, which sets up, runs the plan in order, stops at the first failure,
+writes `outputs/ucloud_logs/pipeline_latest.status` (`DONE` or `FAILED <step>`)
+and ends the job, so no GPU idles after a failure. Without a plan, `batch.sh` runs
+the single `STAGE` (and `CHECKPOINT`, space-separated, for `evaluate`) set at its
+top. Batch jobs stop at their time limit; continue an interrupted run with
+`--resume`.
 
 ## Working together
 

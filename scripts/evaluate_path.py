@@ -14,10 +14,10 @@ import numpy as np
 import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
-from mjlab.tasks.manipulation.config.yam.rl_cfg import yam_lift_cube_ppo_runner_cfg
 
 from effector_geometry.model import Tool
 from effector_geometry.paths import FAMILIES, load_scenarios
+from effector_geometry.policies import POLICIES, runner_cfg
 from effector_geometry.pushing_task import pushing_cfg
 
 STEPS = 500
@@ -25,13 +25,20 @@ STEPS = 500
 
 def evaluate_family(args, tool, params):
     cfg = pushing_cfg(
-        args.panda_xml, args.tool_seed, len(params), tool=tool, task="path", scenarios=params
+        args.panda_xml,
+        args.tool_seed,
+        len(params),
+        tool=tool,
+        task="path",
+        scenarios=params,
+        geometry_obs=args.geometry_obs,
+        mesh_tools=args.mesh_parts,
     )
     cfg.seed = args.seed
     # Longer than STEPS so no environment resets during evaluation.
     cfg.episode_length_s = 11.0
     raw = ManagerBasedRlEnv(cfg, device=args.device)
-    agent = yam_lift_cube_ppo_runner_cfg()
+    agent = runner_cfg(args.policy)
     agent.clip_actions = args.clip_actions
     env = RslRlVecEnvWrapper(raw, clip_actions=agent.clip_actions)
     if args.checkpoint:
@@ -76,6 +83,23 @@ def main():
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use the tool design from training")
+    parser.add_argument(
+        "--policy",
+        choices=POLICIES,
+        default="mlp",
+        help="The checkpoint's policy network (trained with the same --policy)",
+    )
+    parser.add_argument(
+        "--geometry-obs",
+        action="store_true",
+        help="The checkpoint observes tool geometry (trained with --geometry-obs)",
+    )
+    parser.add_argument(
+        "--mesh-parts",
+        action="store_true",
+        help="Convert the tool's non-mesh parts to meshes, as multi-tool training does; use "
+        "for every evaluation of a multi-tool checkpoint",
+    )
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--clip-actions", type=float, default=1.0)
     parser.add_argument("--device", default="cuda:0")
@@ -94,6 +118,9 @@ def main():
         "scenarios": str(args.scenarios),
         "tool_seed": args.tool_seed,
         "design": str(args.design) if args.design else None,
+        "geometry_obs": args.geometry_obs,
+        "policy": args.policy,
+        "mesh_parts": args.mesh_parts,
         "seed": args.seed,
         "clip_actions": args.clip_actions,
         "families": {},

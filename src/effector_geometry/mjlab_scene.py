@@ -1,12 +1,135 @@
 """Panda and disk entities for mjlab, using the existing generated tool."""
 
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import mujoco
+import numpy as np
 
+from .geometry import local_mesh, world_mesh
 from .model import Tool
-from .panda import panda_scene_xml
+from .panda import PUSHING_START_JOINTS, panda_model, panda_scene_xml
+
+# The disk reset region ends at 3.04 cm; a raised start keeps the tool 5 mm above it.
+START_CLEARANCE = 0.0354
+
+
+def mesh_parts(tool: Tool) -> Tool:
+    """The tool with every part except the mount as a convex mesh.
+
+    mjlab's per-world variants may differ only in mesh geoms, so tools trained
+    together in one model are converted. Boxes convert exactly; spheres and
+    ellipsoids become 642-vertex icospheres (inside the true surface by about
+    0.1 % of the radius). The mount cylinder is the same on every tool and stays.
+    """
+    parts = []
+    for part in tool.parts:
+        if part.role == "mount" or part.kind == "mesh":
+            parts.append(part)
+            continue
+        vertices = tuple(tuple(float(x) for x in v) for v in local_mesh(part).vertices)
+        parts.append(replace(part, kind="mesh", size=(), vertices=vertices))
+    return replace(tool, parts=tuple(parts))
+
+
+def start_posture(panda_xml: Path, tool: Tool) -> dict[str, float]:
+    """Arm posture for the start of an episode with this tool.
+
+    The standard posture is kept when the tool fits it (``validate_start``).
+    Otherwise the mount is raised, with its orientation unchanged, until the
+    tool's lowest point is 5 mm above the disk reset region, and the posture is
+    found by inverse kinematics. 35 of the first 100 generated tools need this.
+    """
+    try:
+        validate_start(panda_xml, tool, PUSHING_START_JOINTS)
+        return dict(PUSHING_START_JOINTS)
+    except ValueError:
+        pass
+    from scipy.optimize import least_squares
+
+    model = panda_model(panda_xml, tool)
+    data = mujoco.MjData(model)
+    names = list(PUSHING_START_JOINTS)
+    addresses = [
+        model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)]
+        for name in names
+    ]
+    joint_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name) for name in names]
+    start = np.array([PUSHING_START_JOINTS[name] for name in names])
+    data.qpos[addresses] = start
+    mujoco.mj_forward(model, data)
+    site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "tool_mount")
+    position = data.site_xpos[site].copy()
+    orientation = data.site_xmat[site].reshape(3, 3).copy()
+    vertices = np.concatenate([world_mesh(p).vertices for p in tool.parts if p.role != "mount"])
+    lowest = (vertices @ orientation.T + position)[:, 2].min()
+    target = position + np.array([0.0, 0.0, max(0.0, START_CLEARANCE - lowest)])
+
+    def error(q):
+        data.qpos[addresses] = q
+        mujoco.mj_kinematics(model, data)
+        rotation = data.site_xmat[site].reshape(3, 3) @ orientation.T
+        twist = (
+            np.array(
+                [
+                    rotation[2, 1] - rotation[1, 2],
+                    rotation[0, 2] - rotation[2, 0],
+                    rotation[1, 0] - rotation[0, 1],
+                ]
+            )
+            * 0.5
+        )
+        return np.concatenate((data.site_xpos[site] - target, twist * 0.2, (q - start) * 1e-3))
+
+    limits = model.jnt_range[joint_ids]
+    result = least_squares(error, start, bounds=(limits[:, 0] + 1e-3, limits[:, 1] - 1e-3))
+    if np.linalg.norm(error(result.x)[:3]) > 1e-3:
+        raise ValueError(f"No raised start posture reaches the target for tool {tool.seed}")
+    posture = dict(zip(names, (float(q) for q in result.x)))
+    validate_start(panda_xml, tool, posture)
+    return posture
+
+
+def panda_variant_entity(panda_xml: Path, tools: list[Tool], joint_positions: dict[str, float]):
+    """One Panda entity whose tool differs per simulated world (mjlab mesh variants).
+
+    Worlds are assigned to tools in equal contiguous blocks; ``env.sim.world_to_variant
+    ["robot"]`` gives each world's tool index. Tools must be converted with
+    ``mesh_parts`` first. ``joint_positions`` is the shared default; per-tool start
+    postures are set at startup.
+    """
+    from mjlab.actuator import XmlActuatorCfg
+    from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
+
+    from .fixed_variants import FixedBaseVariantEntityCfg
+
+    return FixedBaseVariantEntityCfg(
+        variants={
+            f"tool{i:02d}_{tool.digest[:8]}": partial(_variant_spec, panda_xml, tool)
+            for i, tool in enumerate(tools)
+        },
+        init_state=EntityCfg.InitialStateCfg(joint_pos=dict(joint_positions)),
+        articulation=EntityArticulationInfoCfg(
+            actuators=(XmlActuatorCfg(target_names_expr=("joint.*",)),),
+        ),
+    )
+
+
+def _variant_spec(panda_xml: Path, tool: Tool) -> mujoco.MjSpec:
+    """``panda_spec`` with absolute mesh file paths.
+
+    The variant merge copies meshes into the scene, which does not carry the
+    Panda's mesh directory, so file names must not depend on it.
+    """
+    spec = panda_spec(panda_xml, tool)
+    meshdir = Path(spec.meshdir)
+    for mesh in spec.meshes:
+        if mesh.file and not Path(mesh.file).is_absolute():
+            mesh.file = str(meshdir / mesh.file)
+    spec.meshdir = ""
+    return spec
 
 
 def panda_entity(panda_xml: Path, tool: Tool, joint_positions=None):

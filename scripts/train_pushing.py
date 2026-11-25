@@ -1,15 +1,19 @@
 """Train the single-tool Panda pushing baseline (point goal or reference path)."""
 
 import argparse
+import hashlib
+import json
 import re
 from pathlib import Path
 
 from mjlab.scripts.train import TrainConfig, launch_training
-from mjlab.tasks.manipulation.config.yam.rl_cfg import yam_lift_cube_ppo_runner_cfg
 from mjlab.tasks.registry import register_mjlab_task
 
 from effector_geometry import generate
+from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
+from effector_geometry.policies import POLICIES, runner_cfg
+from effector_geometry.protocol import check_training_tools
 from effector_geometry.pushing_task import PATH_REWARDS, TASKS, pushing_cfg
 
 
@@ -28,8 +32,9 @@ def main():
     parser.add_argument(
         "--contact-starts",
         type=Path,
+        nargs="+",
         help="Contact starts from make_contact_starts.py: begin a share of episodes with the "
-        "tool just behind the disk (path task only)",
+        "tool just behind the disk (path task only); one file per tool with --tool-seeds",
     )
     parser.add_argument(
         "--contact-start-probability",
@@ -39,6 +44,25 @@ def main():
     )
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use a saved tool design")
+    parser.add_argument(
+        "--tool-seeds",
+        type=int,
+        nargs="+",
+        help="Train on several generated tools at once, split evenly over the environments "
+        "(path task only)",
+    )
+    parser.add_argument(
+        "--policy",
+        choices=POLICIES,
+        default="mlp",
+        help="mlp: feed-forward (sees the current observation only); lstm: recurrent, "
+        "can use the history of its motions and the disk's reactions",
+    )
+    parser.add_argument(
+        "--geometry-obs",
+        action="store_true",
+        help="Observe the tool's surface points (the geometry-aware policy)",
+    )
     parser.add_argument("--num-envs", type=int, default=128)
     parser.add_argument("--iterations", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
@@ -55,26 +79,62 @@ def main():
         parser.error("--contact-starts applies to --task path only")
     if args.contact_starts and not 0.0 < args.contact_start_probability <= 1.0:
         parser.error("--contact-start-probability must be in (0, 1]")
+    if args.tool_seeds is not None:
+        if args.design or args.task != "path" or len(set(args.tool_seeds)) < 2:
+            parser.error("--tool-seeds needs the path task, two or more tools and no --design")
+        if args.num_envs % len(args.tool_seeds):
+            parser.error("--num-envs must be a multiple of the number of tools")
 
-    tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
-    tool_seed = tool.seed
-    design_path = Path("outputs/designs") / f"{tool.digest}.json"
-    if design_path.exists() and Tool.load(design_path).digest != tool.digest:
-        raise ValueError(f"Saved tool design does not match its digest: {design_path}")
-    if not design_path.exists():
-        tool.save(design_path)
-    print(f"Tool design: {design_path}")
+    if args.tool_seeds is not None:
+        tools = [generate(seed) for seed in args.tool_seeds]
+    else:
+        tools = [Tool.load(args.design) if args.design else generate(args.tool_seed)]
+    try:
+        check_training_tools([tool.seed for tool in tools])
+    except ValueError as error:
+        parser.error(str(error))
+    for tool in tools:
+        design_path = Path("outputs/designs") / f"{tool.digest}.json"
+        if design_path.exists() and Tool.load(design_path).digest != tool.digest:
+            raise ValueError(f"Saved tool design does not match its digest: {design_path}")
+        if not design_path.exists():
+            tool.save(design_path)
+        print(f"Tool design: {design_path}")
+    multi = len(tools) > 1
+    if multi:
+        # The tool set is identified by the digests of its (mesh-converted) tools.
+        digests = [mesh_parts(t).digest for t in tools]
+        set_digest = hashlib.sha256(" ".join(digests).encode()).hexdigest()
+        set_path = Path("outputs/tool_sets") / f"{set_digest}.json"
+        set_path.parent.mkdir(parents=True, exist_ok=True)
+        set_path.write_text(
+            json.dumps({"seeds": [t.seed for t in tools], "mesh_digests": digests}, indent=2) + "\n"
+        )
+        print(f"Tool set: {set_path}")
+        tool_label, digest = f"tools{len(tools)}", set_digest
+    else:
+        tool_label, digest = f"tool{tools[0].seed}", tools[0].digest
+    contact_starts = args.contact_starts
+    if contact_starts is not None and not multi:
+        if len(contact_starts) != 1:
+            parser.error("Give one --contact-starts file for one tool")
+        contact_starts = contact_starts[0]
     env = pushing_cfg(
         args.panda_xml,
-        tool_seed,
+        tools[0].seed,
         args.num_envs,
-        tool=tool,
+        tool=tools[0],
         task=args.task,
         path_reward=args.path_reward,
-        contact_starts=args.contact_starts,
+        contact_starts=contact_starts,
         contact_start_probability=args.contact_start_probability,
+        tools=tools if multi else None,
+        geometry_obs=args.geometry_obs,
+        # A world whose physics diverges is reset instead of stopping the run with
+        # NaN observations (seen once in 16 x 1024 multi-tool worlds, job 19).
+        nan_reset=True,
     )
-    agent = yam_lift_cube_ppo_runner_cfg()
+    agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"
     agent.max_iterations = args.iterations
     agent.seed = args.seed
@@ -87,9 +147,13 @@ def main():
         prefix += f"{args.path_reward}_"
     if args.contact_starts:
         prefix += f"cs{args.contact_start_probability:g}_"
+    if args.geometry_obs:
+        prefix += "geo_"
+    if args.policy != "mlp":
+        prefix += f"{args.policy}_"
     # A non-default entropy goes first; --resume expects "_<digest>_seed<N>" at the end.
     entropy = "" if args.entropy_coef is None else f"ent{args.entropy_coef:g}_"
-    agent.run_name = f"{prefix}{entropy}tool{tool_seed}_{tool.digest[:12]}_seed{args.seed}"
+    agent.run_name = f"{prefix}{entropy}{tool_label}_{digest[:12]}_seed{args.seed}"
     agent.clip_actions = 1.0
     agent.logger = "tensorboard"
     if args.resume:
@@ -98,7 +162,7 @@ def main():
         if checkpoint.parent.parent != root or not checkpoint.is_file():
             parser.error("--resume must point to a checkpoint under outputs/runs/panda_pushing")
         match = re.search(r"_([0-9a-f]{12})_seed\d+$", checkpoint.parent.name)
-        if match and match.group(1) != tool.digest[:12]:
+        if match and match.group(1) != digest[:12]:
             parser.error("--resume checkpoint was trained with a different tool design")
         agent.resume = True
         agent.load_run = re.escape(checkpoint.parent.name)

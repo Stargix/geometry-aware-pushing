@@ -34,6 +34,7 @@ from effector_geometry import generate
 from effector_geometry.contact_starts import front_point, rim_clearance
 from effector_geometry.geometry import sample_surface
 from effector_geometry.mjcf import add_tool, as_xml
+from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.panda import PUSHING_START_JOINTS, panda_model
 
@@ -197,11 +198,18 @@ def main():
     parser.add_argument("--tolerance", type=float, default=0.01)
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--native-only", action="store_true", help="Skip Warp (local tests)")
+    parser.add_argument(
+        "--mesh-parts",
+        action="store_true",
+        help="Check the tools as multi-tool training simulates them (non-mesh parts as meshes)",
+    )
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if args.out is not None and args.out.exists():
         parser.error(f"Refusing to overwrite results: {args.out}")
     tools = [generate(seed) for seed in args.tool_seeds] + [Tool.load(p) for p in args.designs]
+    if args.mesh_parts:
+        tools = [mesh_parts(tool) for tool in tools]
     if not tools:
         parser.error("Give --tool-seeds or --designs")
     quat = mount_pose(args.panda_xml)
@@ -276,6 +284,7 @@ def main():
             "flagged": flagged,
             "tools": report,
             "native_only": args.native_only,
+            "mesh_parts": args.mesh_parts,
         }
         args.out.write_text(json.dumps(summary, indent=2) + "\n")
         print(f"Summary written to {args.out}")

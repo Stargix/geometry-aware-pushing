@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import torch
 from mjlab.entity import EntityCfg
 from mjlab.envs import ManagerBasedRlEnvCfg
@@ -26,11 +27,16 @@ from mjlab.terrains import TerrainEntityCfg
 from mjlab.utils.lab_api.math import quat_apply
 
 from . import generate
-from .contact_starts import choose_contact_starts, load_contact_starts
+from .contact_starts import choose_contact_starts, choose_tool_starts, load_contact_starts
 from .geometry import sample_surface
-from .mjlab_scene import disk_spec, panda_entity, validate_start
+from .mjlab_scene import (
+    disk_spec,
+    mesh_parts,
+    panda_entity,
+    panda_variant_entity,
+    start_posture,
+)
 from .model import Tool
-from .panda import PUSHING_START_JOINTS
 from .paths import (
     PathRanges,
     PathTaskCfg,
@@ -67,7 +73,13 @@ class LimitedOrientationIK(DifferentialIKAction):
         super().__init__(cfg, env)
         self.reference_quat = torch.zeros_like(self._desired_quat)
         self.reference_pending = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
-        self.surface_points = torch.tensor(cfg.surface_points, device=self.device)
+        points = torch.tensor(cfg.surface_points, device=self.device)
+        if points.ndim == 3:
+            # One point set per tool: give each world its own tool's points.
+            points = points[env.sim.world_to_variant["robot"].to(self.device).long()]
+        else:
+            points = points.unsqueeze(0).expand(self.num_envs, -1, -1)
+        self.surface_points = points
 
     def reset(self, env_ids=None):
         super().reset(env_ids)
@@ -81,7 +93,7 @@ class LimitedOrientationIK(DifferentialIKAction):
         self._desired_quat[:] = limit_orientation(
             self.reference_quat, self._desired_quat, self.cfg.max_orientation_angle
         )
-        points = self.surface_points.unsqueeze(0).expand(self.num_envs, -1, -1)
+        points = self.surface_points
         rotation = self._desired_quat.unsqueeze(1).expand(-1, points.shape[1], -1)
         world_offsets = quat_apply(rotation.reshape(-1, 4), points.reshape(-1, 3))
         lowest = world_offsets.reshape(self.num_envs, -1, 3)[:, :, 2].amin(dim=1)
@@ -112,14 +124,64 @@ def mount_pose(env):
     return torch.cat((position, robot.data.site_quat_w[:, site_id]), dim=-1)
 
 
+def tool_index(env):
+    """Each world's tool index in a multi-tool task (mjlab mesh variants), shape (B,)."""
+    cache = env.__dict__.setdefault("_effector_cache", {})
+    if "tool_index" not in cache:
+        cache["tool_index"] = env.sim.world_to_variant["robot"].to(env.device).long()
+    return cache["tool_index"]
+
+
+def per_world(env, values):
+    """A configuration table (nested lists or an array) as a cached tensor on the device.
+
+    Tables are converted once per object; pass the same persistent object (a
+    term's params) each step, not a new list.
+    """
+    cache = env.__dict__.setdefault("_effector_cache", {})
+    key = id(values)
+    if key not in cache:
+        cache[key] = torch.as_tensor(values, device=env.device, dtype=torch.float32)
+    return cache[key]
+
+
+def tool_points_local(env, points):
+    """Mount-frame tool points per world (B, P, 3), for one tool (P, 3) or per tool (K, P, 3)."""
+    table = per_world(env, points)
+    if table.ndim == 3:
+        return table[tool_index(env)]
+    return table.unsqueeze(0).expand(env.num_envs, -1, -1)
+
+
+def tool_geometry(env, points):
+    """Observation: each world's tool surface points in the mount frame, flattened."""
+    return tool_points_local(env, points).reshape(env.num_envs, -1)
+
+
+def set_start_postures(env, env_ids, postures):
+    """Startup event: give each world the start posture of its tool.
+
+    ``postures`` holds one joint-name-to-angle dict per tool. Joint resets read the
+    per-world default joint positions, so later resets keep each tool's posture.
+    """
+    robot = env.scene["robot"]
+    table = torch.tensor(
+        [[posture[name] for name in robot.joint_names] for posture in postures],
+        device=env.device,
+        dtype=robot.data.default_joint_pos.dtype,
+    )
+    positions = table[tool_index(env)]
+    robot.data.default_joint_pos[:] = positions
+    robot.write_joint_state_to_sim(positions, torch.zeros_like(positions))
+
+
 def tool_points_world(env, points):
     """Tool surface points given in the mount frame, in world coordinates (B, P, 3)."""
     robot = env.scene["robot"]
     site_id = robot.find_sites("tool_mount")[0][0]
     position = robot.data.site_pos_w[:, site_id]
     orientation = robot.data.site_quat_w[:, site_id]
-    local = torch.as_tensor(points, device=env.device, dtype=position.dtype)
-    local = local.unsqueeze(0).expand(env.num_envs, -1, -1)
+    local = tool_points_local(env, points).to(position.dtype)
     rotation = orientation.unsqueeze(1).expand(-1, local.shape[1], -1)
     world = quat_apply(rotation.reshape(-1, 4), local.reshape(-1, 3))
     return world.reshape(env.num_envs, -1, 3) + position.unsqueeze(1)
@@ -235,10 +297,18 @@ class PathCommand(PushingGoalCommand):
             self.metrics[name] = torch.zeros(self.num_envs, device=self.device)
         self.starts = None
         if cfg.contact_starts is not None and self.scenarios is None:
-            starts = load_contact_starts(cfg.contact_starts, cfg.contact_starts_digest)
+            files, digests = cfg.contact_starts, cfg.contact_starts_digest
+            if isinstance(files, str):
+                files, digests = (files,), (digests,)
+            # One file per tool, stored back to back; tool k's starts begin at offsets[k].
+            loaded = [load_contact_starts(f, d) for f, d in zip(files, digests, strict=True)]
             self.starts = {
-                key: starts[key].to(self.device) for key in ("params", "joint_pos", "joint_vel")
+                key: torch.cat([s[key] for s in loaded]).to(self.device)
+                for key in ("params", "joint_pos", "joint_vel")
             }
+            counts = torch.tensor([len(s["params"]) for s in loaded], device=self.device)
+            self.start_counts = counts
+            self.start_offsets = torch.cumsum(counts, 0) - counts
 
     def _resample_command(self, env_ids):
         n = len(env_ids)
@@ -251,14 +321,23 @@ class PathCommand(PushingGoalCommand):
             params = sample_paths(
                 n, self.task.ranges, self.task.curve_probability, device=self.device
             )
-            if self.starts is not None:
-                # A contact start brings the path it was recorded for.
+            if self.starts is not None and len(self.start_counts) > 1:
+                # Each world draws from the starts recorded with its own tool.
+                use_start, index = choose_tool_starts(
+                    tool_index(self._env)[env_ids],
+                    self.cfg.contact_start_probability,
+                    self.start_offsets,
+                    self.start_counts,
+                )
+            elif self.starts is not None:
                 use_start, index = choose_contact_starts(
                     n,
                     self.cfg.contact_start_probability,
                     len(self.starts["params"]),
                     device=self.device,
                 )
+            if use_start is not None:
+                # A contact start brings the path it was recorded for.
                 params = torch.where(use_start[:, None], self.starts["params"][index], params)
                 self.metrics["contact_start"][env_ids] = use_start.float()
         origins = self._env.scene.env_origins[env_ids]
@@ -328,9 +407,10 @@ class PathCommandCfg(PushingGoalCfg):
     path: PathTaskCfg = field(default_factory=PathTaskCfg)
     scenarios: tuple | None = None
     """Frozen path parameter rows for evaluation; None samples paths per episode."""
-    contact_starts: str | None = None
-    """File of contact starts (training only; ignored with ``scenarios``)."""
-    contact_starts_digest: str | None = None
+    contact_starts: str | tuple[str, ...] | None = None
+    """Contact start file, or one per tool in tool order (training only; ignored
+    with ``scenarios``)."""
+    contact_starts_digest: str | tuple[str, ...] | None = None
     contact_start_probability: float = 0.0
 
     def build(self, env):
@@ -497,10 +577,14 @@ def pushing_cfg(
     path: PathTaskCfg | None = None,
     scenarios=None,
     path_reward: str = "base",
-    contact_starts: Path | None = None,
+    contact_starts=None,
     contact_start_probability: float = 0.5,
+    tools: list[Tool] | None = None,
+    geometry_obs: bool = False,
+    mesh_tools: bool = False,
+    nan_reset: bool = False,
 ):
-    """Build a fixed-tool, fixed-disk pushing task.
+    """Build a fixed-disk pushing task with one tool, or several tools across worlds.
 
     ``task="goal"`` pushes the disk to a point goal. ``task="path"`` pushes it along
     a reference path from its reset position (issue #10); pass ``scenarios`` (path
@@ -521,6 +605,21 @@ def pushing_cfg(
     with this tool) starts a share ``contact_start_probability`` of training
     episodes with the tool just behind the disk, on the path it was recorded for.
     Frozen ``scenarios`` never use them.
+
+    ``tools`` (two or more) trains on several tools in one batched simulation:
+    worlds are split into equal blocks, one tool each (mjlab mesh variants). Their
+    non-mesh parts are converted to convex meshes (``mesh_parts``), as with
+    ``mesh_tools=True`` for a single tool, which evaluating a multi-tool policy on
+    another tool needs. ``contact_starts`` then lists one file per tool, recorded
+    with the converted tool. Every tool starts from its own posture
+    (``start_posture``: the standard one when the tool fits it, else raised).
+    ``geometry_obs`` adds the tool's 64 surface points (mount frame, sorted by
+    height) to the observations, for the geometry-aware policy.
+
+    ``nan_reset`` (training) ends and resets any world whose physics state turned
+    NaN or Inf (mjlab ``nan_detection``; the reset rebuilds that world's data), so
+    one diverging world among thousands does not stop training. Its rate is logged
+    as ``Episode_Termination/physics_nan``.
     """
     if task not in TASKS:
         raise ValueError(f"Unknown task {task!r}; expected one of {TASKS}")
@@ -529,16 +628,34 @@ def pushing_cfg(
     if path_reward != "base" and task != "path":
         raise ValueError("path_reward applies to the path task only")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
-    tool = tool if tool is not None else generate(tool_seed)
+    if tools is None:
+        tools = [tool if tool is not None else generate(tool_seed)]
+    multi = len(tools) > 1
+    if multi and task != "path":
+        raise ValueError("Several tools apply to the path task only")
+    if multi or mesh_tools:
+        tools = [mesh_parts(t) for t in tools]
+    tool = tools[0]
     if contact_starts is not None:
         if task != "path" or scenarios is not None:
             raise ValueError("contact_starts applies to path training only, not frozen scenarios")
         if not 0.0 < contact_start_probability <= 1.0:
             raise ValueError("contact_start_probability must be in (0, 1]")
-        load_contact_starts(contact_starts, tool.digest)  # Fail before building the scene.
-    start_joints = dict(PUSHING_START_JOINTS)
-    validate_start(panda_xml, tool, start_joints)
-    points, _, _ = sample_surface(tool, count=128, seed=tool.seed)
+        files = [contact_starts] if isinstance(contact_starts, (str, Path)) else contact_starts
+        if len(files) != len(tools):
+            raise ValueError("contact_starts needs one file per tool, in tool order")
+        for file, each in zip(files, tools):
+            load_contact_starts(file, each.digest)  # Fail before building the scene.
+        if multi:
+            contact_starts = tuple(str(f) for f in files)
+        else:
+            contact_starts = str(files[0])
+    postures = [start_posture(panda_xml, t) for t in tools]
+    start_joints = postures[0]
+    # Per-tool tables have a leading tool axis only with several tools, so the
+    # single-tool configuration is unchanged.
+    tool_points = [sample_surface(t, count=128, seed=t.seed)[0].tolist() for t in tools]
+    points = tool_points if multi else tool_points[0]
     observations = {
         "joint_pos": ObservationTermCfg(func=mdp.joint_pos_rel),
         "joint_vel": ObservationTermCfg(func=mdp.joint_vel_rel),
@@ -554,6 +671,14 @@ def pushing_cfg(
         "disk_velocity": ObservationTermCfg(func=disk_velocity),
         "previous_action": ObservationTermCfg(func=mdp.last_action),
     }
+    if geometry_obs:
+        shape = []
+        for t in tools:
+            sampled = sample_surface(t, count=64, seed=t.seed)[0]
+            shape.append(sampled[np.argsort(sampled[:, 2])].tolist())
+        observations["tool_geometry"] = ObservationTermCfg(
+            func=tool_geometry, params={"points": shape if multi else shape[0]}
+        )
     command_args = dict(
         entity_name="disk",
         success_threshold=0.02,
@@ -566,7 +691,7 @@ def pushing_cfg(
             x=(0.50, 0.54), y=(-0.04, 0.04), z=(0.0151, 0.0151), yaw=(0, 0)
         ),
     )
-    approach = RewardTermCfg(func=approach_disk, weight=0.15, params={"points": points.tolist()})
+    approach = RewardTermCfg(func=approach_disk, weight=0.15, params={"points": points})
     action_rate = RewardTermCfg(func=mdp.action_rate_l2, weight=-0.01)
     if task == "goal":
         goal = PushingGoalCfg(**command_args)
@@ -584,8 +709,8 @@ def pushing_cfg(
             **command_args,
             path=path or training_path_cfg(path_reward),
             scenarios=tuple(map(tuple, scenarios)) if scenarios is not None else None,
-            contact_starts=str(contact_starts) if contact_starts is not None else None,
-            contact_starts_digest=tool.digest,
+            contact_starts=contact_starts,
+            contact_starts_digest=tuple(t.digest for t in tools) if multi else tool.digest,
             contact_start_probability=contact_start_probability if contact_starts else 0.0,
         )
         observations["path_lookahead"] = ObservationTermCfg(func=path_lookahead)
@@ -599,6 +724,8 @@ def pushing_cfg(
             "action_rate": action_rate,
         }
     terminations = {"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)}
+    if nan_reset:
+        terminations["physics_nan"] = TerminationTermCfg(func=mdp.nan_detection)
     if path_reward in ("limit", "limit3", "limit4"):
         # Initial weights, not tuned. Impulse terms are in episode-return units.
         # limit3 trains with a 5 mm margin below the 2.5 cm evaluation rule, since
@@ -619,8 +746,30 @@ def pushing_cfg(
     if path_reward in ("limit3", "limit4"):
         rewards["finish_distance"] = RewardTermCfg(func=path_finish_distance, weight=2.0)
     if path_reward == "limit3":
-        rewards["push_pose"] = RewardTermCfg(
-            func=push_pose, weight=0.3, params={"points": points.tolist()}
+        rewards["push_pose"] = RewardTermCfg(func=push_pose, weight=0.3, params={"points": points})
+    events = {
+        "reset_robot_base": EventTermCfg(
+            func=mdp.reset_root_state_uniform,
+            mode="reset",
+            params={
+                "pose_range": {},
+                "velocity_range": {},
+                "asset_cfg": SceneEntityCfg("robot"),
+            },
+        ),
+        "reset_joints": EventTermCfg(
+            func=mdp.reset_joints_by_offset,
+            mode="reset",
+            params={
+                "position_range": (0, 0),
+                "velocity_range": (0, 0),
+                "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)),
+            },
+        ),
+    }
+    if multi:
+        events["tool_start_postures"] = EventTermCfg(
+            func=set_start_postures, mode="startup", params={"postures": postures}
         )
     return ManagerBasedRlEnvCfg(
         scene=SceneCfg(
@@ -628,10 +777,10 @@ def pushing_cfg(
             env_spacing=2.0,
             terrain=TerrainEntityCfg(terrain_type="plane"),
             entities={
-                "robot": panda_entity(
-                    panda_xml,
-                    tool,
-                    joint_positions=start_joints,
+                "robot": (
+                    panda_variant_entity(panda_xml, tools, start_joints)
+                    if multi
+                    else panda_entity(panda_xml, tool, joint_positions=start_joints)
                 ),
                 "disk": EntityCfg(spec_fn=disk_spec),
             },
@@ -649,30 +798,11 @@ def pushing_cfg(
                 use_relative_mode=True,
                 delta_pos_scale=0.015,
                 delta_ori_scale=0.06,
-                surface_points=points.tolist(),
+                surface_points=points,
             ),
         },
         commands={"goal": goal},
-        events={
-            "reset_robot_base": EventTermCfg(
-                func=mdp.reset_root_state_uniform,
-                mode="reset",
-                params={
-                    "pose_range": {},
-                    "velocity_range": {},
-                    "asset_cfg": SceneEntityCfg("robot"),
-                },
-            ),
-            "reset_joints": EventTermCfg(
-                func=mdp.reset_joints_by_offset,
-                mode="reset",
-                params={
-                    "position_range": (0, 0),
-                    "velocity_range": (0, 0),
-                    "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)),
-                },
-            ),
-        },
+        events=events,
         rewards=rewards,
         terminations=terminations,
         sim=SimulationCfg(mujoco=MujocoCfg(timestep=0.005, impratio=10)),

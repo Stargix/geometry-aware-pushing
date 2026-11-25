@@ -5,6 +5,7 @@ import torch
 
 from effector_geometry.contact_starts import (
     choose_contact_starts,
+    choose_tool_starts,
     front_point,
     load_contact_starts,
     rim_clearance,
@@ -87,3 +88,15 @@ def test_rim_clearance_matches_the_sphere_head_from_job_16():
     assert abs(clearance.item() - 0.003) < 0.0005
     # Without points below the disk's top there is nothing to hit.
     assert torch.isinf(rim_clearance(points, heights + 1.0, torch.zeros(1, 2), top, 0.03)).all()
+
+
+def test_choose_tool_starts_draws_from_each_worlds_own_tool():
+    # Tool 0 has starts 0-2, tool 1 has starts 3-9.
+    offsets, counts = torch.tensor([0, 3]), torch.tensor([3, 7])
+    tools = torch.tensor([0, 1] * 2000)
+    use, index = choose_tool_starts(tools, 1.0, offsets, counts, torch.Generator().manual_seed(0))
+    assert use.all()
+    assert ((index[tools == 0] >= 0) & (index[tools == 0] < 3)).all()
+    assert ((index[tools == 1] >= 3) & (index[tools == 1] < 10)).all()
+    assert set(index[tools == 1].tolist()) == set(range(3, 10))
+    assert not choose_tool_starts(tools, 0.0, offsets, counts)[0].any()

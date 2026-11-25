@@ -182,7 +182,9 @@ def main():
     parser.add_argument("--cases", type=int, default=16, help="Scenarios per family")
     parser.add_argument("--lookahead", type=float, nargs="+", default=[0.02])
     parser.add_argument("--gain", type=float, nargs="+", default=[1.0])
-    parser.add_argument("--speed", type=float, nargs="+", default=[0.7])
+    # 1.0 passed the gate (16/16 each) on 17 November; at 0.7 the disk ends 3-4 cm
+    # short of the endpoint within the 10 s horizon and both families fail.
+    parser.add_argument("--speed", type=float, nargs="+", default=[1.0])
     parser.add_argument("--reposition", type=float, nargs="+", default=[35.0])
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--device", default="cuda:0")
