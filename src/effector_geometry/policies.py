@@ -11,6 +11,7 @@ loaded into the architecture it was trained with.
 
 POLICIES = ("mlp", "lstm")
 LSTM_HIDDEN = 256
+CLIP_ACTIONS = 1.0  # action limit in training and evaluation
 
 
 def runner_cfg(policy: str = "mlp"):
@@ -20,6 +21,10 @@ def runner_cfg(policy: str = "mlp"):
     if policy not in POLICIES:
         raise ValueError(f"Unknown policy {policy!r}; expected one of {POLICIES}")
     agent = yam_lift_cube_ppo_runner_cfg()
+    # Every policy is trained with actions clipped to [-1, 1]. Running one without
+    # the clip (mjlab's default) passes its raw outputs to the arm, which then
+    # moves far more than in training; rollouts would not match the evaluation.
+    agent.clip_actions = CLIP_ACTIONS
     if policy == "lstm":
         for model in (agent.actor, agent.critic):
             model.class_name = "RNNModel"
