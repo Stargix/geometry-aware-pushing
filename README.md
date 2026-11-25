@@ -383,7 +383,20 @@ the mount is raised (orientation unchanged) until the tool clears the disk's
 reset area by 5 mm. With this, all of the first 40 generated tools have a valid
 start, instead of 65 %. `--geometry-obs` adds the tool's 64 surface points (mount
 frame, sorted by height) to the observations: the geometry-aware policy. Without
-it, the same task trains the geometry-blind comparison. Contact starts are
+it, the same task trains the geometry-blind comparison.
+
+No dedicated geometry encoder (issue #5) was used: the 64 points (192 numbers)
+are concatenated with the robot, disk and path observations and go straight into
+the policy's MLP, which therefore learns its own shape features. The points are
+sampled from each tool's surface with a fixed seed and sorted by height, so the
+observation is the same at every step and consistent across tools. A dedicated
+encoder (for example a shared per-point network with max pooling, which does not
+depend on point order) was left out to keep the three policies of the protocol
+identical apart from how they learn about the tool. It remains a candidate
+explanation for one result: the geometry policy fits the 16 training tools best
+but transfers worst to new ones, which is what a network that memorises 16 raw
+point lists instead of learning general shape features would do. Testing that
+needs a fourth policy under a new protocol version. Contact starts are
 recorded per tool with `--mesh-parts`, and each world draws from its own tool's
 starts. A multi-tool checkpoint is evaluated tool by tool (`EVAL_TOOLS`, with
 `--mesh-parts`), and the summary groups results per evaluation tool.
