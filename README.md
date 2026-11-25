@@ -712,7 +712,9 @@ Rollout videos of the robot need the trained checkpoints, which stay on UCloud:
 with the same tool and renders the runs side by side, with the reference path,
 its checkpoints and the disk's trail drawn into the scene, as MP4 and GIF. A
 single rollout shows behaviour, not a success rate: it is a new episode, not a
-replay of the evaluation one.
+replay of the evaluation one. Rollouts run with the training action limit
+(`clip_actions = 1.0`, set in `runner_cfg`); without it the policies' raw outputs
+reach the arm and the rollouts do not resemble the evaluation.
 
 ### Running on UCloud
 
@@ -743,7 +745,15 @@ protocol v2 study (`deploy/ucloud/constraints.txt`: torch 2.15.0, warp-lang
 so a later job does not pick up newer releases. mjviser 0.0.17, mjlab's viewer,
 pulls in `mujoco-core` 4.0.1 next to mujoco 3.11.0; `setup.sh` removes it from
 older environments, and `gpu_check.py` stops if it is present or if the MuJoCo
-library that loads differs from the installed package. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
+library that loads differs from the installed package. The protocol v2 study ran
+in an environment that still held `mujoco-core` 4.0.1, so which native MuJoCo
+library compiled its models is unknown (the physics ran in MuJoCo Warp 3.11.0
+either way). Re-evaluating one study checkpoint (geometry, seed 8, tools 203 and
+206, the same 256 paths per tool) in the cleaned environment gave 28.1 / 21.9 %
+and 0.0 / 14.8 % success (straight / curve), against 23.4 / 21.1 % and
+0.0 / 14.1 % in the study: within the episode-to-episode variation of GPU
+contact (about 5 points for 128 paths), so there is no sign that it changed the
+results. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
 default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
 `CONTACT_STARTS`, the share of contact-start episodes, recorded with `run.sh starts`
 or automatically before training;
