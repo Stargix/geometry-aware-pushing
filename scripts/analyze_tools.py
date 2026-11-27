@@ -31,7 +31,7 @@ import numpy as np
 SIM_FLAGGED = (102, 103, 106, 108, 112, 114, 204)
 DESCRIPTORS = ("length", "lever_arm", "tip_offset", "tip_width", "mass", "parts", "bends")
 OUTCOMES = ("success", "never_moved", "stopped_short", "left_path", "no_stable_finish")
-POLICY_ORDER = ("blind", "memory", "geometry", "pointnet")
+POLICY_ORDER = ("blind", "memory", "rma", "rma_tcn", "geometry", "pointnet")
 
 
 def ranks(values) -> np.ndarray:

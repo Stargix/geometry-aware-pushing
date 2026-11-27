@@ -69,7 +69,17 @@ def rollout(args, label, checkpoint, params):
     """Run one episode and return its frames and outcome."""
     name = checkpoint.parent.name if checkpoint else ""
     geometry = "_geo_" in name
-    policy_kind = "pointnet" if "_pointnet_" in name else "lstm" if "_lstm_" in name else "mlp"
+    policy_kind = (
+        "rma_tcn"
+        if "_rma_tcn_" in name
+        else "rma"
+        if "_rma_" in name
+        else "pointnet"
+        if "_pointnet_" in name
+        else "lstm"
+        if "_lstm_" in name
+        else "mlp"
+    )
     cfg = pushing_cfg(
         args.panda_xml,
         args.tool_seed,

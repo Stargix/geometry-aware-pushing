@@ -64,7 +64,13 @@ def test_checkpoint_measures_and_policy_labels(analysis, tmp_path):
     folder.mkdir()
     for family in analysis.FAMILIES:
         trace = np.stack([trace_with_bump(0.1), np.zeros((200, 2))], axis=1)  # (T, 2 episodes, 2)
-        np.savez(folder / f"{family}_traces.npz", trace=trace, path=np.stack([PATH, PATH]))
+        lat_err = np.linspace(1.0, 0.2, 200)[:, None].repeat(2, axis=1)
+        np.savez(
+            folder / f"{family}_traces.npz",
+            trace=trace,
+            path=np.stack([PATH, PATH]),
+            latent_error=lat_err,
+        )
     report = {
         "checkpoint": "outputs/runs/panda_pushing/2026_path_lstm_tools16_x_seed4/model_999.pt",
         "scenarios": "outputs/scenarios/path_eval_seed2002_n128.json",
@@ -83,4 +89,8 @@ def test_checkpoint_measures_and_policy_labels(analysis, tmp_path):
     assert row["share_stopped_short"] == 0.0
     assert analysis.policy_name({"policy": "mlp", "geometry_obs": True}) == "geometry"
     assert analysis.policy_name({"policy": "pointnet", "geometry_obs": True}) == "pointnet"
+    assert analysis.policy_name({"policy": "rma", "geometry_obs": False}) == "rma"
+    assert analysis.policy_name({"policy": "rma_tcn", "geometry_obs": False}) == "rma_tcn"
     assert analysis.policy_name({"policy": "mlp"}) == "blind"
+    assert row["latent_t0"] == pytest.approx(1.0)
+    assert row["latent_post_contact"] < row["latent_pre_contact"] <= 1.0

@@ -56,6 +56,8 @@ TRAINING_ITERATIONS = 1000
 POLICY_ARMS = {
     "blind": ("mlp", False),  # current observation only
     "memory": ("lstm", False),  # can infer the tool from the history of interaction
+    "rma": ("rma", False),  # 256-unit LSTM distilled from PointNet teacher's 64-D latent
+    "rma_tcn": ("rma_tcn", False),  # 50-step 1D-TCN distilled from PointNet teacher
     "geometry": ("mlp", True),  # told 64 z-sorted surface points directly in the MLP
     "pointnet": ("pointnet", True),  # told 128 surface points + normals via PointNet
 }
@@ -68,6 +70,10 @@ COMPARISONS = (
     ("pointnet", "blind"),  # value of PointNet geometry encoding
     ("pointnet", "geometry"),  # dedicated PointNet encoder vs raw point MLP
     ("pointnet", "memory"),  # PointNet geometry encoding vs interaction
+    ("rma", "blind"),  # value of supervised RMA latent adaptation
+    ("rma", "memory"),  # supervised latent distillation vs end-to-end RL (same LSTM)
+    ("rma", "pointnet"),  # online history adaptation vs privileged PointNet teacher
+    ("rma", "rma_tcn"),  # unbounded LSTM memory vs finite 50-step TCN window
 )
 
 # Go/no-go check before the full study: blind and geometry, these seeds, on the

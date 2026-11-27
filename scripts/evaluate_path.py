@@ -15,15 +15,43 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
+from effector_geometry.geometry_encoder import PointNetEncoder, tool_point_cloud_features
+from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.paths import FAMILIES, load_scenarios
-from effector_geometry.policies import POLICIES, geometry_mode_for_policy, runner_cfg
+from effector_geometry.policies import POLICIES, RMA_POLICIES, geometry_mode_for_policy, runner_cfg
+from effector_geometry.protocol import protocol_tool
 from effector_geometry.pushing_task import pushing_cfg
 
 STEPS = 500
 
 
+def _raw_actor(runner):
+    for attr in ("_raw_actor", "actor"):
+        actor = getattr(runner.alg, attr, None)
+        if actor is not None:
+            return actor
+    return None
+
+
+def _target_latent_if_rma(args, tool_used):
+    """Compute offline ground-truth z* solely for logging RMA latent error (never fed to actor)."""
+    if not args.checkpoint or args.policy not in RMA_POLICIES:
+        return None
+    raw_ckpt = torch.load(str(args.checkpoint), map_location=args.device, weights_only=False)
+    enc_state = raw_ckpt.get("teacher_encoder_state_dict") if isinstance(raw_ckpt, dict) else None
+    if enc_state is None:
+        return None
+    encoder = PointNetEncoder().to(args.device).eval()
+    encoder.load_state_dict(enc_state)
+    cloud = torch.from_numpy(tool_point_cloud_features(tool_used)).unsqueeze(0).to(args.device)
+    with torch.no_grad():
+        return encoder(cloud)
+
+
 def evaluate_family(args, tool, params):
+    resolved_tool = tool if tool is not None else protocol_tool(args.tool_seed)
+    sim_tool = mesh_parts(resolved_tool) if args.mesh_parts else resolved_tool
     cfg = pushing_cfg(
         args.panda_xml,
         args.tool_seed,
@@ -41,9 +69,15 @@ def evaluate_family(args, tool, params):
     agent = runner_cfg(args.policy)
     agent.clip_actions = args.clip_actions
     env = RslRlVecEnvWrapper(raw, clip_actions=agent.clip_actions)
+    actor_mod = None
+    z_target = None
     if args.checkpoint:
         runner = MjlabOnPolicyRunner(env, asdict(agent), device=args.device)
         runner.load(str(args.checkpoint), load_cfg={"actor": True}, map_location=args.device)
+        actor_mod = _raw_actor(runner)
+        if actor_mod is not None and hasattr(actor_mod, "reset"):
+            actor_mod.reset()
+        z_target = _target_latent_if_rma(args, sim_tool)
         policy = runner.get_inference_policy(device=args.device)
     else:
 
@@ -55,11 +89,19 @@ def evaluate_family(args, tool, params):
     disk = raw.scene["disk"].data
     origins = raw.scene.env_origins[:, :2]
     trace = []
+    latent_errors = []
     observations = env.get_observations()
     with torch.inference_mode():
         for _ in range(STEPS):
             observations, _, _, _ = env.step(policy(observations))
             trace.append((disk.root_link_pos_w[:, :2] - origins).cpu().clone())
+            if (
+                z_target is not None
+                and actor_mod is not None
+                and getattr(actor_mod, "last_latent", None) is not None
+            ):
+                err = torch.linalg.vector_norm(actor_mod.last_latent - z_target, dim=-1)
+                latent_errors.append(err.cpu().clone())
     tracker = command.tracker
     endpoint_error = torch.linalg.vector_norm(
         disk.root_link_pos_w[:, :2] - command.points[:, -1], dim=-1
@@ -71,9 +113,15 @@ def evaluate_family(args, tool, params):
         "completion": (tracker.next_checkpoint.float() / tracker.num_checkpoints).cpu().tolist(),
         "endpoint_error_m": endpoint_error.cpu().tolist(),
     }
+    if latent_errors:
+        lat_arr = torch.stack(latent_errors).numpy()
+        result["mean_initial_latent_error"] = float(lat_arr[0].mean())
+        result["mean_final_latent_error"] = float(lat_arr[-1].mean())
+    else:
+        lat_arr = None
     paths = (command.points - origins[:, None, :]).cpu().numpy()
     env.close()
-    return result, torch.stack(trace).numpy(), paths
+    return result, torch.stack(trace).numpy(), paths, lat_arr
 
 
 def main():
@@ -130,9 +178,12 @@ def main():
         "families": {},
     }
     for family in FAMILIES:
-        result, trace, paths = evaluate_family(args, tool, scenarios["families"][family])
+        result, trace, paths, lat_arr = evaluate_family(args, tool, scenarios["families"][family])
         report["families"][family] = result
-        np.savez(args.out / f"{family}_traces.npz", trace=trace, path=paths)
+        npz_payload = {"trace": trace, "path": paths}
+        if lat_arr is not None:
+            npz_payload["latent_error"] = lat_arr
+        np.savez(args.out / f"{family}_traces.npz", **npz_payload)
         cross_track = np.array(result["max_cross_track_m"])
         print(
             f"{family}: success {np.mean(result['success']):.1%}, "
