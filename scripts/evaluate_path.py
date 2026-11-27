@@ -17,7 +17,7 @@ from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
 from effector_geometry.model import Tool
 from effector_geometry.paths import FAMILIES, load_scenarios
-from effector_geometry.policies import POLICIES, runner_cfg
+from effector_geometry.policies import POLICIES, geometry_mode_for_policy, runner_cfg
 from effector_geometry.pushing_task import pushing_cfg
 
 STEPS = 500
@@ -31,7 +31,7 @@ def evaluate_family(args, tool, params):
         tool=tool,
         task="path",
         scenarios=params,
-        geometry_obs=args.geometry_obs,
+        geometry_obs=geometry_mode_for_policy(args.policy, args.geometry_obs),
         mesh_tools=args.mesh_parts,
     )
     cfg.seed = args.seed
@@ -107,6 +107,10 @@ def main():
     args = parser.parse_args()
     if args.clip_actions <= 0:
         parser.error("--clip-actions must be positive")
+    try:
+        geometry_mode_for_policy(args.policy, args.geometry_obs)
+    except ValueError as error:
+        parser.error(str(error))
     if args.out.exists():
         parser.error(f"Refusing to overwrite results: {args.out}")
 

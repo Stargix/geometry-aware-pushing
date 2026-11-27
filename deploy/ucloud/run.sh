@@ -179,6 +179,7 @@ case "$stage" in
             geometry=()
             case "$run" in *_geo_*) geometry=(--geometry-obs) ;; esac
             case "$run" in *_lstm_*) geometry+=(--policy lstm) ;; esac
+            case "$run" in *_pointnet_*) geometry+=(--policy pointnet) ;; esac
             case "$run" in
                 *_tools[0-9]*_*)
                     for tool in $EVAL_TOOLS; do

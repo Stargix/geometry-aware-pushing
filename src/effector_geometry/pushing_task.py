@@ -26,9 +26,10 @@ from mjlab.tasks.velocity import mdp
 from mjlab.terrains import TerrainEntityCfg
 from mjlab.utils.lab_api.math import quat_apply
 
-from . import generate
+from . import generate  # noqa: F401
 from .contact_starts import choose_contact_starts, choose_tool_starts, load_contact_starts
 from .geometry import sample_surface
+from .geometry_encoder import GEOMETRY_OBS_MODES, tool_point_cloud_features
 from .mjlab_scene import (
     disk_spec,
     mesh_parts,
@@ -47,6 +48,7 @@ from .paths import (
     project,
     sample_paths,
 )
+from .protocol import protocol_tool
 
 DISK_HEIGHT = 0.015
 
@@ -580,7 +582,7 @@ def pushing_cfg(
     contact_starts=None,
     contact_start_probability: float = 0.5,
     tools: list[Tool] | None = None,
-    geometry_obs: bool = False,
+    geometry_obs: bool | str = False,
     mesh_tools: bool = False,
     nan_reset: bool = False,
 ):
@@ -627,9 +629,11 @@ def pushing_cfg(
         raise ValueError(f"Unknown path reward {path_reward!r}; expected {PATH_REWARDS}")
     if path_reward != "base" and task != "path":
         raise ValueError("path_reward applies to the path task only")
+    if geometry_obs not in GEOMETRY_OBS_MODES:
+        raise ValueError(f"Unknown geometry_obs {geometry_obs!r}; expected {GEOMETRY_OBS_MODES}")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     if tools is None:
-        tools = [tool if tool is not None else generate(tool_seed)]
+        tools = [tool if tool is not None else protocol_tool(tool_seed)]
     multi = len(tools) > 1
     if multi and task != "path":
         raise ValueError("Several tools apply to the path task only")
@@ -671,7 +675,7 @@ def pushing_cfg(
         "disk_velocity": ObservationTermCfg(func=disk_velocity),
         "previous_action": ObservationTermCfg(func=mdp.last_action),
     }
-    if geometry_obs:
+    if geometry_obs is True or geometry_obs == "xyz":
         shape = []
         for t in tools:
             sampled = sample_surface(t, count=64, seed=t.seed)[0]
@@ -723,6 +727,13 @@ def pushing_cfg(
             "stable_finish": RewardTermCfg(func=path_stable_finish, weight=2.0),
             "action_rate": action_rate,
         }
+    if geometry_obs == "pointnet":
+        # Append (128 x 6) [x, y, z, nx, ny, nz] last so PointNetModel slices the
+        # trailing 768 entries after all state terms (including path_lookahead).
+        clouds = [tool_point_cloud_features(t).tolist() for t in tools]
+        observations["tool_geometry"] = ObservationTermCfg(
+            func=tool_geometry, params={"points": clouds if multi else clouds[0]}
+        )
     terminations = {"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)}
     if nan_reset:
         terminations["physics_nan"] = TerminationTermCfg(func=mdp.nan_detection)

@@ -33,11 +33,13 @@ def close(a, b, rel=REL_TOL, abs_=ABS_TOL):
 
 def rotation(quat):
     w, x, y, z = np.asarray(quat, dtype=float)
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
-    ])
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+        ]
+    )
 
 
 def geom_signature(types, rbound, aabb, vertnum, pos, quat):
@@ -55,15 +57,23 @@ def geom_signature(types, rbound, aabb, vertnum, pos, quat):
         r = rotation(quat[i])
         centre = np.asarray(pos[i], dtype=float) + r @ box[0]
         half = np.abs(r) @ box[1]
-        rows.append((int(types[i]), round(float(rbound[i]), 6), int(vertnum[i]),
-                     *np.round(centre, 6), *np.round(half, 6)))
+        rows.append(
+            (
+                int(types[i]),
+                round(float(rbound[i]), 6),
+                int(vertnum[i]),
+                *np.round(centre, 6),
+                *np.round(half, 6),
+            )
+        )
     return np.array(sorted(rows), dtype=float)
 
 
 def collision_geoms(model, body):
     """Geoms of ``body`` that take part in collisions."""
     return [
-        g for g in range(model.ngeom)
+        g
+        for g in range(model.ngeom)
         if model.geom_bodyid[g] == body and model.geom_contype[g] | model.geom_conaffinity[g]
     ]
 
@@ -78,9 +88,17 @@ def native_tool(panda_xml, tool):
     geoms = collision_geoms(m, body)
     vert = [int(m.mesh_vertnum[m.geom_dataid[g]]) if m.geom_dataid[g] >= 0 else 0 for g in geoms]
     return {
-        "mass": m.body_mass[body], "ipos": m.body_ipos[body], "inertia": m.body_inertia[body],
-        "geoms": geom_signature(m.geom_type[geoms], m.geom_rbound[geoms], m.geom_aabb[geoms],
-                                vert, m.geom_pos[geoms], m.geom_quat[geoms]),
+        "mass": m.body_mass[body],
+        "ipos": m.body_ipos[body],
+        "inertia": m.body_inertia[body],
+        "geoms": geom_signature(
+            m.geom_type[geoms],
+            m.geom_rbound[geoms],
+            m.geom_aabb[geoms],
+            vert,
+            m.geom_pos[geoms],
+            m.geom_quat[geoms],
+        ),
     }
 
 
@@ -95,16 +113,23 @@ def world_tool(env, world, body, geoms):
         return value[world][index] if per_world else value[index]
 
     dataid = field("geom_dataid", geoms)
-    active = [g for g, d in zip(geoms, dataid)
-              if not (mj.geom_type[g] == 7 and d < 0)]  # mesh slots unused in this world
+    active = [
+        g for g, d in zip(geoms, dataid) if not (mj.geom_type[g] == 7 and d < 0)
+    ]  # mesh slots unused in this world
     data = field("geom_dataid", active)
     vert = [int(mj.mesh_vertnum[d]) if d >= 0 else 0 for d in data]
     return {
-        "mass": field("body_mass", body), "ipos": field("body_ipos", body),
+        "mass": field("body_mass", body),
+        "ipos": field("body_ipos", body),
         "inertia": field("body_inertia", body),
-        "geoms": geom_signature(mj.geom_type[active], field("geom_rbound", active),
-                                field("geom_aabb", active), vert, field("geom_pos", active),
-                                field("geom_quat", active)),
+        "geoms": geom_signature(
+            mj.geom_type[active],
+            field("geom_rbound", active),
+            field("geom_aabb", active),
+            vert,
+            field("geom_pos", active),
+            field("geom_quat", active),
+        ),
     }
 
 
@@ -113,8 +138,12 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--panda-xml", type=Path, required=True)
-    parser.add_argument("--tool-seeds", type=int, nargs="+",
-                        help="Generator seeds (default: the protocol's 24 tools)")
+    parser.add_argument(
+        "--tool-seeds",
+        type=int,
+        nargs="+",
+        help="Generator seeds (default: the protocol's 24 tools)",
+    )
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
 
@@ -122,13 +151,12 @@ def main():
     import torch  # noqa: F401  (import before mjlab)
     from mjlab.envs import ManagerBasedRlEnv
 
-    from effector_geometry import generate
     from effector_geometry.mjlab_scene import mesh_parts
-    from effector_geometry.protocol import HELD_OUT_TOOLS, TRAINING_TOOLS
+    from effector_geometry.protocol import HELD_OUT_TOOLS, TRAINING_TOOLS, protocol_tool
     from effector_geometry.pushing_task import pushing_cfg, tool_index
 
     seeds = args.tool_seeds or [*TRAINING_TOOLS, *HELD_OUT_TOOLS]
-    tools = [generate(s) for s in seeds]
+    tools = [protocol_tool(s) for s in seeds]
     cfg = pushing_cfg(args.panda_xml, num_envs=len(tools), task="path", tools=tools)
     env = ManagerBasedRlEnv(cfg, device=args.device)
     env.reset()
@@ -153,9 +181,11 @@ def main():
         failures += not ok
         mark = {k: "ok" if v else "DIFF" for k, v in checks.items()}
         counts = f"{len(got['geoms']):3d}/{len(expected['geoms']):<3d}"
-        print(f"{world:5d} {seeds[index[world]]:4d} {got['mass'] * 1000:8.2f} "
-              f"{expected['mass'] * 1000:6.2f}  {mark['com']:4s} {mark['inertia']:8s} "
-              f"{counts}  {mark['geoms']}")
+        print(
+            f"{world:5d} {seeds[index[world]]:4d} {got['mass'] * 1000:8.2f} "
+            f"{expected['mass'] * 1000:6.2f}  {mark['com']:4s} {mark['inertia']:8s} "
+            f"{counts}  {mark['geoms']}"
+        )
     env.close()
     print(f"{env.num_envs - failures}/{env.num_envs} worlds match their tool's native compile")
     if failures:

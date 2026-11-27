@@ -1,9 +1,10 @@
 """Check saving, loading and choosing contact starts (no simulator needed)."""
 
 import pytest
-import torch
 
-from effector_geometry.contact_starts import (
+torch = pytest.importorskip("torch")
+
+from effector_geometry.contact_starts import (  # noqa: E402
     choose_contact_starts,
     choose_tool_starts,
     front_point,

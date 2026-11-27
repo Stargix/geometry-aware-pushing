@@ -37,6 +37,7 @@ from effector_geometry.mjcf import add_tool, as_xml
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.panda import PUSHING_START_JOINTS, panda_model
+from effector_geometry.protocol import protocol_tool
 
 DISK_RADIUS, DISK_HEIGHT = 0.03, 0.03
 FLOOR_MARGIN = 0.02
@@ -207,7 +208,7 @@ def main():
     args = parser.parse_args()
     if args.out is not None and args.out.exists():
         parser.error(f"Refusing to overwrite results: {args.out}")
-    tools = [generate(seed) for seed in args.tool_seeds] + [Tool.load(p) for p in args.designs]
+    tools = [protocol_tool(seed) for seed in args.tool_seeds] + [Tool.load(p) for p in args.designs]
     if args.mesh_parts:
         tools = [mesh_parts(tool) for tool in tools]
     if not tools:

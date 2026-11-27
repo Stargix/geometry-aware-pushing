@@ -5,11 +5,11 @@ import pytest
 
 from effector_geometry import GeneratorConfig, Tool, generate
 from effector_geometry.geometry import inside, matrix
-from effector_geometry.model import COMPOSED_SHAPES, SHAPES
+from effector_geometry.model import ALL_SHAPES, SHAPES, UNSEEN_SHAPES
 from effector_geometry.validation import validate
 
 
-@pytest.mark.parametrize("shape", COMPOSED_SHAPES)
+@pytest.mark.parametrize("shape", ALL_SHAPES)
 @pytest.mark.parametrize("seed", [1, 7])
 def test_terminals_survive_native_compilation_and_connectivity(shape, seed):
     tool = generate(seed, GeneratorConfig(heads=(shape,)))
@@ -123,3 +123,29 @@ def test_varied_scoop_has_open_interior_in_mujoco(seed):
         for part in shell
     ]
     assert min(gaps) > 0
+
+
+@pytest.mark.parametrize("shape", UNSEEN_SHAPES)
+def test_unseen_families_have_disjoint_parts_and_open_concavity(shape):
+    from scipy.spatial import ConvexHull
+
+    from effector_geometry.geometry import sample_surface, world_mesh
+
+    tool = generate(5, GeneratorConfig(heads=(shape,)))
+    parts = [p for p in tool.parts if p.role == f"head:{shape}"]
+    assert len(parts) == 3
+    vertices = np.vstack([world_mesh(p).vertices for p in parts])
+    hull = ConvexHull(vertices)
+    rng = np.random.default_rng(17)
+    points = rng.uniform(vertices.min(0), vertices.max(0), (10000, 3))
+    in_hull = (points @ hull.equations[:, :3].T + hull.equations[:, 3] <= 0).all(1)
+    memberships = [inside(p, points) for p in parts]
+    # Pairwise disjoint strict interiors ensure no double-counted mass.
+    for i in range(len(parts)):
+        for j in range(i + 1, len(parts)):
+            assert not np.any(memberships[i] & memberships[j])
+    in_union = np.logical_or.reduce(memberships)
+    assert (in_hull & ~in_union).sum() > 100
+    pts, normals, _ = sample_surface(tool, 256, seed=101)
+    assert pts.shape == (256, 3)
+    assert normals.shape == (256, 3)

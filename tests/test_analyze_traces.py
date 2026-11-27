@@ -82,4 +82,5 @@ def test_checkpoint_measures_and_policy_labels(analysis, tmp_path):
     assert row["share_success"] == 0.5 and row["share_never_moved"] == 0.5
     assert row["share_stopped_short"] == 0.0
     assert analysis.policy_name({"policy": "mlp", "geometry_obs": True}) == "geometry"
+    assert analysis.policy_name({"policy": "pointnet", "geometry_obs": True}) == "pointnet"
     assert analysis.policy_name({"policy": "mlp"}) == "blind"

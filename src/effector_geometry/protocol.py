@@ -1,21 +1,35 @@
-"""Evaluation protocol for the multi-tool experiments (issue #2).
+"""Evaluation protocol for the multi-tool experiments (issues #2 and #5).
 
-Fixed before any multi-tool result exists; the README section "Evaluation
-protocol" gives the question and the reasoning. Change these values only by a new
-protocol version recorded in the README, never after looking at held-out results.
+Fixed before running comparisons; the README section "Evaluation protocol" gives
+the question and the reasoning. Change these values only by a new protocol version
+recorded in the README, never after looking at held-out results.
 
-Version 2 replaces the single aware-versus-blind comparison of version 1 (which
-the course feedback judged too predictable) by three policies that differ in how
-they can know the tool, and adds the go/no-go check for the object fallback.
+Version 2 replaced the single aware-versus-blind comparison of version 1 by three
+policies (blind, memory, and raw-point geometry). Version 3 adds:
+- ``pointnet``: a permutation-invariant PointNet geometry encoder over 128 mount-
+  frame surface points + unit normals, testing whether a dedicated shape encoder
+  reduces the memorization gap seen with the raw 64-point MLP;
+- ``UNSEEN_FAMILY_TOOLS`` (seeds 300-307): 8 out-of-distribution held-out tools
+  generated from ``UNSEEN_SHAPES`` (``hammer`` and ``hook``), testing true unseen-
+  family generalization alongside ``HELD_OUT_TOOLS`` (seeds 200-207).
 """
 
-PROTOCOL_VERSION = 2
+from .generator import generate
+from .model import UNSEEN_SHAPES, GeneratorConfig, Tool
 
-# Generator seeds (default ``GeneratorConfig``). Held-out tools are never used for
-# training, contact starts, tuning or checkpoint selection.
+PROTOCOL_VERSION = 3
+
+# Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
+# held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
+# Held-out tools are never used for training, contact starts, tuning or selection.
 TRAINING_TOOLS = tuple(range(100, 116))
 HELD_OUT_TOOLS = tuple(range(200, 208))
-TOOL_SETS = {"held-out tools": HELD_OUT_TOOLS, "training tools": TRAINING_TOOLS}
+UNSEEN_FAMILY_TOOLS = tuple(range(300, 308))
+TOOL_SETS = {
+    "held-out tools": HELD_OUT_TOOLS,
+    "unseen-family tools": UNSEEN_FAMILY_TOOLS,
+    "training tools": TRAINING_TOOLS,
+}
 
 # Held-out tools outside the training tools' range on any shape descriptor, named
 # before any result: 202 is longer (30 cm; training at most 25 cm), 204 has the
@@ -37,33 +51,43 @@ TRAINING_SEEDS = tuple(range(1, 11))
 TRAINING_ENVS = 16384
 TRAINING_ITERATIONS = 1000
 
-# The three policies: (train_pushing.py --policy, --geometry-obs). They share
-# everything else (reward, contact starts, environments, iterations, seeds).
+# Policy arms: (train_pushing.py --policy, --geometry-obs). They share everything
+# else (reward, contact starts, environments, iterations, seeds).
 POLICY_ARMS = {
     "blind": ("mlp", False),  # current observation only
     "memory": ("lstm", False),  # can infer the tool from the history of interaction
-    "geometry": ("mlp", True),  # is told the tool's shape (64 surface points)
+    "geometry": ("mlp", True),  # told 64 z-sorted surface points directly in the MLP
+    "pointnet": ("pointnet", True),  # told 128 surface points + normals via PointNet
 }
 
 # Planned comparisons on the primary metric, each with a 95 % bootstrap interval.
 COMPARISONS = (
-    ("geometry", "blind"),  # value of being told the shape
-    ("memory", "blind"),  # value of inferring it from interaction
-    ("geometry", "memory"),  # what interaction leaves to explicit geometry
+    ("geometry", "blind"),  # value of raw point coordinates
+    ("memory", "blind"),  # value of inferring shape from interaction
+    ("geometry", "memory"),  # raw point coordinates vs interaction
+    ("pointnet", "blind"),  # value of PointNet geometry encoding
+    ("pointnet", "geometry"),  # dedicated PointNet encoder vs raw point MLP
+    ("pointnet", "memory"),  # PointNet geometry encoding vs interaction
 )
 
 # Go/no-go check before the full study: blind and geometry, these seeds, on the
-# training tools. Go if either reaches this mean success (both path types) with at
-# most this many stalled seeds; otherwise one retry with twice the iterations,
-# then the fallback (one tool, varying objects).
+# training tools.
 GO_SEEDS = (1, 2, 3)
 GO_MIN_TRAINING_SUCCESS = 0.5
 GO_MAX_STALLED = 1
 
 
+def protocol_tool(seed: int) -> Tool:
+    """Build a protocol tool by seed, using ``UNSEEN_SHAPES`` for OOD seeds 300-307."""
+    if seed in UNSEEN_FAMILY_TOOLS:
+        return generate(seed, GeneratorConfig(heads=UNSEEN_SHAPES))
+    return generate(seed)
+
+
 def check_training_tools(seeds) -> None:
-    """Refuse held-out tools anywhere training data is made."""
-    leaked = sorted(set(seeds) & set(HELD_OUT_TOOLS))
+    """Refuse held-out or unseen-family tools anywhere training data is made."""
+    reserved = set(HELD_OUT_TOOLS) | set(UNSEEN_FAMILY_TOOLS)
+    leaked = sorted(set(seeds) & reserved)
     if leaked:
         raise ValueError(
             f"Tools {leaked} are held out for evaluation (protocol v{PROTOCOL_VERSION})"

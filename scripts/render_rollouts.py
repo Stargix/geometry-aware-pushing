@@ -34,7 +34,7 @@ from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from effector_geometry.paths import load_scenarios  # noqa: E402
-from effector_geometry.policies import runner_cfg
+from effector_geometry.policies import geometry_mode_for_policy, runner_cfg
 from effector_geometry.pushing_task import pushing_cfg
 
 STEPS = 500  # the evaluation horizon (10 s)
@@ -55,9 +55,12 @@ def add_sphere(scene, position, radius, rgba):
     if scene.ngeom >= scene.maxgeom:
         return
     mujoco.mjv_initGeom(
-        scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE,
-        np.array([radius, 0, 0]), np.asarray(position, dtype=float),
-        np.eye(3).ravel(), np.asarray(rgba, dtype=np.float32),
+        scene.geoms[scene.ngeom],
+        mujoco.mjtGeom.mjGEOM_SPHERE,
+        np.array([radius, 0, 0]),
+        np.asarray(position, dtype=float),
+        np.eye(3).ravel(),
+        np.asarray(rgba, dtype=np.float32),
     )
     scene.ngeom += 1
 
@@ -66,9 +69,16 @@ def rollout(args, label, checkpoint, params):
     """Run one episode and return its frames and outcome."""
     name = checkpoint.parent.name if checkpoint else ""
     geometry = "_geo_" in name
-    policy_kind = "lstm" if "_lstm_" in name else "mlp"
-    cfg = pushing_cfg(args.panda_xml, args.tool_seed, 1, task="path", scenarios=[params],
-                      geometry_obs=geometry, mesh_tools=True)
+    policy_kind = "pointnet" if "_pointnet_" in name else "lstm" if "_lstm_" in name else "mlp"
+    cfg = pushing_cfg(
+        args.panda_xml,
+        args.tool_seed,
+        1,
+        task="path",
+        scenarios=[params],
+        geometry_obs=geometry_mode_for_policy(policy_kind, geometry),
+        mesh_tools=True,
+    )
     cfg.seed = args.seed
     cfg.episode_length_s = 11.0  # longer than STEPS: no reset during the episode
     raw = ManagerBasedRlEnv(cfg, device=args.device)
@@ -99,14 +109,18 @@ def rollout(args, label, checkpoint, params):
     toward_base = (origin[:2] - centre) / max(np.linalg.norm(origin[:2] - centre), 1e-6)
     camera.lookat[:] = [*(centre + 0.08 * toward_base), origin[2] + 0.12]
     camera.distance, camera.azimuth, camera.elevation = (
-        args.distance, args.azimuth, args.elevation
+        args.distance,
+        args.azimuth,
+        args.elevation,
     )
     model.mat_reflectance[:] = 0.0  # no floor reflections: clearer images
 
     frames, trail = [], []
     observations = env.get_observations()
-    with mujoco.Renderer(model, width=args.width, height=args.height) as renderer, \
-            torch.inference_mode():
+    with (
+        mujoco.Renderer(model, width=args.width, height=args.height) as renderer,
+        torch.inference_mode(),
+    ):
         for step in range(args.steps):
             observations, _, _, _ = env.step(policy(observations))
             if step % 10 == 0:
@@ -157,8 +171,13 @@ def main():
     parser.add_argument("--family", choices=("straight", "curve"), default="curve")
     parser.add_argument("--case", type=int, default=0, help="Path index within the family")
     parser.add_argument("--tool-seed", type=int, required=True)
-    parser.add_argument("--run", action="append", required=True, metavar="LABEL=CHECKPOINT",
-                        help="A panel: label and checkpoint (or 'random'); repeat per policy")
+    parser.add_argument(
+        "--run",
+        action="append",
+        required=True,
+        metavar="LABEL=CHECKPOINT",
+        help="A panel: label and checkpoint (or 'random'); repeat per policy",
+    )
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--width", type=int, default=480)
@@ -166,8 +185,9 @@ def main():
     parser.add_argument("--distance", type=float, default=0.9)
     parser.add_argument("--azimuth", type=float, default=230.0)
     parser.add_argument("--elevation", type=float, default=-28.0)
-    parser.add_argument("--steps", type=int, default=STEPS,
-                        help="Control steps (shorter only for testing the view)")
+    parser.add_argument(
+        "--steps", type=int, default=STEPS, help="Control steps (shorter only for testing the view)"
+    )
     parser.add_argument("--gif", action="store_true", help="Also write a GIF (half size)")
     parser.add_argument("--out", type=Path, required=True, help="MP4 file")
     args = parser.parse_args()

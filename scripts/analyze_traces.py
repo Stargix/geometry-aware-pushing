@@ -44,7 +44,9 @@ FAMILIES = ("straight", "curve")
 
 
 def policy_name(report: dict) -> str:
-    """The protocol's policy label of an evaluation (blind, memory or geometry)."""
+    """The protocol's policy label of an evaluation (blind, memory, geometry or pointnet)."""
+    if report.get("policy") == "pointnet":
+        return "pointnet"
     if report.get("policy") == "lstm":
         return "memory+geometry" if report.get("geometry_obs") else "memory"
     return "geometry" if report.get("geometry_obs") else "blind"
