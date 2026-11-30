@@ -80,6 +80,48 @@ def test_multi_tool_task_gives_each_world_its_own_tool():
     env.close()
 
 
+def test_pointnet_cloud_is_redrawn_per_episode_and_shared_by_actor_and_critic():
+    pytest.importorskip("mjlab")
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+
+    from effector_geometry.geometry_encoder import (
+        AUGMENT_BANK_POINTS,
+        AUGMENT_NOISE_STD,
+        tool_point_cloud_features,
+    )
+    from effector_geometry.pushing_task import pushing_cfg
+
+    tools = [generate(seed) for seed in (15, 3)]
+    cfg = pushing_cfg(panda_xml(), num_envs=4, task="path", tools=tools,
+                      geometry_obs="pointnet", point_augmentation=True)
+    env = ManagerBasedRlEnv(cfg, device="cpu")
+    obs, _ = env.reset()
+    size = 128 * 6
+    assert torch.equal(obs["actor"][:, -size:], obs["critic"][:, -size:])
+    cloud = obs["actor"][:, -size:].reshape(4, 128, 6)
+    assert not torch.equal(cloud[0], cloud[1])  # same tool, different draws
+    for world, tool in zip((0, 2), tools):
+        # Multi-tool tasks sample the converted tools, as simulated (mesh_parts).
+        bank = tool_point_cloud_features(mesh_parts(tool), count=AUGMENT_BANK_POINTS)
+        bank = torch.as_tensor(bank)
+        # Each point is one of the world's own tool's surface samples plus the noise;
+        # its normal is that sample's normal, unchanged.
+        exact = "donot_use_mm_for_euclid_dist"
+        nearest = torch.cdist(cloud[world, :, 3:], bank[:, 3:], compute_mode=exact).amin(dim=1)
+        assert nearest.max() < 1e-6
+        offset = torch.cdist(cloud[world, :, :3], bank[:, :3], compute_mode=exact).amin(dim=1)
+        assert offset.max() < 6 * AUGMENT_NOISE_STD and offset.mean() > 0
+    # A reset of world 0 draws a new cloud for world 0 only.
+    env.observation_manager.reset(torch.tensor([0]))
+    after = env.observation_manager.compute()["actor"][:, -size:].reshape(4, 128, 6)
+    assert not torch.equal(after[0], cloud[0]) and torch.equal(after[1:], cloud[1:])
+    env.close()
+    with pytest.raises(ValueError):
+        pushing_cfg(panda_xml(), num_envs=2, task="path", geometry_obs=True,
+                    point_augmentation=True)
+
+
 def test_nan_reset_resets_a_diverged_world():
     pytest.importorskip("mjlab")
     import torch

@@ -29,7 +29,13 @@ from mjlab.utils.lab_api.math import quat_apply
 from . import generate  # noqa: F401
 from .contact_starts import choose_contact_starts, choose_tool_starts, load_contact_starts
 from .geometry import sample_surface
-from .geometry_encoder import GEOMETRY_OBS_MODES, tool_point_cloud_features
+from .geometry_encoder import (
+    AUGMENT_BANK_POINTS,
+    AUGMENT_NOISE_STD,
+    DEFAULT_NUM_POINTS,
+    GEOMETRY_OBS_MODES,
+    tool_point_cloud_features,
+)
 from .mjlab_scene import (
     disk_spec,
     mesh_parts,
@@ -158,6 +164,66 @@ def tool_points_local(env, points):
 def tool_geometry(env, points):
     """Observation: each world's tool surface points in the mount frame, flattened."""
     return tool_points_local(env, points).reshape(env.num_envs, -1)
+
+
+class AugmentedToolCloud:
+    """Observation: each world's tool point cloud, drawn anew at every reset (training).
+
+    With one fixed cloud per tool, 16 training tools give the policy only 16
+    distinct inputs, which it can use as tool labels instead of shapes. Here each
+    episode sees ``count`` points drawn without replacement from a larger surface
+    sample of its own tool (``bank``: mount-frame positions and unit normals, one
+    table per tool), with Gaussian noise of ``noise_std`` metres on the positions;
+    normals are kept. The cloud stays fixed within an episode. Actor and critic
+    get separate copies of this term (mjlab copies terms per group), so the first
+    instance draws and every instance reads that shared draw.
+    """
+
+    _CACHE_KEY = "augmented_tool_cloud"
+
+    def __init__(self, cfg, env):
+        self.env = env
+        self.count = int(cfg.params["count"])
+        self.noise_std = float(cfg.params["noise_std"])
+        cache = env.__dict__.setdefault("_effector_cache", {})
+        self.owner = self._CACHE_KEY not in cache
+        if self.owner:
+            bank = torch.as_tensor(cfg.params["bank"], device=env.device, dtype=torch.float32)
+            if bank.ndim == 2:
+                bank = bank.unsqueeze(0)
+            if self.count > bank.shape[1]:
+                raise ValueError(f"Cannot draw {self.count} of {bank.shape[1]} bank points")
+            cloud = torch.zeros(env.num_envs, self.count, bank.shape[-1], device=env.device)
+            cache[self._CACHE_KEY] = {"bank": bank, "cloud": cloud}
+        self.state = cache[self._CACHE_KEY]
+        if self.owner:
+            self._draw(torch.arange(env.num_envs, device=env.device))
+
+    def _draw(self, ids):
+        bank = self.state["bank"]
+        if bank.shape[0] > 1:
+            tools = tool_index(self.env)[ids]
+        else:
+            tools = torch.zeros(len(ids), dtype=torch.long, device=bank.device)
+        choice = torch.rand(len(ids), bank.shape[1], device=bank.device).argsort(dim=1)
+        cloud = bank[tools.unsqueeze(1), choice[:, : self.count]]  # (n, count, 6), a copy
+        cloud[..., :3] += self.noise_std * torch.randn_like(cloud[..., :3])
+        self.state["cloud"][ids] = cloud
+
+    def reset(self, env_ids=None):
+        if not self.owner:
+            return
+        if env_ids is None or isinstance(env_ids, slice):
+            ids = torch.arange(self.env.num_envs, device=self.env.device)
+        else:
+            ids = torch.as_tensor(env_ids, device=self.env.device, dtype=torch.long).reshape(-1)
+        if len(ids):
+            self._draw(ids)
+
+    def __call__(self, env, bank, count, noise_std):
+        del env, bank, count, noise_std  # used at construction
+        cloud = self.state["cloud"]
+        return cloud.reshape(cloud.shape[0], -1)
 
 
 def set_start_postures(env, env_ids, postures):
@@ -585,6 +651,7 @@ def pushing_cfg(
     geometry_obs: bool | str = False,
     mesh_tools: bool = False,
     nan_reset: bool = False,
+    point_augmentation: bool = False,
 ):
     """Build a fixed-disk pushing task with one tool, or several tools across worlds.
 
@@ -622,6 +689,10 @@ def pushing_cfg(
     NaN or Inf (mjlab ``nan_detection``; the reset rebuilds that world's data), so
     one diverging world among thousands does not stop training. Its rate is logged
     as ``Episode_Termination/physics_nan``.
+
+    ``point_augmentation`` (training, ``geometry_obs="pointnet"`` only) draws each
+    episode's point cloud anew (``AugmentedToolCloud``); without it every episode
+    of a tool sees the same canonical cloud, as evaluation does.
     """
     if task not in TASKS:
         raise ValueError(f"Unknown task {task!r}; expected one of {TASKS}")
@@ -631,6 +702,8 @@ def pushing_cfg(
         raise ValueError("path_reward applies to the path task only")
     if geometry_obs not in GEOMETRY_OBS_MODES:
         raise ValueError(f"Unknown geometry_obs {geometry_obs!r}; expected {GEOMETRY_OBS_MODES}")
+    if point_augmentation and geometry_obs != "pointnet":
+        raise ValueError('point_augmentation needs geometry_obs="pointnet"')
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     if tools is None:
         tools = [tool if tool is not None else protocol_tool(tool_seed)]
@@ -730,10 +803,23 @@ def pushing_cfg(
     if geometry_obs == "pointnet":
         # Append (128 x 6) [x, y, z, nx, ny, nz] last so PointNetModel slices the
         # trailing 768 entries after all state terms (including path_lookahead).
-        clouds = [tool_point_cloud_features(t).tolist() for t in tools]
-        observations["tool_geometry"] = ObservationTermCfg(
-            func=tool_geometry, params={"points": clouds if multi else clouds[0]}
-        )
+        if point_augmentation:
+            banks = [
+                tool_point_cloud_features(t, count=AUGMENT_BANK_POINTS).tolist() for t in tools
+            ]
+            observations["tool_geometry"] = ObservationTermCfg(
+                func=AugmentedToolCloud,
+                params={
+                    "bank": banks if multi else banks[0],
+                    "count": DEFAULT_NUM_POINTS,
+                    "noise_std": AUGMENT_NOISE_STD,
+                },
+            )
+        else:
+            clouds = [tool_point_cloud_features(t).tolist() for t in tools]
+            observations["tool_geometry"] = ObservationTermCfg(
+                func=tool_geometry, params={"points": clouds if multi else clouds[0]}
+            )
     terminations = {"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)}
     if nan_reset:
         terminations["physics_nan"] = TerminationTermCfg(func=mdp.nan_detection)

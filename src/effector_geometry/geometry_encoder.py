@@ -24,6 +24,11 @@ DEFAULT_NUM_POINTS = 128
 POINT_FEATURE_DIM = 6  # (x, y, z, nx, ny, nz) in tool_mount frame
 DEFAULT_LATENT_DIM = 64
 GEOMETRY_OBS_MODES = (False, True, "xyz", "pointnet")
+# Training augmentation of the PointNet input (``pushing_cfg(point_augmentation=True)``):
+# each episode draws DEFAULT_NUM_POINTS of AUGMENT_BANK_POINTS surface samples of its
+# tool and adds Gaussian noise of AUGMENT_NOISE_STD metres to the positions.
+AUGMENT_BANK_POINTS = 1024
+AUGMENT_NOISE_STD = 0.002
 
 
 def tool_point_cloud_features(

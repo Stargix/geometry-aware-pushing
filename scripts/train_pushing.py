@@ -137,6 +137,10 @@ def main():
         # A world whose physics diverges is reset instead of stopping the run with
         # NaN observations (seen once in 16 x 1024 multi-tool worlds, job 19).
         nan_reset=True,
+        # The PointNet policy trains on a new random cloud of its tool every episode,
+        # so it cannot use a fixed cloud as a tool label; evaluation uses the
+        # canonical cloud (pushing_cfg's default).
+        point_augmentation=geometry_obs == "pointnet",
     )
     agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"
