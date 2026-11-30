@@ -270,8 +270,9 @@ if torch is not None:
                     return obs
                 return torch.cat([obs[group] for group in self.obs_groups], dim=-1)
 
-            def reset(self, dones=None, hidden_states=None) -> None:
-                super().reset(dones=dones, hidden_states=hidden_states)
+            def reset(self, dones=None, hidden_state=None) -> None:
+                # RSL-RL 5's MLPModel.reset takes ``hidden_state`` (singular).
+                super().reset(dones=dones, hidden_state=hidden_state)
                 self.adapter.reset_state(dones)
 
             def detach_hidden(self) -> None:
@@ -342,8 +343,8 @@ if torch is not None:
                     return obs
                 return torch.cat([obs[group] for group in self.obs_groups], dim=-1)
 
-            def reset(self, dones=None, hidden_states=None) -> None:
-                del hidden_states
+            def reset(self, dones=None, hidden_state=None) -> None:
+                del hidden_state
                 self.adapter.reset_state(dones)
 
             def detach_hidden(self) -> None:

@@ -253,6 +253,8 @@ def main():
     payload = {
         "actor_state_dict": student_actor.state_dict(),
         "iter": args.iterations,
+        # MjlabOnPolicyRunner.load (evaluate_path.py, render_rollouts.py) reads "infos".
+        "infos": None,
         "teacher_checkpoint": str(args.teacher),
         "teacher_encoder_state_dict": teacher_actor.encoder.state_dict(),
         "rma_config": {
