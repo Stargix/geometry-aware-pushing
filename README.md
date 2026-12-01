@@ -479,6 +479,23 @@ their parts as convex meshes (`mesh_parts`), in training and evaluation alike.
 - `scripts/train_rma_student.py` (`--policy rma` or `--policy rma_tcn`, Phase-2 student; `run.sh rma`): freezes the PointNet teacher's state normalizer and action MLP and trains an adaptation module $\hat{z}_t = \phi(s_{\le t})$ (`rma`: 256-unit LSTM matching `memory`; `rma_tcn`: 50-step 1D-TCN as in Kumar et al., 2021) via supervised MSE $\|\hat{z}_t - z^*\|_2^2$ on student rollouts with **zero** geometry input at test time (`evaluate_path.py` and `analyze_traces.py` also log $\|\hat{z}_t - z^*\|_2$ at $t=0$, pre-contact, and post-contact);
 - `UNSEEN_FAMILY_TOOLS` (seeds `300-307`, `EVAL_TOOLS="300 301 302 303 304 305 306 307"` in `run.sh`): 8 out-of-distribution held-out tools generated from `UNSEEN_SHAPES` (`hammer` and `hook`), refused by `check_training_tools` and summarized separately as `on unseen-family tools`.
 
+**Ablation of the PointNet result.** `pointnet` and the `geometry` MLP differ in four
+ways at once: the encoder, 128 vs 64 points, the normals, and the per-episode
+resampling of the points in training. `ABLATION_ARMS` in `effector_geometry/protocol.py`
+adds three policies so that each of its four comparisons (`ABLATION_COMPARISONS`)
+changes one of them:
+
+- `geometry_aug` (`--geometry-obs --point-augmentation`, `POINT_AUGMENTATION=1` in
+  `run.sh`; run names get `aug_`): the geometry MLP trained on 64 of 1024 surface
+  samples drawn anew every episode, with the same noise, sorted by height; evaluated
+  like `geometry` on the fixed cloud.
+- `pointnet64_xyz` (`--policy pointnet64_xyz --geometry-obs`): the PointNet encoder on
+  64 positions without normals, the same input as `geometry_aug`.
+- `pointnet64` (`--policy pointnet64 --geometry-obs`): 64 positions with normals.
+
+All three train and evaluate exactly like the other arms (same seeds, tools,
+iterations and scenario set).
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

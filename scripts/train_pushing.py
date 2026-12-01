@@ -9,6 +9,7 @@ from pathlib import Path
 from mjlab.scripts.train import TrainConfig, launch_training
 from mjlab.tasks.registry import register_mjlab_task
 
+from effector_geometry.geometry_encoder import POINT_CLOUD_LAYOUTS
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.policies import POLICIES, geometry_mode_for_policy, runner_cfg
@@ -55,12 +56,19 @@ def main():
         choices=POLICIES,
         default="mlp",
         help="mlp: feed-forward; lstm: recurrent (infers tool from interaction); "
-        "pointnet: permutation-invariant PointNet encoder over 128 points + normals",
+        "pointnet: permutation-invariant PointNet encoder over 128 points + normals; "
+        "pointnet64, pointnet64_xyz: the same on 64 points with and without normals",
     )
     parser.add_argument(
         "--geometry-obs",
         action="store_true",
         help="Observe the tool's surface points (the geometry-aware policy)",
+    )
+    parser.add_argument(
+        "--point-augmentation",
+        action="store_true",
+        help="Draw the observed points anew every episode (with --geometry-obs; the "
+        "PointNet policies always do); run names get aug_",
     )
     parser.add_argument("--num-envs", type=int, default=128)
     parser.add_argument("--iterations", type=int, default=1000)
@@ -88,6 +96,8 @@ def main():
         geometry_obs = geometry_mode_for_policy(args.policy, args.geometry_obs)
     except ValueError as error:
         parser.error(str(error))
+    if args.point_augmentation and not args.geometry_obs:
+        parser.error("--point-augmentation needs --geometry-obs")
 
     if args.tool_seeds is not None:
         tools = [protocol_tool(seed) for seed in args.tool_seeds]
@@ -137,10 +147,11 @@ def main():
         # A world whose physics diverges is reset instead of stopping the run with
         # NaN observations (seen once in 16 x 1024 multi-tool worlds, job 19).
         nan_reset=True,
-        # The PointNet policy trains on a new random cloud of its tool every episode,
-        # so it cannot use a fixed cloud as a tool label; evaluation uses the
-        # canonical cloud (pushing_cfg's default).
-        point_augmentation=geometry_obs == "pointnet",
+        # The PointNet policies train on a new random cloud of their tool every
+        # episode, so they cannot use a fixed cloud as a tool label; evaluation uses
+        # the canonical cloud (pushing_cfg's default). --point-augmentation does the
+        # same for the geometry MLP.
+        point_augmentation=geometry_obs in POINT_CLOUD_LAYOUTS or args.point_augmentation,
     )
     agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"
@@ -157,6 +168,8 @@ def main():
         prefix += f"cs{args.contact_start_probability:g}_"
     if args.geometry_obs:
         prefix += "geo_"
+    if args.point_augmentation:
+        prefix += "aug_"
     if args.policy != "mlp":
         prefix += f"{args.policy}_"
     # A non-default entropy goes first; --resume expects "_<digest>_seed<N>" at the end.

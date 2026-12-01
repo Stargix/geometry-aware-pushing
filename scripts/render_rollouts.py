@@ -74,6 +74,10 @@ def rollout(args, label, checkpoint, params):
         if "_rma_tcn_" in name
         else "rma"
         if "_rma_" in name
+        else "pointnet64_xyz"
+        if "_pointnet64_xyz_" in name
+        else "pointnet64"
+        if "_pointnet64_" in name
         else "pointnet"
         if "_pointnet_" in name
         else "lstm"

@@ -52,6 +52,9 @@ TRAIN_TOOLS="${TRAIN_TOOLS:-}"
 EVAL_TOOLS="${EVAL_TOOLS:-200 201 202 203 204 205 206 207}"
 # 1: the policy observes the tool's surface points (geometry-aware policy).
 GEOMETRY_OBS="${GEOMETRY_OBS:-0}"
+# 1 (with GEOMETRY_OBS=1): draw the observed points anew every episode, as the
+# PointNet policies always do; run names get aug_.
+POINT_AUGMENTATION="${POINT_AUGMENTATION:-0}"
 # Policy network: mlp (current observation only) or lstm (recurrent: can use the
 # history of its motions and the disk's reactions); run names get lstm_.
 POLICY="${POLICY:-mlp}"
@@ -122,6 +125,7 @@ if [ -n "$TRAIN_TOOLS" ]; then
     tool_args=(--tool-seeds $TRAIN_TOOLS)
 fi
 [ "$GEOMETRY_OBS" = 1 ] && tool_args+=(--geometry-obs)
+[ "$POINT_AUGMENTATION" = 1 ] && tool_args+=(--point-augmentation)
 tool_args+=(--policy "$POLICY")
 start_args=()
 if [ -n "$CONTACT_STARTS" ]; then
@@ -189,13 +193,17 @@ case "$stage" in
             run="$(basename "$(dirname "$checkpoint")")"
             name="${run}_$(basename "$checkpoint" .pt)"
             # Multi-tool runs ("_tools<K>_" in the name) are evaluated tool by tool with
-            # mesh parts; "_geo_" runs observe the tool's geometry; "_lstm_", "_pointnet_",
+            # mesh parts; "_geo_" runs observe the tool's geometry (evaluated on the
+            # fixed cloud, also when trained with aug_); "_lstm_", "_pointnet_",
+            # "_pointnet64_", "_pointnet64_xyz_",
             # "_rma_tcn_" and "_rma_" select the policy network.
             geometry=()
             case "$run" in *_geo_*) geometry=(--geometry-obs) ;; esac
             case "$run" in
                 *_rma_tcn_*) geometry+=(--policy rma_tcn) ;;
                 *_rma_*) geometry+=(--policy rma) ;;
+                *_pointnet64_xyz_*) geometry+=(--policy pointnet64_xyz) ;;
+                *_pointnet64_*) geometry+=(--policy pointnet64) ;;
                 *_pointnet_*) geometry+=(--policy pointnet) ;;
                 *_lstm_*) geometry+=(--policy lstm) ;;
             esac

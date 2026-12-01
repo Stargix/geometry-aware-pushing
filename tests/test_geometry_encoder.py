@@ -135,3 +135,35 @@ def test_pointnet_model_slices_trailing_geometry_and_preserves_invariance():
             "actor",
             num_actions,
         )
+
+
+@pytest.mark.parametrize(
+    ("name", "mode"), [("PointNet64Model", "pointnet64"), ("PointNet64XYZModel", "pointnet64_xyz")]
+)
+def test_fixed_layout_models_read_their_cloud_and_load_their_checkpoints(name, mode):
+    torch = pytest.importorskip("torch")
+    import importlib
+
+    from effector_geometry import geometry_encoder
+    from effector_geometry.geometry_encoder import POINT_CLOUD_LAYOUTS
+    from effector_geometry.policies import POINTNET_POLICIES
+
+    module, attr = POINTNET_POLICIES[mode].split(":")
+    model_class = getattr(importlib.import_module(module), attr)
+    assert model_class is getattr(geometry_encoder, name)
+    points, channels = POINT_CLOUD_LAYOUTS[mode]
+    state_dim = 41
+    obs = {"actor": torch.zeros(2, state_dim + points * channels)}
+    model = model_class(obs, {"actor": ["actor"]}, "actor", 6, hidden_dims=(32,))
+    assert (model.num_points, model.point_dim, model.state_dim) == (points, channels, state_dim)
+    assert model.encoder.in_channels == channels
+    # A checkpoint of one layout loads into a new model of the same class.
+    again = model_class(obs, {"actor": ["actor"]}, "actor", 6, hidden_dims=(32,))
+    again.load_state_dict(model.state_dict())
+    cloud = torch.from_numpy(tool_point_cloud_features(generate(15), count=points)[:, :channels])
+    full = torch.cat((torch.randn(1, state_dim), cloud.reshape(1, -1)), dim=-1)
+    shuffled = torch.cat(
+        (full[:, :state_dim], cloud[torch.randperm(points)].reshape(1, -1)), dim=-1
+    )
+    with torch.no_grad():
+        assert torch.allclose(model.get_latent(shuffled), model.get_latent(full), atol=1e-5)

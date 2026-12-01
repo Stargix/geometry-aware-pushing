@@ -76,6 +76,25 @@ COMPARISONS = (
     ("rma", "rma_tcn"),  # unbounded LSTM memory vs finite 50-step TCN window
 )
 
+# Ablation of the v3 result "pointnet generalizes to unseen tools better than
+# geometry". The two differ in four ways: encoder, 128 vs 64 points, normals, and
+# per-episode point resampling in training. Arms: (--policy, --geometry-obs,
+# --point-augmentation); each comparison changes one of these. Fixed before the
+# ablation runs; same training, seeds and evaluation as POLICY_ARMS.
+ABLATION_ARMS = {
+    "geometry": ("mlp", True, False),
+    "geometry_aug": ("mlp", True, True),  # geometry MLP, points resampled per episode
+    "pointnet64_xyz": ("pointnet64_xyz", True, True),  # 64 positions, PointNet encoder
+    "pointnet64": ("pointnet64", True, True),  # 64 positions + normals
+    "pointnet": ("pointnet", True, True),  # 128 positions + normals (protocol v3)
+}
+ABLATION_COMPARISONS = (
+    ("geometry_aug", "geometry"),  # resampling the points in training
+    ("pointnet64_xyz", "geometry_aug"),  # PointNet encoder vs MLP on the same input
+    ("pointnet64", "pointnet64_xyz"),  # surface normals
+    ("pointnet", "pointnet64"),  # 128 vs 64 points
+)
+
 # Go/no-go check before the full study: blind and geometry, these seeds, on the
 # training tools.
 GO_SEEDS = (1, 2, 3)

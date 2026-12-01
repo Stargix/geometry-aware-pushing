@@ -117,9 +117,46 @@ def test_pointnet_cloud_is_redrawn_per_episode_and_shared_by_actor_and_critic():
     after = env.observation_manager.compute()["actor"][:, -size:].reshape(4, 128, 6)
     assert not torch.equal(after[0], cloud[0]) and torch.equal(after[1:], cloud[1:])
     env.close()
-    with pytest.raises(ValueError):
-        pushing_cfg(panda_xml(), num_envs=2, task="path", geometry_obs=True,
+    with pytest.raises(ValueError):  # nothing to resample without a geometry observation
+        pushing_cfg(panda_xml(), num_envs=2, task="path", geometry_obs=False,
                     point_augmentation=True)
+
+
+@pytest.mark.parametrize("mode", ["pointnet64", "pointnet64_xyz", True])
+def test_ablation_clouds_have_their_layout_in_training_and_evaluation(mode):
+    pytest.importorskip("mjlab")
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+
+    from effector_geometry.geometry_encoder import POINT_CLOUD_LAYOUTS
+    from effector_geometry.pushing_task import pushing_cfg
+
+    points, channels = POINT_CLOUD_LAYOUTS.get(mode, (64, 3))
+    size = points * channels
+    # PointNet clouds are the trailing block; the geometry MLP's points come
+    # before the 8 path-lookahead entries.
+    end = None if mode in POINT_CLOUD_LAYOUTS else -8
+    tools = [generate(seed) for seed in (15, 3)]
+    clouds = {}
+    for augment in (True, False):
+        cfg = pushing_cfg(panda_xml(), num_envs=4, task="path", tools=tools,
+                          geometry_obs=mode, point_augmentation=augment)
+        env = ManagerBasedRlEnv(cfg, device="cpu")
+        obs, _ = env.reset()
+        assert obs["actor"].shape[1] == 44 + size  # blind path observation + cloud
+        start = -size + (end or 0)
+        clouds[augment] = obs["actor"][:, start:end].reshape(4, points, channels)
+        env.close()
+    trained, fixed = clouds[True], clouds[False]
+    assert torch.equal(fixed[0], fixed[1])  # one canonical cloud per tool
+    assert not torch.equal(fixed[0], fixed[2])
+    assert not torch.equal(trained[0], trained[1])  # a new draw per episode
+    if channels == 6:
+        assert torch.allclose(trained[..., 3:].norm(dim=-1), torch.ones(4, points), atol=1e-5)
+    if mode is True:
+        # The geometry MLP sees its points sorted by height, resampled or not.
+        for cloud in (trained, fixed):
+            assert (cloud[..., 2].diff(dim=1) >= 0).all()
 
 
 def test_nan_reset_resets_a_diverged_world():
