@@ -496,6 +496,25 @@ changes one of them:
 All three train and evaluate exactly like the other arms (same seeds, tools,
 iterations and scenario set).
 
+**Follow-up: memory with the shape, and RMA from the better teacher.**
+`pointnet64_xyz` and `memory` generalize about equally well but fail on different
+tools (see the results below). `FOLLOW_UP_ARMS` in `effector_geometry/protocol.py`
+adds three policies, fixed before their runs, with the comparisons
+`FOLLOW_UP_COMPARISONS`:
+
+- `memory_pointnet` (`--policy lstm_pointnet64_xyz --geometry-obs`;
+  `PointNetLSTMModel`): `memory`'s LSTM (256 units, one layer) reading the state
+  and the `pointnet64_xyz` shape embedding each step, so it is told the shape
+  and can infer from the interaction what the shape does not reveal. Like the
+  other PointNet policies it trains on resampled clouds; the encoder is trained
+  end to end through the LSTM.
+- `rma_xyz` and `rma_tcn_xyz` (`run.sh rma` with `pointnet64_xyz` teachers,
+  `RMA_POLICY=rma` or `rma_tcn`): the protocol v3 students, distilled from the
+  better teacher. `train_rma_student.py` reads the teacher's policy from its run
+  name (`--teacher-policy` overrides it), and its students' run names carry it
+  (`_rma_pointnet64_xyz_`). As in protocol v3, each student takes its teacher's
+  seed.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

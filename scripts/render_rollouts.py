@@ -3,7 +3,7 @@
 Each ``--run LABEL=CHECKPOINT`` drives the Panda along the same frozen path
 (``--scenarios``, ``--family``, ``--case``) with the same tool, evaluated as
 evaluate_path.py does (``--mesh-parts`` tool, the checkpoint's policy network and
-geometry observation taken from its run name: ``_lstm_``, ``_geo_``). Without a
+geometry observation taken from its run name: ``policy_from_run_name``, ``_geo_``). Without a
 checkpoint (``LABEL=random``) the run uses random actions, to test the rendering.
 
 Every second step (25 frames per second, real time) world 0 is copied into a
@@ -34,7 +34,11 @@ from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from effector_geometry.paths import load_scenarios  # noqa: E402
-from effector_geometry.policies import geometry_mode_for_policy, runner_cfg
+from effector_geometry.policies import (  # noqa: E402
+    geometry_mode_for_policy,
+    policy_from_run_name,
+    runner_cfg,
+)
 from effector_geometry.pushing_task import pushing_cfg
 
 STEPS = 500  # the evaluation horizon (10 s)
@@ -69,21 +73,7 @@ def rollout(args, label, checkpoint, params):
     """Run one episode and return its frames and outcome."""
     name = checkpoint.parent.name if checkpoint else ""
     geometry = "_geo_" in name
-    policy_kind = (
-        "rma_tcn"
-        if "_rma_tcn_" in name
-        else "rma"
-        if "_rma_" in name
-        else "pointnet64_xyz"
-        if "_pointnet64_xyz_" in name
-        else "pointnet64"
-        if "_pointnet64_" in name
-        else "pointnet"
-        if "_pointnet_" in name
-        else "lstm"
-        if "_lstm_" in name
-        else "mlp"
-    )
+    policy_kind = policy_from_run_name(name)
     cfg = pushing_cfg(
         args.panda_xml,
         args.tool_seed,

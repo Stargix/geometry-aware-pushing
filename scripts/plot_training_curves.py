@@ -22,6 +22,8 @@ RISING = 0.03  # gain over the last 200 iterations that counts as still rising
 
 
 def policy_of(run: str) -> str:
+    if "_lstm_pointnet64_xyz_" in run:
+        return "memory_pointnet"
     if "_lstm_" in run:
         return "memory+geometry" if "_geo_" in run else "memory"
     return "geometry" if "_geo_" in run else "blind"

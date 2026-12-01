@@ -1,8 +1,11 @@
 """Train an RMA Phase-2 student policy by distilling a frozen PointNet teacher.
 
-Phase 1 trains a privileged ``pointnet`` teacher (``train_pushing.py --policy
-pointnet --geometry-obs``) whose ``PointNetEncoder`` maps the tool's ``128 x 6``
-point cloud + normals to a ``64``-D shape embedding ``z*`` before the actor MLP.
+Phase 1 trains a privileged PointNet teacher (``train_pushing.py --policy
+pointnet --geometry-obs``, or any of ``RMA_TEACHERS`` such as ``pointnet64_xyz``)
+whose ``PointNetEncoder`` maps the tool's point cloud to a ``64``-D shape
+embedding ``z*`` before the actor MLP. The teacher's policy is read from its run
+name (``--teacher-policy`` overrides it); students of a teacher other than
+``pointnet`` carry its name in their run name (``rma_pointnet64_xyz_``).
 
 Phase 2 freezes the teacher's state normalizer and action MLP and trains only a
 history adaptation module ``z_hat_t = phi(s_{<=t})`` (``--policy rma`` for a
@@ -28,7 +31,13 @@ from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
-from effector_geometry.policies import RMA_POLICIES, runner_cfg
+from effector_geometry.policies import (
+    RMA_POLICIES,
+    RMA_TEACHERS,
+    geometry_mode_for_policy,
+    policy_from_run_name,
+    runner_cfg,
+)
 from effector_geometry.protocol import check_training_tools, protocol_tool
 from effector_geometry.pushing_task import PATH_REWARDS, TASKS, pushing_cfg
 from effector_geometry.rma import RMALSTMModel, RMATCNModel, copy_and_freeze_teacher_base
@@ -56,7 +65,13 @@ def main():
         "--teacher",
         type=Path,
         required=True,
-        help="Phase-1 PointNet teacher checkpoint (trained with --policy pointnet --geometry-obs)",
+        help="Phase-1 PointNet teacher checkpoint (trained with --geometry-obs and a "
+        "feed-forward PointNet --policy)",
+    )
+    parser.add_argument(
+        "--teacher-policy",
+        choices=RMA_TEACHERS,
+        help="The teacher's --policy (default: read from its run name)",
     )
     parser.add_argument(
         "--policy",
@@ -99,6 +114,12 @@ def main():
 
     if not args.teacher.is_file():
         parser.error(f"Teacher checkpoint does not exist: {args.teacher}")
+    teacher_policy = args.teacher_policy or policy_from_run_name(args.teacher.parent.name)
+    if teacher_policy not in RMA_TEACHERS:
+        parser.error(
+            f"The teacher's run name gives --policy {teacher_policy}; an RMA teacher is one of "
+            f"{', '.join(RMA_TEACHERS)} (set --teacher-policy if the run name is not standard)"
+        )
     if args.iterations <= 0 or args.bptt_horizon <= 0 or args.lr <= 0:
         parser.error("--iterations, --bptt-horizon, and --lr must be positive")
     if args.path_reward != "base" and args.task != "path":
@@ -135,7 +156,7 @@ def main():
             parser.error("Give one --contact-starts file for one tool")
         contact_starts = contact_starts[0]
 
-    # Build the environment with trailing 128 x 6 point clouds so the frozen
+    # Build the environment with the teacher's trailing point cloud so the frozen
     # teacher encoder can compute target z* while the student sees only state_obs.
     env_cfg = pushing_cfg(
         args.panda_xml,
@@ -147,12 +168,12 @@ def main():
         contact_starts=contact_starts,
         contact_start_probability=args.contact_start_probability,
         tools=tools if multi else None,
-        geometry_obs="pointnet",
+        geometry_obs=geometry_mode_for_policy(teacher_policy, True),
         nan_reset=True,
     )
     env_cfg.seed = args.seed
     raw_env = ManagerBasedRlEnv(env_cfg, device=args.device)
-    teacher_agent = runner_cfg("pointnet")
+    teacher_agent = runner_cfg(teacher_policy)
     vec_env = RslRlVecEnvWrapper(raw_env, clip_actions=teacher_agent.clip_actions)
 
     teacher_runner = MjlabOnPolicyRunner(vec_env, asdict(teacher_agent), device=args.device)
@@ -187,6 +208,8 @@ def main():
     if args.contact_starts:
         prefix += f"cs{args.contact_start_probability:g}_"
     prefix += f"{args.policy}_"
+    if teacher_policy != "pointnet":  # the protocol v3 students keep their names
+        prefix += f"{teacher_policy}_"
     run_base = f"{prefix}{tool_label}_{digest[:12]}_seed{args.seed}"
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     run_dir = args.log_root / "panda_pushing" / f"{stamp}_{run_base}"
@@ -259,6 +282,7 @@ def main():
         "teacher_encoder_state_dict": teacher_actor.encoder.state_dict(),
         "rma_config": {
             "policy": args.policy,
+            "teacher_policy": teacher_policy,
             "lr": args.lr,
             "bptt_horizon": args.bptt_horizon,
             "dagger_warmup": args.dagger_warmup,

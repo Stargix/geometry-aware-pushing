@@ -48,16 +48,22 @@ def policy_name(report: dict) -> str:
 
     The PointNet ablations keep their policy name (pointnet64, pointnet64_xyz). A
     geometry MLP trained on resampled points ("_geo_aug_" in its checkpoint's run
-    name) is "geometry_aug"; it is evaluated like the geometry MLP.
+    name) is "geometry_aug"; it is evaluated like the geometry MLP. The memory LSTM
+    with the pointnet64_xyz encoder is "memory_pointnet", and RMA students of a
+    pointnet64_xyz teacher are "rma_xyz" and "rma_tcn_xyz".
     """
-    if report.get("policy") in ("rma", "rma_tcn") or str(report.get("policy")).startswith(
-        "pointnet"
-    ):
-        return str(report["policy"])
-    if report.get("policy") == "lstm":
+    policy = str(report.get("policy"))
+    checkpoint = str(report.get("checkpoint", ""))
+    if policy in ("rma", "rma_tcn"):
+        return f"{policy}_xyz" if "_pointnet64_xyz_" in checkpoint else policy
+    if policy == "lstm_pointnet64_xyz":
+        return "memory_pointnet"
+    if policy.startswith("pointnet"):
+        return policy
+    if policy == "lstm":
         return "memory+geometry" if report.get("geometry_obs") else "memory"
     if report.get("geometry_obs"):
-        return "geometry_aug" if "_geo_aug_" in str(report.get("checkpoint", "")) else "geometry"
+        return "geometry_aug" if "_geo_aug_" in checkpoint else "geometry"
     return "blind"
 
 

@@ -167,3 +167,61 @@ def test_fixed_layout_models_read_their_cloud_and_load_their_checkpoints(name, m
     )
     with torch.no_grad():
         assert torch.allclose(model.get_latent(shuffled), model.get_latent(full), atol=1e-5)
+
+
+def test_pointnet_lstm_model_reads_state_and_shape_through_memory_lstm():
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("rsl_rl")
+    from effector_geometry.geometry_encoder import POINT_CLOUD_LAYOUTS, PointNetLSTMModel
+
+    torch.manual_seed(0)
+    points, channels = POINT_CLOUD_LAYOUTS["pointnet64_xyz"]
+    state_dim, envs, steps = 41, 3, 5
+    obs = {"actor": torch.zeros(envs, state_dim + points * channels)}
+    model = PointNetLSTMModel(
+        obs, {"actor": ["actor"]}, "actor", 6, hidden_dims=(32,), obs_normalization=True
+    )
+    assert (model.state_dim, model.encoder.in_channels) == (state_dim, channels)
+    # memory's LSTM, reading the state and the 64-D shape embedding.
+    assert model.rnn.rnn.input_size == state_dim + DEFAULT_LATENT_DIM
+    assert model.rnn.rnn.hidden_size == 256 and model.is_recurrent
+    assert model.obs_normalizer.mean.shape[-1] == state_dim  # the state only
+
+    cloud = torch.from_numpy(tool_point_cloud_features(generate(15), count=points)[:, :channels])
+    states = torch.randn(steps, envs, state_dim)
+    sequence = torch.cat((states, cloud.reshape(1, 1, -1).expand(steps, envs, -1)), dim=-1)
+    shuffled = torch.cat(
+        (states, cloud[torch.randperm(points)].reshape(1, 1, -1).expand(steps, envs, -1)), dim=-1
+    )
+    with torch.no_grad():
+        # Rollout: one step at a time, the hidden state kept inside the model.
+        model.reset()
+        stepped = torch.stack([model.get_latent({"actor": sequence[t]}) for t in range(steps)])
+        model.reset()
+        stepped_shuffled = torch.stack(
+            [model.get_latent({"actor": shuffled[t]}) for t in range(steps)]
+        )
+        # PPO update: the whole (time, env) sequence with masks and the start hidden state.
+        zeros = torch.zeros(1, envs, 256)
+        batched = model.get_latent(
+            {"actor": sequence},
+            masks=torch.ones(steps, envs, dtype=torch.bool),
+            hidden_state=(zeros, zeros.clone()),
+        )
+    assert stepped.shape == (steps, envs, 256)
+    assert torch.allclose(stepped, stepped_shuffled, atol=1e-5)  # point order does not matter
+    assert torch.allclose(stepped, batched, atol=1e-5)  # rollout and update agree
+    assert not torch.allclose(stepped[0], stepped[-1])  # the history changes the latent
+
+    # A finished episode resets only its own environment's memory.
+    with torch.no_grad():
+        model.reset()
+        for t in range(steps):
+            model.get_latent({"actor": sequence[t]})
+        model.reset(dones=torch.tensor([1, 0, 0]))
+        hidden, cell = model.get_hidden_state()
+        assert hidden[:, 0].abs().sum() == 0 and cell[:, 0].abs().sum() == 0
+        assert hidden[:, 1:].abs().sum() > 0
+
+    with pytest.raises(ValueError, match="PointNetLSTMModel"):
+        PointNetLSTMModel({"actor": torch.zeros(1, state_dim)}, {"actor": ["actor"]}, "actor", 6)

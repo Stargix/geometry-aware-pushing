@@ -30,14 +30,20 @@ OUTCOME_COLOURS = {"success": "#2ca02c", "failure": "#d62728"}
 
 
 def policy_name(report):
-    # The protocol v3 policies are labelled by their own names so they are never
-    # counted as the geometry MLP.
-    if report.get("policy") not in (None, "mlp", "lstm"):
-        return str(report["policy"])
-    if report.get("policy") == "lstm":
+    # The protocol v3 and later policies are labelled as in analyze_traces.py, so
+    # they are never counted as the geometry MLP or the v3 RMA students.
+    policy = str(report.get("policy"))
+    checkpoint = str(report.get("checkpoint", ""))
+    if policy in ("rma", "rma_tcn"):
+        return f"{policy}_xyz" if "_pointnet64_xyz_" in checkpoint else policy
+    if policy == "lstm_pointnet64_xyz":
+        return "memory_pointnet"
+    if policy not in ("None", "mlp", "lstm"):
+        return policy
+    if policy == "lstm":
         return "memory+geometry" if report.get("geometry_obs") else "memory"
     if report.get("geometry_obs"):
-        return "geometry_aug" if "_geo_aug_" in str(report.get("checkpoint", "")) else "geometry"
+        return "geometry_aug" if "_geo_aug_" in checkpoint else "geometry"
     return "blind"
 
 

@@ -324,3 +324,102 @@ if torch is not None:
 
     PointNet64Model = _fixed_layout_model("PointNet64Model", "pointnet64")
     PointNet64XYZModel = _fixed_layout_model("PointNet64XYZModel", "pointnet64_xyz")
+
+    try:
+        from rsl_rl.models import RNNModel as _RslRNNModel
+        from rsl_rl.modules import RNN as _RslRNN
+    except ImportError:  # pragma: no cover
+        _RslRNNModel = None
+
+    if _RslRNNModel is not None:
+
+        class PointNetLSTMModel(_RslRNNModel):  # type: ignore[misc]
+            """The ``memory`` LSTM with the ``pointnet64_xyz`` cloud and encoder in front.
+
+            Each step, the trailing ``64 x 3`` cloud is encoded by a ``PointNetEncoder``
+            into a ``64``-D shape embedding and concatenated with the (normalized) state;
+            the LSTM (256 units, one layer, as ``memory``) reads this and the MLP head
+            reads the LSTM output. The policy is thus told the shape and can still
+            infer from the interaction what the shape does not reveal. The encoder is
+            trained end to end through the LSTM.
+            """
+
+            def __init__(
+                self,
+                obs,
+                obs_groups: dict[str, list[str]],
+                obs_set: str,
+                output_dim: int,
+                hidden_dims: tuple[int, ...] | list[int] = (256, 256, 256),
+                activation: str = "elu",
+                obs_normalization: bool = False,
+                distribution_cfg: dict | None = None,
+                rnn_type: str = "lstm",
+                rnn_hidden_dim: int = 256,
+                rnn_num_layers: int = 1,
+                num_points: int = POINT_CLOUD_LAYOUTS["pointnet64_xyz"][0],
+                point_dim: int = POINT_CLOUD_LAYOUTS["pointnet64_xyz"][1],
+                point_mlp_dims: tuple[int, ...] = (64, 128),
+                geom_latent_dim: int = DEFAULT_LATENT_DIM,
+                **kwargs,
+            ):
+                del kwargs
+                self.num_points = int(num_points)
+                self.point_dim = int(point_dim)
+                self.geom_flat_dim = self.num_points * self.point_dim
+                self.geom_latent_dim = int(geom_latent_dim)
+                super().__init__(
+                    obs,
+                    obs_groups,
+                    obs_set,
+                    output_dim,
+                    hidden_dims=list(hidden_dims),
+                    activation=activation,
+                    obs_normalization=obs_normalization,
+                    distribution_cfg=distribution_cfg,
+                    rnn_type=rnn_type,
+                    rnn_hidden_dim=rnn_hidden_dim,
+                    rnn_num_layers=rnn_num_layers,
+                )
+                self.state_dim = self.obs_dim - self.geom_flat_dim
+                if self.state_dim <= 0:
+                    raise ValueError(
+                        f"PointNetLSTMModel requires obs_dim > {self.geom_flat_dim} "
+                        f"(enable --geometry-obs); got {self.obs_dim}"
+                    )
+                if obs_normalization and not isinstance(self.obs_normalizer, nn.Identity):
+                    self.obs_normalizer = type(self.obs_normalizer)(self.state_dim)
+                self.encoder = PointNetEncoder(
+                    in_channels=self.point_dim,
+                    point_mlp_dims=tuple(point_mlp_dims),
+                    latent_dim=self.geom_latent_dim,
+                    activation=activation,
+                )
+                # RNNModel sized its LSTM for the raw observation; it reads the state
+                # and the shape embedding instead.
+                self.rnn = _RslRNN(
+                    self.state_dim + self.geom_latent_dim, rnn_hidden_dim, rnn_num_layers, rnn_type
+                )
+
+            def _concat_raw_obs(self, obs) -> torch.Tensor:
+                if isinstance(obs, torch.Tensor):
+                    return obs
+                return torch.cat([obs[group] for group in self.obs_groups], dim=-1)
+
+            def update_normalization(self, obs) -> None:
+                if self.obs_normalization:
+                    raw = self._concat_raw_obs(obs)
+                    self.obs_normalizer.update(raw[..., : self.state_dim])
+
+            def get_latent(self, obs, masks=None, hidden_state=None) -> torch.Tensor:
+                raw = self._concat_raw_obs(obs)
+                state = self.obs_normalizer(raw[..., : self.state_dim])
+                geom = raw[..., self.state_dim : self.state_dim + self.geom_flat_dim]
+                rnn_input = torch.cat((state, self.encoder(geom)), dim=-1)
+                return self.rnn(rnn_input, masks, hidden_state).squeeze(0)
+
+            def as_jit(self) -> nn.Module:
+                raise NotImplementedError("PointNetLSTMModel has no JIT export")
+
+            def as_onnx(self, verbose: bool = False) -> nn.Module:
+                raise NotImplementedError("PointNetLSTMModel has no ONNX export")

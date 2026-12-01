@@ -15,7 +15,11 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
-from effector_geometry.geometry_encoder import PointNetEncoder, tool_point_cloud_features
+from effector_geometry.geometry_encoder import (
+    POINT_CLOUD_LAYOUTS,
+    PointNetEncoder,
+    tool_point_cloud_features,
+)
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.paths import FAMILIES, load_scenarios
@@ -42,9 +46,13 @@ def _target_latent_if_rma(args, tool_used):
     enc_state = raw_ckpt.get("teacher_encoder_state_dict") if isinstance(raw_ckpt, dict) else None
     if enc_state is None:
         return None
-    encoder = PointNetEncoder().to(args.device).eval()
+    # The teacher's cloud layout; protocol v3 students (no teacher_policy) had "pointnet".
+    config = raw_ckpt.get("rma_config") or {}
+    count, channels = POINT_CLOUD_LAYOUTS[config.get("teacher_policy", "pointnet")]
+    encoder = PointNetEncoder(in_channels=channels).to(args.device).eval()
     encoder.load_state_dict(enc_state)
-    cloud = torch.from_numpy(tool_point_cloud_features(tool_used)).unsqueeze(0).to(args.device)
+    cloud = tool_point_cloud_features(tool_used, count=count)[:, :channels]
+    cloud = torch.from_numpy(cloud).unsqueeze(0).to(args.device)
     with torch.no_grad():
         return encoder(cloud)
 
