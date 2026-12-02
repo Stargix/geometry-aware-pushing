@@ -941,6 +941,94 @@ These comparisons reuse the runs of v3 and the ablation for the baselines; the
 training setup, seeds and evaluation paths are identical, but the runs come
 from different jobs.
 
+### Study results (protocol v4)
+
+Two batch jobs on 2 December, at commit `bb5aa52`, after a pilot that ran the
+tests and every probe once: 960 confirmation and 1,600 probe evaluations. They
+use the existing final checkpoints of `memory`, `pointnet64_xyz` and
+`memory_pointnet` (seeds 1-10, no retraining) and the frozen path set. Every
+analysis below follows the rules fixed in the protocol v4 section above.
+
+**Confirmation** (success, mean ± sd over 10 seeds, both path types; the two
+planned comparisons per set, differences in points with a 95 % bootstrap
+interval over seeds):
+
+| Set | memory | pointnet64_xyz | memory_pointnet | memory_pointnet − pointnet64_xyz | memory_pointnet − memory |
+| --- | --- | --- | --- | --- | --- |
+| 16 held-out tools (400-415) | 37.6 ± 9.8 % | 43.1 ± 6.7 % | **57.9 ± 5.1 %** | **+14.8 [+9.7, +19.6]** | **+20.3 [+13.9, +27.0]** |
+| 4 hammers + 4 hooks (500-507) | 34.9 ± 17.7 % | 31.4 ± 10.8 % | **50.4 ± 11.1 %** | **+19.0 [+9.9, +28.1]** | **+15.6 [+2.8, +27.3]** |
+| 8 forks, new family (600-607) | 45.8 ± 12.5 % | 36.4 ± 6.5 % | **59.0 ± 7.8 %** | **+22.7 [+16.7, +28.6]** | **+13.2 [+4.8, +22.1]** |
+
+- **Both follow-up claims are confirmed on all three sets.** Every interval
+  excludes zero, in the same direction as on the original test tools.
+- **The new held-out set is harder than the old one.** `memory_pointnet` reaches
+  58 % here against 72 % on tools 200-207. Ten of the 16 new tools lie outside
+  the training range on some descriptor, and tools 402 (31 cm long) and 405
+  (lever 12.9 cm) fail for every policy.
+- **Resampling the tools as well widens the intervals.** This sensitivity check
+  (`bootstrap_difference_tools`) is not part of the planned analysis. The lead
+  over `pointnet64_xyz` stays above zero on every set (+14.8 [+5.7, +24.0],
+  +19.0 [+7.8, +31.6], +22.7 [+9.1, +36.9]). The lead over `memory` stays above
+  zero on the held-out set (+20.3 [+9.9, +31.7]) but includes zero on the
+  hammers and hooks (+15.6 [−1.5, +32.3]) and on the forks (+13.2 [−1.7,
+  +26.7]), with only eight tools in each.
+- **Hammers and hooks differ.** Among the four hammers, `memory_pointnet` and
+  `memory` are level (31.5 ± 14.4 % against 27.2 ± 17.1 %; +4.3 [−8.9, +17.4]).
+  On the hooks, `memory_pointnet` leads clearly (69.4 ± 14.3 % against
+  42.5 ± 20.3 %).
+- **It rarely loses the disk on the new held-out tools and forks.** Episodes
+  that reach no checkpoint: 5.7 % and 6.2 % for `memory_pointnet`, 9.2 % and
+  13.8 % for `pointnet64_xyz`, 23.1 % and 21.3 % for `memory`. On the hammers
+  and hooks all three lose the disk often (26-39 %).
+
+**Probes** (held-out tools 200-207 and unseen-family tools 300-307; success
+under the probe, and the change from the same checkpoints' normal evaluation,
+paired by seed, with a 95 % bootstrap interval over the per-seed differences):
+
+| Policy | Probe | Held-out tools | Change | Unseen-family tools | Change |
+| --- | --- | --- | --- | --- | --- |
+| memory_pointnet | none (normal) | 72.3 % | | 56.4 % | |
+| | `cloud_fixed` (wrong shape) | 9.5 % | −62.9 [−67.1, −58.8] | 12.5 % | −43.9 [−48.5, −39.3] |
+| | `memory_reset` | 15.2 % | −57.1 [−64.9, −47.9] | 10.1 % | −46.3 [−52.2, −39.4] |
+| | `cloud_noise` | 71.6 % | −0.7 [−1.5, +0.0] | 55.8 % | −0.6 [−1.5, +0.3] |
+| | `cloud_pose` | 70.8 % | −1.5 [−2.2, −1.0] | 55.3 % | −1.1 [−2.0, −0.2] |
+| | `cloud_partial` | 70.7 % | −1.6 [−2.4, −0.8] | 57.3 % | +0.9 [−0.2, +2.2] |
+| pointnet64_xyz | none (normal) | 51.8 % | | 42.1 % | |
+| | `cloud_fixed` (wrong shape) | 1.5 % | −50.3 [−55.1, −45.3] | 6.4 % | −35.7 [−41.4, −29.8] |
+| | `cloud_noise` | 49.7 % | −2.1 [−3.0, −1.3] | 41.2 % | −0.9 [−1.8, −0.1] |
+| | `cloud_pose` | 51.0 % | −0.7 [−2.2, +0.7] | 41.2 % | −0.9 [−1.7, −0.1] |
+| | `cloud_partial` | 49.5 % | −2.3 [−3.1, −1.5] | 43.8 % | +1.7 [+0.8, +2.6] |
+| memory | none (normal) | 54.3 % | | 39.9 % | |
+| | `memory_reset` | 2.8 % | −51.4 [−57.9, −46.1] | 2.9 % | −37.0 [−44.9, −29.0] |
+
+- **The shape.** Shown training tool 100's cloud, `memory_pointnet` falls not
+  to about `memory`'s level, as the rule anticipated, but far below it (−44.8
+  [−51.6, −38.5] points on held-out tools, −27.4 [−36.4, −18.2] on the unseen
+  families). It relies on the shape it is told, and a wrong shape misleads it
+  more than the interaction can correct.
+- **The memory.** With its state cleared every step, `memory_pointnet` falls not
+  to about `pointnet64_xyz`'s level but far below it (−36.5 [−45.3, −26.1] and
+  −32.0 [−38.9, −23.6] points). It does not fall back to a shape-only policy:
+  the history is essential to it.
+- **Both together.** Its gain over each parent comes from using the shape and
+  the history together, not from either alone.
+- **Robust to realistic cloud errors.** 5 mm noise, a 5° and 5 mm mount error,
+  or only the side of the tool one camera sees change either shape policy's
+  success by at most 2.3 points. Compared descriptively, `memory_pointnet` loses
+  no more than `pointnet64_xyz`, except under the wrong shape, where it loses
+  12.6 [6.2, 19.2] points more on held-out tools from its higher start.
+- **The limit of the shape probe.** `cloud_fixed` shows a wrong but real shape,
+  so it cannot tell "needs the shape" from "is misled by a wrong one". A probe
+  with no shape information would separate the two; it is not part of protocol
+  v4.
+
+The contact check of the 32 confirmation tools (pilot, native MuJoCo against
+MuJoCo Warp) gave a median final disk-position difference of 0.11 cm over 96
+pushes, 84 of them within 1 cm. Tools 401, 404, 406, 407, 413, 501, 505, 507
+and 605 had at least one push differing by more than 1 cm, most of all 406
+(10.9 cm) and 407 (9.3 cm); per-tool results for these are read with that in
+mind.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
