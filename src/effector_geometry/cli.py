@@ -13,7 +13,8 @@ import numpy as np
 from .generator import generate
 from .geometry import sample_surface
 from .mjcf import inspection_xml, tool_xml
-from .model import COMPOSED_SHAPES, GeneratorConfig, Tool
+from .model import ALL_SHAPES, COMPOSED_SHAPES, GeneratorConfig, Tool
+from .splits import build_splits, default_split_specs
 
 
 def sample(args):
@@ -78,12 +79,26 @@ def main():
     p.add_argument("--count", type=int, default=12)
     p.add_argument(
         "--heads",
-        choices=COMPOSED_SHAPES,
+        choices=ALL_SHAPES,
         nargs="+",
         help="Terminal geometry; composed mode combines it with independently sampled supports",
     )
     p.add_argument("--max-segments", type=int, default=4)
     p.add_argument("--points", type=int, default=1024)
+    p.add_argument("--out", type=Path, required=True)
+    p = sub.add_parser(
+        "splits",
+        help="Export reproducible train, test_seen, and test_unseen tool splits",
+    )
+    p.add_argument("--train-count", type=int, default=64)
+    p.add_argument("--seen-count", type=int, default=24)
+    p.add_argument("--unseen-count", type=int, default=24)
+    p.add_argument("--train-seed", type=int, default=1000)
+    p.add_argument("--seen-seed", type=int, default=5000)
+    p.add_argument("--unseen-seed", type=int, default=9000)
+    p.add_argument("--max-segments", type=int, default=4)
+    p.add_argument("--points", type=int, default=1024)
+    p.add_argument("--panda-xml", type=Path, help="Filter tools against initial Panda posture")
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("gallery", help="Render an exported bank using MuJoCo")
     p.add_argument("directory", type=Path)
@@ -95,6 +110,28 @@ def main():
     args = parser.parse_args()
     if args.command == "sample":
         sample(args)
+    elif args.command == "splits":
+        specs = default_split_specs(
+            train_count=args.train_count,
+            seen_count=args.seen_count,
+            unseen_count=args.unseen_count,
+            train_seed=args.train_seed,
+            seen_seed=args.seen_seed,
+            unseen_seed=args.unseen_seed,
+        )
+        manifest = build_splits(
+            args.out,
+            specs=specs,
+            points=args.points,
+            max_segments=args.max_segments,
+            panda_xml=args.panda_xml,
+        )
+        for name, data in manifest["splits"].items():
+            print(
+                f"split={name} count={data['count']} families={data['family_counts']}",
+                flush=True,
+            )
+        print(args.out.resolve() / "splits_manifest.json")
     elif args.command == "gallery":
         if sys.platform.startswith("linux"):
             os.environ.setdefault("MUJOCO_GL", "egl")

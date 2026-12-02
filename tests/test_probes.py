@@ -1,0 +1,100 @@
+"""Check the diagnostic probes' observed clouds (protocol v4)."""
+
+import numpy as np
+import pytest
+
+from effector_geometry import generate
+from effector_geometry.geometry_encoder import AUGMENT_BANK_POINTS, tool_point_cloud_features
+from effector_geometry.probes import (
+    CLOUD_PROBES,
+    MEMORY_PROBES,
+    NOISE_STD,
+    POSE_ROTATION_DEG,
+    POSE_TRANSLATION_M,
+    PROBES,
+    probe_clouds,
+)
+
+TOOL = generate(15)
+FIXED = generate(100)
+
+
+def clouds(probe, channels=6, worlds=8, count=64, tool=TOOL):
+    return probe_clouds(probe, tool, worlds, count, channels, fixed_tool=FIXED)
+
+
+def test_every_probe_is_described_and_is_a_cloud_or_memory_probe():
+    assert set(PROBES) == set(CLOUD_PROBES) | set(MEMORY_PROBES)
+    assert not set(CLOUD_PROBES) & set(MEMORY_PROBES)
+
+
+@pytest.mark.parametrize("probe", CLOUD_PROBES)
+@pytest.mark.parametrize("channels", [3, 6])
+def test_cloud_probes_give_one_reproducible_cloud_per_world(probe, channels):
+    first = clouds(probe, channels)
+    assert first.shape == (8, 64, channels) and first.dtype == np.float32
+    assert np.isfinite(first).all()
+    assert np.array_equal(first, clouds(probe, channels))
+    canonical = tool_point_cloud_features(TOOL, count=64)[:, :channels]
+    # Every probe changes what is observed; all but cloud_fixed differ per world.
+    assert not np.allclose(first[0], canonical)
+    if probe != "cloud_fixed":
+        assert not np.allclose(first[0], first[1])
+    # Positions and normals stay paired: the 3-channel cloud is the 6-channel one's start.
+    assert np.array_equal(clouds(probe, 3), clouds(probe, 6)[..., :3])
+
+
+def test_cloud_fixed_shows_the_fixed_tool_whatever_is_mounted():
+    shown = clouds("cloud_fixed", tool=TOOL)
+    expected = tool_point_cloud_features(FIXED, count=64)
+    assert np.array_equal(shown, np.broadcast_to(expected, shown.shape))
+    assert np.array_equal(shown, clouds("cloud_fixed", tool=generate(3)))
+    with pytest.raises(ValueError):
+        probe_clouds("cloud_fixed", TOOL, 2, 64, 3)
+
+
+def test_cloud_noise_moves_positions_by_the_noise_and_keeps_normals():
+    noisy = clouds("cloud_noise", worlds=64)
+    canonical = tool_point_cloud_features(TOOL, count=64)
+    offsets = noisy[..., :3] - canonical[:, :3]
+    assert offsets.std() == pytest.approx(NOISE_STD, rel=0.05)
+    assert abs(offsets.mean()) < 0.1 * NOISE_STD
+    assert np.array_equal(noisy[..., 3:], np.broadcast_to(canonical[:, 3:], noisy[..., 3:].shape))
+
+
+def test_cloud_pose_is_a_small_rigid_motion_of_the_canonical_cloud():
+    moved = clouds("cloud_pose")
+    canonical = tool_point_cloud_features(TOOL, count=64)
+    for world in moved:
+        # Rigid: pairwise distances and unit normals are kept.
+        before = np.linalg.norm(canonical[:, None, :3] - canonical[None, :, :3], axis=-1)
+        after = np.linalg.norm(world[:, None, :3] - world[None, :, :3], axis=-1)
+        assert np.allclose(before, after, atol=1e-6)
+        assert np.allclose(np.linalg.norm(world[:, 3:], axis=-1), 1.0, atol=1e-5)
+        # Recover the rotation from the normals and the shift from the mount origin.
+        rotation, *_ = np.linalg.lstsq(canonical[:, 3:], world[:, 3:], rcond=None)
+        angle = np.degrees(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)))
+        assert angle == pytest.approx(POSE_ROTATION_DEG, abs=0.05)
+        shift = world[:, :3] - canonical[:, :3] @ rotation
+        assert np.allclose(shift, shift[0], atol=1e-5)
+        assert np.linalg.norm(shift[0]) == pytest.approx(POSE_TRANSLATION_M, rel=1e-3)
+
+
+def test_cloud_partial_keeps_one_side_of_the_dense_surface_sample():
+    partial = clouds("cloud_partial", worlds=16)
+    bank = tool_point_cloud_features(TOOL, count=AUGMENT_BANK_POINTS)
+    for world in partial:
+        # Every point is a surface sample (position and normal) of the tool.
+        distance = np.linalg.norm(world[:, None, :] - bank[None, :, :], axis=-1).min(axis=1)
+        assert distance.max() < 1e-6
+        # The normals' horizontal directions lie in an open half-plane: one side.
+        angles = np.sort(np.arctan2(world[:, 4], world[:, 3]))
+        gaps = np.diff(np.concatenate((angles, angles[:1] + 2 * np.pi)))
+        assert gaps.max() > np.pi
+
+
+def test_unknown_probe_and_layout_are_refused():
+    with pytest.raises(ValueError):
+        probe_clouds("memory_reset", TOOL, 2, 64, 3)
+    with pytest.raises(ValueError):
+        probe_clouds("cloud_noise", TOOL, 2, 64, 4)

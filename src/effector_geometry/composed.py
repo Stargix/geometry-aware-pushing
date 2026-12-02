@@ -13,7 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .geometry import bounds, inside, quaternion
-from .model import GeneratorConfig, Part, Tool
+from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Part, Tool
 from .shaped import ShapeBuilder, bezier
 
 
@@ -94,6 +94,141 @@ class AssemblyBuilder(ShapeBuilder):
                 )
                 self.convex(vertices, first, role, pos=center, rotation=rotation)
             return self.parts[-1].name
+        if shape == "hammer":
+            # Transverse hammer head with a central neck hub, a wider striking
+            # bell on -X, and a tapered wedge peen on +X; all three convex
+            # pieces have disjoint interiors separated by x = -hub_x and +hub_x.
+            hub_x = float(rng.uniform(0.75, 1.25)) * dimensions[0]
+            hub_y = float(rng.uniform(0.30, 0.48)) * r
+            hub_z = float(rng.uniform(0.30, 0.48)) * r
+            hub = self.primitive(
+                "box",
+                (hub_x, hub_y, hub_z),
+                center,
+                rotation,
+                parent,
+                role,
+            )
+            bell_len = float(rng.uniform(0.55, 0.95)) * r
+            bell_y = hub_y * float(rng.uniform(1.5, 2.15))
+            bell_z = hub_z * float(rng.uniform(1.45, 2.05))
+            face_scale = float(rng.uniform(0.85, 1.15))
+            bell_vertices = np.array(
+                [
+                    [-hub_x, -bell_y, -bell_z],
+                    [-hub_x, bell_y, -bell_z],
+                    [-hub_x, -bell_y, bell_z],
+                    [-hub_x, bell_y, bell_z],
+                    [-hub_x - bell_len, -bell_y * face_scale, -bell_z * face_scale],
+                    [-hub_x - bell_len, bell_y * face_scale, -bell_z * face_scale],
+                    [-hub_x - bell_len, -bell_y * face_scale, bell_z * face_scale],
+                    [-hub_x - bell_len, bell_y * face_scale, bell_z * face_scale],
+                ]
+            )
+            self.convex(bell_vertices, hub, role, pos=center, rotation=rotation)
+            peen_len = float(rng.uniform(0.70, 1.25)) * r
+            flange_y = hub_y * float(rng.uniform(1.35, 1.85))
+            flange_z = hub_z * float(rng.uniform(1.35, 1.85))
+            tip_y = hub_y * float(rng.uniform(0.18, 0.42))
+            tip_z = flange_z * float(rng.uniform(0.70, 1.0))
+            skew_y = float(rng.uniform(-0.25, 0.25)) * hub_y
+            peen_vertices = np.array(
+                [
+                    [hub_x, -flange_y, -flange_z],
+                    [hub_x, flange_y, -flange_z],
+                    [hub_x, -flange_y, flange_z],
+                    [hub_x, flange_y, flange_z],
+                    [hub_x + peen_len, skew_y - tip_y, -tip_z],
+                    [hub_x + peen_len, skew_y + tip_y, -tip_z],
+                    [hub_x + peen_len, skew_y - tip_y, tip_z],
+                    [hub_x + peen_len, skew_y + tip_y, tip_z],
+                ]
+            )
+            return self.convex(peen_vertices, hub, role, pos=center, rotation=rotation)
+        if shape == "hook":
+            # Three convex spans (shank, arch bend, returning bill) with
+            # disjoint interiors separated across y = shank_y and the open throat.
+            w = float(rng.uniform(0.26, 0.42)) * r
+            shank_y = float(rng.uniform(0.65, 1.05)) * dimensions[1]
+            t = float(rng.uniform(0.30, 0.50)) * r
+            shank = self.primitive(
+                "box",
+                (w, shank_y, t),
+                center,
+                rotation,
+                parent,
+                role,
+            )
+            gap = float(rng.uniform(0.90, 1.45)) * r
+            tip_w = float(rng.uniform(0.24, 0.40)) * r
+            bend_h = float(rng.uniform(0.55, 0.90)) * r
+            outer_x = w + gap + 2.0 * tip_w
+            bevel = float(rng.uniform(0.10, 0.28)) * r
+            bend_xy = np.array(
+                [
+                    [-w, shank_y],
+                    [outer_x, shank_y],
+                    [outer_x - bevel, shank_y + bend_h],
+                    [-w + bevel, shank_y + bend_h],
+                ]
+            )
+            bend_vertices = np.vstack(
+                (
+                    np.column_stack((bend_xy, np.full(len(bend_xy), -t))),
+                    np.column_stack((bend_xy, np.full(len(bend_xy), t))),
+                )
+            )
+            bend = self.convex(bend_vertices, shank, role, pos=center, rotation=rotation)
+            drop = float(rng.uniform(1.15, 1.85)) * shank_y
+            inward = float(rng.uniform(0.65, 0.95))
+            tip_taper = float(rng.uniform(0.75, 1.0))
+            bill_xy = np.array(
+                [
+                    [w + gap, shank_y],
+                    [outer_x, shank_y],
+                    [w + gap * inward + tip_w * 1.35, shank_y - drop * 0.92],
+                    [w + gap * inward, shank_y - drop],
+                ]
+            )
+            bill_vertices = np.vstack(
+                (
+                    np.column_stack((bill_xy, np.full(len(bill_xy), -t * tip_taper))),
+                    np.column_stack((bill_xy, np.full(len(bill_xy), t * tip_taper))),
+                )
+            )
+            return self.convex(bill_vertices, bend, role, pos=center, rotation=rotation)
+        if shape == "fork":
+            # A crossbar with two to four parallel prongs on +Y, separated by open
+            # gaps; the prongs touch the bar's +Y face, so all convex pieces have
+            # disjoint interiors.
+            prongs = int(rng.integers(2, 5))
+            bar_x = float(rng.uniform(0.8, 1.3)) * dimensions[0]
+            bar_y = float(rng.uniform(0.25, 0.40)) * r
+            t = float(rng.uniform(0.30, 0.50)) * r
+            bar = self.primitive("box", (bar_x, bar_y, t), center, rotation, parent, role)
+            # Prong half-width: together the prongs cover 40-60 % of the bar.
+            prong_w = bar_x / (prongs * float(rng.uniform(1.6, 2.6)))
+            length = float(rng.uniform(1.2, 2.2)) * r
+            taper = float(rng.uniform(0.4, 1.0))
+            last = bar
+            for x in np.linspace(-bar_x + prong_w, bar_x - prong_w, prongs):
+                tip = bar_y + length * float(rng.uniform(0.85, 1.15))
+                xy = np.array(
+                    [
+                        [x - prong_w, bar_y],
+                        [x + prong_w, bar_y],
+                        [x + prong_w * taper, tip],
+                        [x - prong_w * taper, tip],
+                    ]
+                )
+                vertices = np.vstack(
+                    (
+                        np.column_stack((xy, np.full(len(xy), -t))),
+                        np.column_stack((xy, np.full(len(xy), t))),
+                    )
+                )
+                last = self.convex(vertices, bar, role, pos=center, rotation=rotation)
+            return last
         if shape == "diamond":
             symmetric = rng.random() < 0.2
             positive = np.ones(3) if symmetric else rng.uniform(0.7, 1.3, 3)
@@ -171,7 +306,10 @@ class AssemblyBuilder(ShapeBuilder):
         if shape == "scoop":
             # The existing shell's attachment is already on its rim.
             return
-        heads = self.parts[start:]
+        # Multi-piece heads of the held-out families attach by their first piece
+        # (hub, shank or crossbar), which holds the port.
+        first_only = shape in UNSEEN_SHAPES + CONFIRMATION_SHAPES
+        heads = self.parts[start : start + 1] if first_only else self.parts[start:]
         direction = basis[:, 2]
 
         def contained(distance):

@@ -11,6 +11,12 @@ import numpy as np
 
 SHAPES = ("sphere", "ellipsoid", "box", "pyramid", "frustum", "polyhedron", "prism")
 COMPOSED_SHAPES = SHAPES + ("cross", "diamond", "cylinder", "plate", "scoop")
+TRAIN_SHAPES = COMPOSED_SHAPES
+UNSEEN_SHAPES = ("hammer", "hook")
+# Protocol v4's confirmation family: added after every design decision so far, and
+# used only for the final confirmation evaluation (never trained on or tuned with).
+CONFIRMATION_SHAPES = ("fork",)
+ALL_SHAPES = COMPOSED_SHAPES + UNSEEN_SHAPES + CONFIRMATION_SHAPES
 
 
 @dataclass(frozen=True)
@@ -27,7 +33,7 @@ class GeneratorConfig:
     def validate(self) -> None:
         if not 0.001 <= self.shell_thickness <= 0.008:
             raise ValueError("shell_thickness must be 1..8 mm")
-        allowed = COMPOSED_SHAPES
+        allowed = ALL_SHAPES
         if not self.heads or set(self.heads) - set(allowed):
             raise ValueError(f"heads must be a nonempty subset of {allowed}")
         for name in ("head_radius",):
