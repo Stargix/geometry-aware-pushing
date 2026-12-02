@@ -46,11 +46,13 @@ def load_contact_starts(path, tool_digest: str | None = None) -> dict:
 
 
 def _check(data, path):
+    # A file may hold no starts: it marks a training tool whose close-in failed, which
+    # then trains from the fixed arm pose only (choose_tool_starts).
     if not isinstance(data, dict) or data.get("format") != CONTACT_STARTS_FORMAT:
         raise ValueError(f"Unsupported contact start format in {path}")
     params, joint_pos, joint_vel = data["params"], data["joint_pos"], data["joint_vel"]
     count = params.shape[0]
-    if count == 0 or params.shape != (count, 5):
+    if params.shape != (count, 5):
         raise ValueError(f"Contact starts in {path} need path parameters of shape (N, 5)")
     if joint_pos.ndim != 2 or joint_pos.shape[0] != count or joint_vel.shape != joint_pos.shape:
         raise ValueError(f"Contact starts in {path} need one joint state per path")
@@ -90,12 +92,17 @@ def choose_tool_starts(tools, probability, offsets, counts, generator=None):
 
     ``tools`` is each resetting episode's tool index (n,); tool k's starts occupy
     ``offsets[k]`` to ``offsets[k] + counts[k]`` of the combined table. Returns
-    which episodes use a contact start and the combined-table index of each.
+    which episodes use a contact start and the combined-table index of each. A tool
+    without starts (count 0) never uses one; its episodes get index 0, which the
+    caller discards, so the combined table must not be empty.
     """
     use = torch.rand(len(tools), generator=generator, device=tools.device) < probability
     draw = torch.rand(len(tools), generator=generator, device=tools.device)
-    within = (draw * counts[tools]).long().clamp(max=counts[tools] - 1)
-    return use, offsets[tools] + within
+    available = counts[tools]
+    within = torch.minimum((draw * available).long(), (available - 1).clamp(min=0))
+    use = use & (available > 0)
+    index = torch.where(use, offsets[tools] + within, torch.zeros_like(within))
+    return use, index
 
 
 def choose_contact_starts(

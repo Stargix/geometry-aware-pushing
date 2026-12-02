@@ -101,3 +101,22 @@ def test_choose_tool_starts_draws_from_each_worlds_own_tool():
     assert ((index[tools == 1] >= 3) & (index[tools == 1] < 10)).all()
     assert set(index[tools == 1].tolist()) == set(range(3, 10))
     assert not choose_tool_starts(tools, 0.0, offsets, counts)[0].any()
+
+
+def test_a_tool_without_starts_never_uses_one(tmp_path):
+    # An empty file marks a tool whose close-in failed (tool 1008, a short-neck scoop).
+    path = tmp_path / "empty.pt"
+    empty = torch.zeros(0, 7)
+    save_contact_starts(path, torch.zeros(0, 5), empty, empty, "ab" * 32, {"valid": 0})
+    assert len(load_contact_starts(path, "ab" * 32)["params"]) == 0
+    # Tool 1 has no starts, also as the last tool, where offset + 0 is past the table.
+    offsets, counts = torch.tensor([0, 3, 3]), torch.tensor([3, 0, 4])
+    tools = torch.tensor([0, 1, 2] * 2000)
+    use, index = choose_tool_starts(tools, 1.0, offsets, counts, torch.Generator().manual_seed(0))
+    assert use[tools != 1].all() and not use[tools == 1].any()
+    assert (index[tools == 1] == 0).all()
+    assert set(index[tools == 2].tolist()) == set(range(3, 7))
+    use, index = choose_tool_starts(
+        torch.tensor([0, 1] * 50), 1.0, torch.tensor([0, 3]), torch.tensor([3, 0])
+    )
+    assert not use[1::2].any() and int(index.max()) < 3

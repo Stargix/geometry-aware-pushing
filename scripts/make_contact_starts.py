@@ -18,7 +18,9 @@ up to ``--max-worlds`` worlds per simulation, ``--count`` tries per tool, one fi
 per tool in ``--out-dir`` (``tool<seed>_mesh_seed<seed>_n<count>.pt``, the name
 ``run.sh`` expects). Each tool's paths come from its own generator, seeded by
 ``--seed`` and the tool seed, so a tool's starts do not depend on its batch. Tools
-whose file exists are skipped.
+whose file exists are skipped. A tool below ``--min-valid`` gets an empty file and
+trains without contact starts, unless more than 5 % of the call's tools (at least
+one) fall below it, which stops the call as a systematic failure.
 """
 
 import argparse
@@ -176,8 +178,30 @@ def record(args, tools, params, per_tool, mesh):
     return env, valid, index
 
 
+def starts_info(args, tool, per_tool, mesh):
+    return {
+        "seed": args.seed,
+        "steps": STEPS,
+        "gap": args.gap,
+        "tried": per_tool,
+        "surface_points": SURFACE_POINTS,
+        "tool_seed": tool.seed,
+        "mesh_parts": mesh,
+        "panda_xml": str(args.panda_xml),
+    }
+
+
+def allowed_low(recorded):
+    """Tools of one --tool-seeds call that may fall below --min-valid: 5 %, at least one.
+
+    More means a systematic failure (a broken controller or scene), not an awkward
+    tool, and nothing is marked.
+    """
+    return max(1, recorded // 20)
+
+
 def save(args, env, valid, index, tools, params, per_tool, out_for, mesh):
-    """Save each tool's valid starts; return the tools below --min-valid."""
+    """Save each tool's valid starts; return (tool, valid count, joints) below --min-valid."""
     robot = env.scene["robot"]
     low = []
     for k, tool in enumerate(tools):
@@ -188,18 +212,9 @@ def save(args, env, valid, index, tools, params, per_tool, out_for, mesh):
             f"{int(mask.sum())}/{per_tool}"
         )
         if share < args.min_valid:
-            low.append(tool.seed)
+            low.append((tool, int(mask.sum()), robot.data.joint_pos.shape[1]))
             continue
-        info = {
-            "seed": args.seed,
-            "steps": STEPS,
-            "gap": args.gap,
-            "tried": per_tool,
-            "surface_points": SURFACE_POINTS,
-            "tool_seed": tool.seed,
-            "mesh_parts": mesh,
-            "panda_xml": str(args.panda_xml),
-        }
+        info = starts_info(args, tool, per_tool, mesh)
         rows = mask[index == k].cpu()
         save_contact_starts(
             out_for(tool),
@@ -243,8 +258,10 @@ def main():
         help="Refuse to save when fewer starts than this share are valid (a systematic "
         "failure); awkward tools keep 50-70 %%, which training can use",
     )
+    # 4,096 worlds per simulation crashed with CUDA error 700 in Warp unless
+    # CUDA_LAUNCH_BLOCKING=1 was set; 1,024 worlds ran cleanly (v5 diagnostic job).
     parser.add_argument(
-        "--max-worlds", type=int, default=4096, help="Worlds per simulation (--tool-seeds)"
+        "--max-worlds", type=int, default=1024, help="Worlds per simulation (--tool-seeds)"
     )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--out", type=Path, help="Output file (one tool)")
@@ -322,10 +339,22 @@ def main():
             True,
         )
         env.close()
-    if low:
+    if len(low) > allowed_low(len(todo)):
         raise RuntimeError(
-            f"Tools {low} kept fewer than {args.min_valid:.0%} valid contact starts; "
-            "their files were not written"
+            f"Tools {[t.seed for t, _, _ in low]} kept fewer than {args.min_valid:.0%} valid "
+            f"contact starts, more than {allowed_low(len(todo))} of {len(todo)}: a systematic "
+            "failure; their files were not written"
+        )
+    for tool, kept, joints in low:
+        # An empty file: the tool stays in the bank and trains from the fixed arm
+        # pose only, and later calls do not record it again.
+        info = starts_info(args, tool, args.count, True) | {"valid": kept, "below_min_valid": True}
+        path = starts_file(args.out_dir, tool.seed, args.seed, args.count)
+        empty = torch.zeros(0, joints)
+        save_contact_starts(path, torch.zeros(0, 5), empty, empty, tool.digest, info)
+        print(
+            f"Tool {tool.seed} kept {kept}/{args.count} valid starts (below "
+            f"{args.min_valid:.0%}): wrote an empty file, it trains without contact starts"
         )
 
 

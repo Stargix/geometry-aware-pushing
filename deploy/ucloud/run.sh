@@ -123,9 +123,11 @@ make_starts() {
             [ -f "$(tool_starts_file "$tool")" ] || missing+=("$tool")
         done
         if [ "${#missing[@]}" -gt 0 ]; then
-            python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" \
+            # 1,024 worlds per simulation and blocking launches: at 4,096 worlds the
+            # recording hit CUDA error 700 unless launches blocked (v5 diagnostic job).
+            CUDA_LAUNCH_BLOCKING=1 python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" \
                 --tool-seeds "${missing[@]}" --count "$STARTS_COUNT" --seed "$STARTS_SEED" \
-                --out-dir outputs/contact_starts
+                --max-worlds 1024 --out-dir outputs/contact_starts
         fi
     elif [ ! -f "$STARTS_FILE" ]; then
         python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" --tool-seed "$TOOL_SEED" \

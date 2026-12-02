@@ -595,7 +595,15 @@ share, 16,384 environments, 1,000 iterations and the evaluation are unchanged.
   ranking hold with more tools, or does a shape-only policy catch up?
 - *Contact starts.* The 16-tool runs drew on 16 × 4,096 recorded starts; every
   bank gets the same total, split evenly (64 tools: 1,024 each, 256: 256, 1,024:
-  64). `make_contact_starts.py --tool-seeds` records many tools per simulation.
+  64). `make_contact_starts.py --tool-seeds` records many tools per simulation,
+  at most 1,024 worlds each with blocking CUDA launches: the pilot's 4,096 worlds
+  per simulation crashed with Warp's CUDA error 700, and a diagnostic job (2 Dec)
+  ran cleanly at 1,024 worlds or with `CUDA_LAUNCH_BLOCKING=1`. Rule fixed before
+  the runs: a tool whose scripted close-in keeps fewer than 25 % valid starts stays
+  in its bank and trains from the fixed arm pose only (an empty starts file), as
+  long as that is at most 5 % of the tools recorded together (at least one); more
+  stops the recording as a systematic failure. Tool 1008, a short-neck scoop,
+  kept 0 of 64 in the diagnostic job.
 - *Seeds and evaluation.* Seeds 1-3 per new arm. Every checkpoint is evaluated
   on all 48 test tools (held-out 200-207, unseen-family 300-307 and the 32
   confirmation tools) and on the 16 original training tools, with the frozen

@@ -406,6 +406,8 @@ class PathCommand(PushingGoalCommand):
                 for key in ("params", "joint_pos", "joint_vel")
             }
             counts = torch.tensor([len(s["params"]) for s in loaded], device=self.device)
+            if int(counts.sum()) == 0:
+                raise ValueError("The contact start files hold no starts")
             self.start_counts = counts
             self.start_offsets = torch.cumsum(counts, 0) - counts
 
