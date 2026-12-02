@@ -57,7 +57,8 @@ def main():
         default="mlp",
         help="mlp: feed-forward; lstm: recurrent (infers tool from interaction); "
         "pointnet: permutation-invariant PointNet encoder over 128 points + normals; "
-        "pointnet64, pointnet64_xyz: the same on 64 points with and without normals",
+        "pointnet64, pointnet64_xyz: the same on 64 points with and without normals; "
+        "lstm_pointnet64_xyz: the lstm reading the state and the pointnet64_xyz shape embedding",
     )
     parser.add_argument(
         "--geometry-obs",

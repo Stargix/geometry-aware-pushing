@@ -95,6 +95,29 @@ ABLATION_COMPARISONS = (
     ("pointnet", "pointnet64"),  # 128 vs 64 points
 )
 
+# Follow-up of the ablation, fixed before its runs. pointnet64_xyz and memory
+# generalize about equally well but fail on different tools: does a policy that is
+# told the shape and can also infer from the interaction do better than either, and
+# do RMA students distilled from the better teacher (pointnet64_xyz instead of the
+# protocol v3 pointnet) improve? Arms: (--policy, --geometry-obs, the RMA teacher's
+# --policy or None); same training, seeds and evaluation as POLICY_ARMS.
+FOLLOW_UP_ARMS = {
+    "memory": ("lstm", False, None),
+    "pointnet64_xyz": ("pointnet64_xyz", True, None),
+    "memory_pointnet": ("lstm_pointnet64_xyz", True, None),  # memory + shape encoding
+    "rma": ("rma", False, "pointnet"),
+    "rma_tcn": ("rma_tcn", False, "pointnet"),
+    "rma_xyz": ("rma", False, "pointnet64_xyz"),
+    "rma_tcn_xyz": ("rma_tcn", False, "pointnet64_xyz"),
+}
+FOLLOW_UP_COMPARISONS = (
+    ("memory_pointnet", "pointnet64_xyz"),  # adding memory to the shape encoding
+    ("memory_pointnet", "memory"),  # adding the shape encoding to memory
+    ("rma_xyz", "rma"),  # the better teacher, LSTM students
+    ("rma_tcn_xyz", "rma_tcn"),  # the better teacher, TCN students
+    ("rma_xyz", "memory"),  # supervised adaptation vs end-to-end RL, same LSTM
+)
+
 # Go/no-go check before the full study: blind and geometry, these seeds, on the
 # training tools.
 GO_SEEDS = (1, 2, 3)

@@ -496,6 +496,25 @@ changes one of them:
 All three train and evaluate exactly like the other arms (same seeds, tools,
 iterations and scenario set).
 
+**Follow-up: memory with the shape, and RMA from the better teacher.**
+`pointnet64_xyz` and `memory` generalize about equally well but fail on different
+tools (see the results below). `FOLLOW_UP_ARMS` in `effector_geometry/protocol.py`
+adds three policies, fixed before their runs, with the comparisons
+`FOLLOW_UP_COMPARISONS`:
+
+- `memory_pointnet` (`--policy lstm_pointnet64_xyz --geometry-obs`;
+  `PointNetLSTMModel`): `memory`'s LSTM (256 units, one layer) reading the state
+  and the `pointnet64_xyz` shape embedding each step, so it is told the shape
+  and can infer from the interaction what the shape does not reveal. Like the
+  other PointNet policies it trains on resampled clouds; the encoder is trained
+  end to end through the LSTM.
+- `rma_xyz` and `rma_tcn_xyz` (`run.sh rma` with `pointnet64_xyz` teachers,
+  `RMA_POLICY=rma` or `rma_tcn`): the protocol v3 students, distilled from the
+  better teacher. `train_rma_student.py` reads the teacher's policy from its run
+  name (`--teacher-policy` overrides it), and its students' run names carry it
+  (`_rma_pointnet64_xyz_`). As in protocol v3, each student takes its teacher's
+  seed.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and
@@ -816,6 +835,57 @@ unseen tool 304 in 6 %. There, `geometry_aug` (16, 41, 49 %) or `memory` (26,
 planned and several further comparisons, so intervals that only just exclude
 zero (the held-out effects of resampling and normals) are suggestive, not
 settled.
+
+### Study results (follow-up: memory with the shape, RMA from the better teacher)
+
+The follow-up arms (`FOLLOW_UP_ARMS`; 1 December, three batch jobs at commit
+`2d63656`) were trained and evaluated like every arm above: seeds 1-10, final
+checkpoints (RMA students: `model_299`, from the ten `pointnet64_xyz`
+teachers), all 32 tools. `memory`, `pointnet64_xyz`, `rma` and `rma_tcn` are
+the runs reported above.
+
+**Success** (mean ± sd over 10 seeds, both path types):
+
+| Policy | Training tools | Held-out tools | Unseen-family tools |
+| --- | --- | --- | --- |
+| memory | 71.7 ± 11.4 % | 54.3 ± 9.6 % | 39.9 ± 13.6 % |
+| pointnet64_xyz | 82.1 ± 8.0 % | 51.8 ± 8.7 % | 42.1 ± 6.5 % |
+| memory_pointnet | **88.1 ± 2.6 %** | **72.3 ± 5.4 %** | **56.4 ± 6.4 %** |
+| rma_xyz (LSTM student) | 67.1 ± 6.8 % | 44.7 ± 7.0 % | 32.5 ± 9.4 % |
+| rma_tcn_xyz (TCN student) | 53.4 ± 6.3 % | 44.7 ± 7.9 % | 30.4 ± 9.8 % |
+
+**Follow-up comparisons** (`FOLLOW_UP_COMPARISONS`; differences in points with a
+95 % bootstrap interval over seeds):
+
+| Comparison | Training tools | Held-out tools | Unseen-family tools |
+| --- | --- | --- | --- |
+| memory_pointnet − pointnet64_xyz | +6.0 [+1.2, +11.0] | **+20.5 [+14.7, +26.5]** | **+14.3 [+9.0, +19.6]** |
+| memory_pointnet − memory | **+16.4 [+9.7, +23.5]** | **+18.0 [+11.2, +24.2]** | **+16.5 [+7.8, +25.3]** |
+| rma_xyz − rma | +8.0 [+1.6, +13.8] | +1.9 [−4.5, +8.3] | +1.4 [−6.7, +9.7] |
+| rma_tcn_xyz − rma_tcn | +4.2 [−0.7, +8.8] | +5.1 [−2.1, +13.2] | +1.6 [−5.4, +8.3] |
+| rma_xyz − memory | −4.5 [−12.2, +3.4] | −9.6 [−16.9, −2.9] | −7.4 [−16.8, +2.4] |
+
+- **Memory with the shape is the best policy of the study.** It beats both of
+  its parts by 14-20 points on new tools, and with the smallest spread over
+  seeds (every seed at least 46 % on the unseen families).
+- **It combines what the two know.** On most tools it matches the better parent
+  or exceeds both. Extrapolation tool 206 rises to 72 % (memory 26 %,
+  `pointnet64_xyz` 11 %), 204 to 37 % (20 and 14 %), and unseen tool 304 to
+  41 % (46 and 6 %). Tool 202 stays hard (19 %; memory 26 %), and 301 is the
+  hardest for every policy (14 %).
+- **It rarely loses the disk.** Episodes that reach no checkpoint fall to 2.5 %
+  of held-out episodes (other policies 11-23 %); most of its remaining
+  failures exceed the 2.5 cm cross-track limit by a few millimetres.
+- **The better teacher helps the RMA students only on the training tools.** On
+  held-out and unseen-family tools the gains are under 5 points, and every
+  interval includes zero. Both students stay 7-12 points below their teacher on
+  new tools, so the loss lies in recovering the shape from the interaction
+  history, not in the teacher. The LSTM student does not beat `memory` trained
+  end to end with RL (−9.6 points on held-out tools).
+
+These comparisons reuse the runs of v3 and the ablation for the baselines; the
+training setup, seeds and evaluation paths are identical, but the runs come
+from different jobs.
 
 ### Running on UCloud
 

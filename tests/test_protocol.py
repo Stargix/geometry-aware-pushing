@@ -91,3 +91,25 @@ def test_each_ablation_comparison_changes_one_setting():
     for a, b in ABLATION_COMPARISONS:
         changed = [k for k, v in settings(a).items() if settings(b)[k] != v]
         assert len(changed) == 1, (a, b, changed)
+
+
+def test_follow_up_arms_and_comparisons_are_consistent():
+    from effector_geometry.policies import (
+        POLICIES,
+        RMA_POLICIES,
+        RMA_TEACHERS,
+        geometry_mode_for_policy,
+    )
+    from effector_geometry.protocol import FOLLOW_UP_ARMS, FOLLOW_UP_COMPARISONS
+
+    for policy, geometry_obs, teacher in FOLLOW_UP_ARMS.values():
+        assert policy in POLICIES
+        geometry_mode_for_policy(policy, geometry_obs)  # a valid combination
+        # Exactly the RMA students name a teacher, and only a feed-forward PointNet one.
+        assert (teacher is not None) == (policy in RMA_POLICIES)
+        assert teacher is None or teacher in RMA_TEACHERS
+    assert len(set(FOLLOW_UP_ARMS.values())) == len(FOLLOW_UP_ARMS)
+    assert all(a in FOLLOW_UP_ARMS and b in FOLLOW_UP_ARMS for a, b in FOLLOW_UP_COMPARISONS)
+    # The new teacher is the ablation's best arm, and the new policy observes its cloud.
+    assert FOLLOW_UP_ARMS["rma_xyz"][2] == FOLLOW_UP_ARMS["pointnet64_xyz"][0]
+    assert geometry_mode_for_policy("lstm_pointnet64_xyz", True) == "pointnet64_xyz"

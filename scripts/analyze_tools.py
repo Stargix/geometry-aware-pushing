@@ -33,7 +33,7 @@ DESCRIPTORS = ("length", "lever_arm", "tip_offset", "tip_width", "mass", "parts"
 OUTCOMES = ("success", "never_moved", "stopped_short", "left_path", "no_stable_finish")
 POLICY_ORDER = (
     "blind", "memory", "rma", "rma_tcn", "geometry", "geometry_aug",
-    "pointnet", "pointnet64", "pointnet64_xyz",
+    "pointnet", "pointnet64", "pointnet64_xyz", "memory_pointnet", "rma_xyz", "rma_tcn_xyz",
 )
 
 

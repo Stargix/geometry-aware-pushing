@@ -60,6 +60,45 @@ not edit code.
 The UCloud interface may label things differently; if a field above is missing,
 describe what you see and ask rather than guessing.
 
+## "Forbidden" / workspace fallback
+
+Seen repeatedly on 2026-12-02 (also by the HW2 lung-segmentation sessions in the same
+CRBSI workspace). Symptoms: the selector top right shows "My workspace" instead of the
+project; file pages say "Forbidden"; the dashboard shows "No available resources"; the
+project list itself may show a red "Forbidden"; the avatar turns into a default one. It
+came at random moments, also right after Submit. Not a lost login. Likely cause: the
+selected workspace is shared by everything in the same Chrome profile, so another
+session (e.g. another Claude agent working in another workspace) can flip it.
+
+Prevention:
+
+- Use one Chrome profile per project, or do not run sessions that switch workspace in
+  the same profile at the same time.
+- For **reading**, go straight to the job by its ID:
+  `https://cloud.sdu.dk/app/jobs/properties/<JOB ID>?app=terminal-ubuntu` and
+  `https://cloud.sdu.dk/app/applications/shell/<JOB ID>/0?hide-frame`. Caveat
+  (2026-12-02): during a fallback the properties link also showed "An error occurred";
+  it works again after the recovery steps below.
+- Immediately before every **write** (Submit, upload, rename, extend, stop) and before
+  reading budgets, check that the selector shows the project.
+- Open Files via the drive list in the project (double-click the drive name), not via
+  the sidebar "Member Files" shortcut, which can point to another workspace's drive.
+- Start jobs from the job list: select a previous job of this project, "Run again",
+  change only name and hours (fewer page changes).
+
+When "My workspace" or "Forbidden" appears:
+
+1. Stop all writes. Close the dropdown with Esc; do not click inside a "Forbidden" list.
+2. Wait 30-60 s, then reload `https://cloud.sdu.dk/app/jobs` (not a Files page:
+   reloading a Files URL alone did not help).
+3. Reselect the project. If the list still says "Forbidden", wait and reload once more;
+   opening the integrated terminal may also help.
+4. Confirm that the project's job list loads, then go to the page you need by its URL.
+5. If it happened right after Submit: look for the job name in the project's job list
+   and resubmit (once) only if it is missing. Never click Submit twice blind.
+6. Still "Forbidden" after two rounds: check `https://status.cloud.sdu.dk`, then ask
+   the user to log out and back in; they do that themselves.
+
 ## Plans
 
 A plan is a text file with one command per line, exactly as the user gave

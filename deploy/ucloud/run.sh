@@ -195,13 +195,15 @@ case "$stage" in
             # Multi-tool runs ("_tools<K>_" in the name) are evaluated tool by tool with
             # mesh parts; "_geo_" runs observe the tool's geometry (evaluated on the
             # fixed cloud, also when trained with aug_); "_lstm_", "_pointnet_",
-            # "_pointnet64_", "_pointnet64_xyz_",
-            # "_rma_tcn_" and "_rma_" select the policy network.
+            # "_pointnet64_", "_pointnet64_xyz_", "_lstm_pointnet64_xyz_",
+            # "_rma_tcn_" and "_rma_" select the policy network (the order of the cases
+            # is policy_from_run_name's: students of a pointnet64_xyz teacher are rma).
             geometry=()
             case "$run" in *_geo_*) geometry=(--geometry-obs) ;; esac
             case "$run" in
                 *_rma_tcn_*) geometry+=(--policy rma_tcn) ;;
                 *_rma_*) geometry+=(--policy rma) ;;
+                *_lstm_pointnet64_xyz_*) geometry+=(--policy lstm_pointnet64_xyz) ;;
                 *_pointnet64_xyz_*) geometry+=(--policy pointnet64_xyz) ;;
                 *_pointnet64_*) geometry+=(--policy pointnet64) ;;
                 *_pointnet_*) geometry+=(--policy pointnet) ;;
