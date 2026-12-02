@@ -928,8 +928,9 @@ the runs reported above.
   41 % (46 and 6 %). Tool 202 stays hard (19 %; memory 26 %), and 301 is the
   hardest for every policy (14 %).
 - **It rarely loses the disk.** Episodes that reach no checkpoint fall to 2.5 %
-  of held-out episodes (other policies 11-23 %); most of its remaining
-  failures exceed the 2.5 cm cross-track limit by a few millimetres.
+  of held-out episodes (other policies 11-23 %). Its remaining failures are
+  mostly larger departures from the path, not near-misses: see the failure
+  breakdown in the protocol v4 results.
 - **The better teacher helps the RMA students only on the training tools.** On
   held-out and unseen-family tools the gains are under 5 points, and every
   interval includes zero. Both students stay 7-12 points below their teacher on
@@ -1028,6 +1029,32 @@ pushes, 84 of them within 1 cm. Tools 401, 404, 406, 407, 413, 501, 505, 507
 and 605 had at least one push differing by more than 1 cm, most of all 406
 (10.9 cm) and 407 (9.3 cm); per-tool results for these are read with that in
 mind.
+
+**Failure breakdown** (descriptive, after the protocol v4 runs). Each failed
+episode of `memory_pointnet` is classified by its maximum cross-track error
+and the checkpoints it reached. A near-miss reaches all four checkpoints and
+leaves the path by at most 3.0 cm, just past the 2.5 cm limit. Shares of all
+episodes:
+
+| Set | Success | Near-miss (≤ 3.0 cm) | 3.0-3.5 cm | Off the path > 3.5 cm | Disk lost or checkpoints missed | No stable finish |
+| --- | --- | --- | --- | --- | --- | --- |
+| Training tools | 88.1 % | 4.1 % | 1.1 % | 5.1 % | 0.9 % | 0.7 % |
+| Held-out tools (200-207) | 72.3 % | 5.7 % | 1.6 % | 14.7 % | 4.6 % | 1.1 % |
+| Unseen-family tools (300-307) | 56.4 % | 7.2 % | 3.5 % | 24.6 % | 5.9 % | 2.4 % |
+| Confirmation held-out (400-415) | 57.9 % | 6.9 % | 2.7 % | 22.8 % | 8.4 % | 1.3 % |
+| Confirmation hammers and hooks (500-507) | 50.4 % | 2.9 % | 0.7 % | 5.9 % | 38.1 % | 2.0 % |
+| Confirmation forks (600-607) | 59.0 % | 7.6 % | 3.4 % | 16.9 % | 11.2 % | 1.9 % |
+
+- **Near-misses are a minority of the failures:** 16-21 % on new tools, about a
+  third on the training tools, 6 % on the hammers and hooks. The main failure
+  on new tools is leaving the path by more than 3.5 cm; on the hammers and
+  hooks it is losing the disk.
+- **They depend on the tool, not on chance.** The 16 of 64 tools with the most
+  near-misses hold 45 % of them (16 of 64 is 25 %), and a tool's near-miss rate
+  agrees between seeds 1-5 and 6-10 (Spearman 0.86). The rate does not follow
+  length or lever arm (|ρ| ≤ 0.10); it is highest for flat or wide heads
+  (prism, plate and fork, 8-9 % of episodes) and lowest for sphere and box
+  heads (3-4 %), which points to the contact geometry.
 
 ### Running on UCloud
 
