@@ -31,7 +31,7 @@ import numpy as np
 SIM_FLAGGED = (102, 103, 106, 108, 112, 114, 204)
 DESCRIPTORS = ("length", "lever_arm", "tip_offset", "tip_width", "mass", "parts", "bends")
 OUTCOMES = ("success", "never_moved", "stopped_short", "left_path", "no_stable_finish")
-POLICY_ORDER = ("blind", "memory", "geometry")
+POLICY_ORDER = ("blind", "memory", "rma", "rma_tcn", "geometry", "pointnet")
 
 
 def ranks(values) -> np.ndarray:
@@ -95,9 +95,8 @@ def main():
         if path is not None and path.exists():
             parser.error(f"Refusing to overwrite: {path}")
 
-    from effector_geometry import generate
     from effector_geometry.descriptors import tool_descriptors
-    from effector_geometry.protocol import TOOL_SETS
+    from effector_geometry.protocol import TOOL_SETS, protocol_tool
 
     rows = load_rows(args.csv)
     if "share_success" not in rows[0]:
@@ -105,7 +104,7 @@ def main():
     table = per_tool(rows)
     policies = [p for p in POLICY_ORDER if p in table] + sorted(set(table) - set(POLICY_ORDER))
     tools = sorted({t for p in table.values() for t in p})
-    descriptors = {t: tool_descriptors(generate(t)) for t in tools}
+    descriptors = {t: tool_descriptors(protocol_tool(t)) for t in tools}
     tool_set = {t: name for name, members in TOOL_SETS.items() for t in members}
     report = {
         "tools": tools,
@@ -143,6 +142,8 @@ def main():
     why = {}
     for set_name, members in TOOL_SETS.items():
         present = [t for t in members if t in tools]
+        if not present:
+            continue
         for policy in policies:
             shares = {o: float(np.mean([table[policy][t][f"share_{o}"] for t in present]))
                       for o in OUTCOMES}

@@ -7,9 +7,9 @@ from pathlib import Path
 import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
-from mjlab.tasks.manipulation.config.yam.rl_cfg import yam_lift_cube_ppo_runner_cfg
 
 from effector_geometry.model import Tool
+from effector_geometry.policies import POLICIES, geometry_mode_for_policy, runner_cfg
 from effector_geometry.pushing_task import pushing_cfg, stable_at_goal
 
 
@@ -19,6 +19,12 @@ def main():
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--tool-seed", type=int, default=15)
     parser.add_argument("--design", type=Path, help="Use the tool design from training")
+    parser.add_argument("--policy", choices=POLICIES, default="mlp")
+    parser.add_argument(
+        "--geometry-obs",
+        action="store_true",
+        help="The checkpoint observes tool geometry (trained with --geometry-obs)",
+    )
     parser.add_argument("--num-envs", type=int, default=32)
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--clip-actions", type=float, default=1.0)
@@ -26,13 +32,23 @@ def main():
     args = parser.parse_args()
     if args.clip_actions <= 0:
         parser.error("--clip-actions must be positive")
+    try:
+        geometry_obs = geometry_mode_for_policy(args.policy, args.geometry_obs)
+    except ValueError as error:
+        parser.error(str(error))
 
     tool = Tool.load(args.design) if args.design else None
-    cfg = pushing_cfg(args.panda_xml, args.tool_seed, args.num_envs, tool=tool)
+    cfg = pushing_cfg(
+        args.panda_xml,
+        args.tool_seed,
+        args.num_envs,
+        tool=tool,
+        geometry_obs=geometry_obs,
+    )
     cfg.seed = args.seed
     cfg.episode_length_s = 11.0
     raw = ManagerBasedRlEnv(cfg, device=args.device)
-    agent = yam_lift_cube_ppo_runner_cfg()
+    agent = runner_cfg(args.policy)
     agent.clip_actions = args.clip_actions
     env = RslRlVecEnvWrapper(raw, clip_actions=agent.clip_actions)
     if args.checkpoint:

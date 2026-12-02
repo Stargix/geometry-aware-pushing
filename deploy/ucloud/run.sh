@@ -77,7 +77,7 @@ BENCH_ARGS="${BENCH_ARGS:-}"
 # Each setting takes several values; all combinations run in one simulation.
 SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0.7 1.0 --reposition 35 180}"
 
-stage="${1:?usage: run.sh check|sweep|starts|smoke|train|evaluate CHECKPOINT...|summarize|contacts|benchmark|render ARGS...}"
+stage="${1:?usage: run.sh check|sweep|starts|smoke|train|rma TEACHER...|evaluate CHECKPOINT...|summarize|contacts|benchmark|render ARGS...}"
 cd "$REPO"
 # New containers lack the EGL loader MuJoCo imports; setup.sh installs it per job.
 if ! ldconfig -p | grep -q libEGL.so.1; then
@@ -166,6 +166,21 @@ case "$stage" in
                 ${ENTROPY_COEF:+--entropy-coef "$ENTROPY_COEF"} ${start_args[@]+"${start_args[@]}"}
         done
         ;;
+    rma)
+        [ $# -ge 2 ] || { echo "rma needs one or more PointNet teacher checkpoint paths" >&2; exit 2; }
+        [ -z "$CONTACT_STARTS" ] || make_starts
+        rma_tool_args=(--tool-seed "$TOOL_SEED")
+        [ -n "$TRAIN_TOOLS" ] && rma_tool_args=(--tool-seeds $TRAIN_TOOLS)
+        for teacher in "${@:2}"; do
+            t_run="$(basename "$(dirname "$teacher")")"
+            t_seed="${t_run##*_seed}"
+            python scripts/train_rma_student.py --panda-xml "$PANDA_XML" --teacher "$teacher" \
+                --policy "${RMA_POLICY:-rma}" --task "$TASK" --path-reward "$PATH_REWARD" \
+                "${rma_tool_args[@]}" --num-envs "$NUM_ENVS" \
+                --iterations "${RMA_ITERATIONS:-300}" --seed "${t_seed:-1}" \
+                ${start_args[@]+"${start_args[@]}"}
+        done
+        ;;
     evaluate)
         [ $# -ge 2 ] || { echo "evaluate needs one or more checkpoint paths" >&2; exit 2; }
         make_scenarios
@@ -174,11 +189,16 @@ case "$stage" in
             run="$(basename "$(dirname "$checkpoint")")"
             name="${run}_$(basename "$checkpoint" .pt)"
             # Multi-tool runs ("_tools<K>_" in the name) are evaluated tool by tool with
-            # mesh parts; "_geo_" runs observe the tool's geometry; "_lstm_" runs use
-            # the recurrent policy.
+            # mesh parts; "_geo_" runs observe the tool's geometry; "_lstm_", "_pointnet_",
+            # "_rma_tcn_" and "_rma_" select the policy network.
             geometry=()
             case "$run" in *_geo_*) geometry=(--geometry-obs) ;; esac
-            case "$run" in *_lstm_*) geometry+=(--policy lstm) ;; esac
+            case "$run" in
+                *_rma_tcn_*) geometry+=(--policy rma_tcn) ;;
+                *_rma_*) geometry+=(--policy rma) ;;
+                *_pointnet_*) geometry+=(--policy pointnet) ;;
+                *_lstm_*) geometry+=(--policy lstm) ;;
+            esac
             case "$run" in
                 *_tools[0-9]*_*)
                     for tool in $EVAL_TOOLS; do

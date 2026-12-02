@@ -8,9 +8,13 @@ import argparse
 import json
 from pathlib import Path
 
-from effector_geometry import generate
 from effector_geometry.descriptors import tool_descriptors
-from effector_geometry.protocol import HELD_OUT_TOOLS, TRAINING_TOOLS
+from effector_geometry.protocol import (
+    HELD_OUT_TOOLS,
+    TRAINING_TOOLS,
+    UNSEEN_FAMILY_TOOLS,
+    protocol_tool,
+)
 
 
 def main():
@@ -19,19 +23,34 @@ def main():
         "--tool-seeds",
         type=int,
         nargs="*",
-        default=[*TRAINING_TOOLS, *HELD_OUT_TOOLS],
-        help="Generator seeds (default: the protocol's training and held-out tools)",
+        help="Generator seeds (default: protocol training and held-out tools)",
+    )
+    parser.add_argument(
+        "--include-unseen",
+        action="store_true",
+        help="Include protocol v3 unseen-family tools (seeds 300-307) in the default list",
     )
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if args.out is not None and args.out.exists():
         parser.error(f"Refusing to overwrite: {args.out}")
+    seeds = args.tool_seeds
+    if seeds is None:
+        seeds = [*TRAINING_TOOLS, *HELD_OUT_TOOLS]
+        if args.include_unseen:
+            seeds.extend(UNSEEN_FAMILY_TOOLS)
     rows = []
     print("seed  set       route      bends head        parts length lever tip-off tip-w  mass")
-    for seed in args.tool_seeds:
-        row = tool_descriptors(generate(seed))
+    for seed in seeds:
+        row = tool_descriptors(protocol_tool(seed))
         row["set"] = (
-            "held-out" if seed in HELD_OUT_TOOLS else "training" if seed in TRAINING_TOOLS else "-"
+            "held-out"
+            if seed in HELD_OUT_TOOLS
+            else "unseen"
+            if seed in UNSEEN_FAMILY_TOOLS
+            else "training"
+            if seed in TRAINING_TOOLS
+            else "-"
         )
         rows.append(row)
         print(

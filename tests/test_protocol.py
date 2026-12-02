@@ -1,24 +1,42 @@
-"""Check the evaluation protocol's tool split and its guard against leakage."""
+"""Check the evaluation protocol's tool splits and its guard against leakage."""
 
 import pytest
 
+from effector_geometry.model import TRAIN_SHAPES, UNSEEN_SHAPES
 from effector_geometry.protocol import (
     HELD_OUT_TOOLS,
     TRAINING_TOOLS,
+    UNSEEN_FAMILY_TOOLS,
     check_training_tools,
+    protocol_tool,
 )
 
 
 def test_training_and_held_out_tools_are_disjoint():
     assert len(TRAINING_TOOLS) == 16 and len(HELD_OUT_TOOLS) == 8
+    assert len(UNSEEN_FAMILY_TOOLS) == 8
     assert not set(TRAINING_TOOLS) & set(HELD_OUT_TOOLS)
+    assert not set(TRAINING_TOOLS) & set(UNSEEN_FAMILY_TOOLS)
+    assert not set(HELD_OUT_TOOLS) & set(UNSEEN_FAMILY_TOOLS)
 
 
-def test_held_out_tools_are_refused_for_training():
+def test_held_out_and_unseen_tools_are_refused_for_training():
     check_training_tools(TRAINING_TOOLS)
     check_training_tools([15])
     with pytest.raises(ValueError, match=r"\[200\]"):
         check_training_tools([100, 200])
+    with pytest.raises(ValueError, match=r"\[300\]"):
+        check_training_tools([100, 300])
+
+
+def test_protocol_tool_builds_unseen_families_without_changing_seen_seeds():
+    from effector_geometry import generate
+
+    assert protocol_tool(100).digest == generate(100).digest
+    assert protocol_tool(200).digest == generate(200).digest
+    unseen_heads = {protocol_tool(seed).topology.split(":")[-1] for seed in UNSEEN_FAMILY_TOOLS}
+    assert unseen_heads == set(UNSEEN_SHAPES)
+    assert not (unseen_heads & set(TRAIN_SHAPES))
 
 
 def test_extrapolation_tools_are_the_held_out_tools_outside_the_training_range():

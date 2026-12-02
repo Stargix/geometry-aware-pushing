@@ -44,7 +44,11 @@ FAMILIES = ("straight", "curve")
 
 
 def policy_name(report: dict) -> str:
-    """The protocol's policy label of an evaluation (blind, memory or geometry)."""
+    """The protocol's policy label of an evaluation (blind, memory, rma, geometry, pointnet)."""
+    if report.get("policy") in ("rma", "rma_tcn"):
+        return str(report["policy"])
+    if report.get("policy") == "pointnet":
+        return "pointnet"
     if report.get("policy") == "lstm":
         return "memory+geometry" if report.get("geometry_obs") else "memory"
     return "geometry" if report.get("geometry_obs") else "blind"
@@ -65,22 +69,42 @@ def project(positions: np.ndarray, path: np.ndarray):
     return arc, distance[rows, index], cumulative[-1]
 
 
-def episode_measures(trace: np.ndarray, path: np.ndarray) -> dict:
-    """Measures of one episode from its disk trace (T, 2) and path (N, 2)."""
+def episode_measures(
+    trace: np.ndarray, path: np.ndarray, latent_error: np.ndarray | None = None
+) -> dict:
+    """Measures of one episode from its disk trace (T, 2), path (N, 2), and optional RMA error."""
     moved = np.linalg.norm(trace - trace[0], axis=-1) >= MOVE_THRESHOLD
+    lat_t0 = float(latent_error[0]) if latent_error is not None else math.nan
     if not moved.any():
-        return {"engaged": False, "engage_s": math.nan, "worst_fraction": math.nan,
-                "early_error": math.nan, "late_error": math.nan}
+        lat_pre = float(latent_error[-1]) if latent_error is not None else math.nan
+        return {
+            "engaged": False,
+            "engage_s": math.nan,
+            "worst_fraction": math.nan,
+            "early_error": math.nan,
+            "late_error": math.nan,
+            "latent_t0": lat_t0,
+            "latent_pre_contact": lat_pre,
+            "latent_post_contact": math.nan,
+        }
+    engage_idx = int(moved.argmax())
     arc, cross, total = project(trace, path)
     fraction = arc / total
     worst = int(cross.argmax())
     early = fraction < FIRST_CHECKPOINT
+    lat_pre = (
+        float(latent_error[max(0, engage_idx - 1)]) if latent_error is not None else math.nan
+    )
+    lat_post = float(latent_error[engage_idx:].mean()) if latent_error is not None else math.nan
     return {
         "engaged": True,
-        "engage_s": (int(moved.argmax()) + 1) * STEP_DT,
+        "engage_s": (engage_idx + 1) * STEP_DT,
         "worst_fraction": float(fraction[worst]),
         "early_error": float(cross[early].max()) if early.any() else 0.0,
         "late_error": float(cross[~early].max()) if (~early).any() else 0.0,
+        "latent_t0": lat_t0,
+        "latent_pre_contact": lat_pre,
+        "latent_post_contact": lat_post,
     }
 
 
@@ -113,7 +137,13 @@ def checkpoint_measures(folder: Path) -> dict:
     for family in FAMILIES:
         data = np.load(folder / f"{family}_traces.npz")
         trace, paths = data["trace"], data["path"]  # (T, E, 2), (E, N, 2)
-        measures = [episode_measures(trace[:, e], paths[e]) for e in range(paths.shape[0])]
+        lat_err = data["latent_error"] if "latent_error" in data else None
+        measures = [
+            episode_measures(
+                trace[:, e], paths[e], lat_err[:, e] if lat_err is not None else None
+            )
+            for e in range(paths.shape[0])
+        ]
         episodes += measures
         success += report["families"][family]["success"]
         reasons = report["families"][family].get("reasons")
@@ -122,6 +152,10 @@ def checkpoint_measures(folder: Path) -> dict:
     engaged = [e for e in episodes if e["engaged"]]
     def mean(key):
         return float(np.mean([e[key] for e in engaged])) if engaged else math.nan
+
+    def all_mean(key):
+        vals = [e[key] for e in episodes if not math.isnan(e[key])]
+        return float(np.mean(vals)) if vals else math.nan
 
     return {
         "policy": policy_name(report),
@@ -137,6 +171,9 @@ def checkpoint_measures(folder: Path) -> dict:
         ),
         "early_error_cm": mean("early_error") * 100,
         "late_error_cm": mean("late_error") * 100,
+        "latent_t0": all_mean("latent_t0"),
+        "latent_pre_contact": all_mean("latent_pre_contact"),
+        "latent_post_contact": mean("latent_post_contact"),
         **{
             f"share_{name}": (outcomes.count(name) / len(outcomes) if outcomes else math.nan)
             for name in OUTCOMES
@@ -198,7 +235,7 @@ def main():
 
     from effector_geometry.protocol import TOOL_SETS
 
-    order = ("blind", "memory", "geometry")
+    order = ("blind", "memory", "rma", "rma_tcn", "geometry", "pointnet")
     present = {r["policy"] for r in rows}
     policies = [p for p in order if p in present] + sorted(present - set(order))
     print("succ%: success; eng%: episodes where the disk moved; eng s: time to move it 5 mm;")

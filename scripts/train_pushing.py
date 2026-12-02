@@ -9,11 +9,10 @@ from pathlib import Path
 from mjlab.scripts.train import TrainConfig, launch_training
 from mjlab.tasks.registry import register_mjlab_task
 
-from effector_geometry import generate
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
-from effector_geometry.policies import POLICIES, runner_cfg
-from effector_geometry.protocol import check_training_tools
+from effector_geometry.policies import POLICIES, geometry_mode_for_policy, runner_cfg
+from effector_geometry.protocol import check_training_tools, protocol_tool
 from effector_geometry.pushing_task import PATH_REWARDS, TASKS, pushing_cfg
 
 
@@ -55,8 +54,8 @@ def main():
         "--policy",
         choices=POLICIES,
         default="mlp",
-        help="mlp: feed-forward (sees the current observation only); lstm: recurrent, "
-        "can use the history of its motions and the disk's reactions",
+        help="mlp: feed-forward; lstm: recurrent (infers tool from interaction); "
+        "pointnet: permutation-invariant PointNet encoder over 128 points + normals",
     )
     parser.add_argument(
         "--geometry-obs",
@@ -85,10 +84,15 @@ def main():
         if args.num_envs % len(args.tool_seeds):
             parser.error("--num-envs must be a multiple of the number of tools")
 
+    try:
+        geometry_obs = geometry_mode_for_policy(args.policy, args.geometry_obs)
+    except ValueError as error:
+        parser.error(str(error))
+
     if args.tool_seeds is not None:
-        tools = [generate(seed) for seed in args.tool_seeds]
+        tools = [protocol_tool(seed) for seed in args.tool_seeds]
     else:
-        tools = [Tool.load(args.design) if args.design else generate(args.tool_seed)]
+        tools = [Tool.load(args.design) if args.design else protocol_tool(args.tool_seed)]
     try:
         check_training_tools([tool.seed for tool in tools])
     except ValueError as error:
@@ -129,10 +133,14 @@ def main():
         contact_starts=contact_starts,
         contact_start_probability=args.contact_start_probability,
         tools=tools if multi else None,
-        geometry_obs=args.geometry_obs,
+        geometry_obs=geometry_obs,
         # A world whose physics diverges is reset instead of stopping the run with
         # NaN observations (seen once in 16 x 1024 multi-tool worlds, job 19).
         nan_reset=True,
+        # The PointNet policy trains on a new random cloud of its tool every episode,
+        # so it cannot use a fixed cloud as a tool label; evaluation uses the
+        # canonical cloud (pushing_cfg's default).
+        point_augmentation=geometry_obs == "pointnet",
     )
     agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"

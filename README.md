@@ -40,11 +40,14 @@ research environment yet.
 
 ```bash
 geometry-pushing sample --seed 100 --count 12 --points 1024 --out outputs/example
+geometry-pushing splits --out outputs/splits --train-count 64 --seen-count 24 --unseen-count 24
 geometry-pushing gallery outputs/example
 geometry-pushing view --design outputs/example/seed_000100/design.json
 ```
 
 The gallery uses MuJoCo rendering; headless Linux requires EGL support. The viewer requires a graphical display. The generator refuses to overwrite an existing asset bank. Generated files are ignored by Git.
+
+`geometry-pushing splits` exports reproducible `train`, `test_seen`, and `test_unseen` tool banks with `splits_manifest.json`. `train` and `test_seen` draw from the 12 default `COMPOSED_SHAPES` families (preserving all existing tool seeds and digests), while `test_unseen` draws exclusively from the held-out `UNSEEN_SHAPES` families (`hammer` and `hook`).
 
 Each tool includes `design.json`, `tool.xml`, `scene.xml`, `surface.npz` and `validation.json`. The point cloud is expressed in the mounting frame, in metres; local +Z points away from the flange. `tool.xml` contains a single rigid body with compound collision geometry. Seeds are reproducible for a given code version and configuration; save the generated designs and commit hash for experiments.
 
@@ -468,7 +471,13 @@ named here as extrapolation cases: 202 is longer (30 cm; training at most 25 cm)
 training at most 11 and 9 cm). They are the only held-out tools outside the
 training tools' range on any descriptor (a test checks this). All tools are simulated with
 their parts as convex meshes (`mesh_parts`), in training and evaluation alike.
-`scripts/describe_tools.py` lists the shape descriptors of all 24 tools.
+`scripts/describe_tools.py` lists the shape descriptors of all 24 tools (pass `--include-unseen` to also list the 8 unseen-family tools).
+
+**Protocol v3 extension (PointNet teacher, RMA student, and unseen families).** To test whether the 37-point generalization drop of the raw-point `geometry` MLP comes from memorizing ordered point lists—and whether supervised Rapid Motor Adaptation (RMA) beats end-to-end recurrent RL (`memory`)—Protocol v3 (`effector_geometry/protocol.py`, `effector_geometry/geometry_encoder.py`, `effector_geometry/rma.py`) adds:
+
+- `--policy pointnet --geometry-obs` (Phase-1 teacher): appends `128 x 6` mount-frame surface positions and outward unit normals (`[x, y, z, nx, ny, nz]`) after the state terms and encodes them with `PointNetModel` (shared per-point MLP, LayerNorm, and symmetric max pooling to a 64-D shape embedding $z^*$ before the actor and critic MLPs). In training, every episode draws a new cloud for its tool: 128 of 1024 surface samples, with 2 mm Gaussian noise on the positions (`pushing_cfg(point_augmentation=True)`; actor and critic see the same draw). With one fixed cloud per tool, the 16 training tools would give only 16 distinct inputs, which a policy can use as tool labels; permutation invariance alone does not prevent that. Evaluation and RMA distillation use each tool's fixed canonical cloud;
+- `scripts/train_rma_student.py` (`--policy rma` or `--policy rma_tcn`, Phase-2 student; `run.sh rma`): freezes the PointNet teacher's state normalizer and action MLP and trains an adaptation module $\hat{z}_t = \phi(s_{\le t})$ (`rma`: 256-unit LSTM matching `memory`; `rma_tcn`: 50-step 1D-TCN as in Kumar et al., 2021) via supervised MSE $\|\hat{z}_t - z^*\|_2^2$ on student rollouts with **zero** geometry input at test time (`evaluate_path.py` and `analyze_traces.py` also log $\|\hat{z}_t - z^*\|_2$ at $t=0$, pre-contact, and post-contact);
+- `UNSEEN_FAMILY_TOOLS` (seeds `300-307`, `EVAL_TOOLS="300 301 302 303 304 305 306 307"` in `run.sh`): 8 out-of-distribution held-out tools generated from `UNSEEN_SHAPES` (`hammer` and `hook`), refused by `check_training_tools` and summarized separately as `on unseen-family tools`.
 
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with

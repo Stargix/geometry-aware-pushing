@@ -11,6 +11,9 @@ import numpy as np
 
 SHAPES = ("sphere", "ellipsoid", "box", "pyramid", "frustum", "polyhedron", "prism")
 COMPOSED_SHAPES = SHAPES + ("cross", "diamond", "cylinder", "plate", "scoop")
+TRAIN_SHAPES = COMPOSED_SHAPES
+UNSEEN_SHAPES = ("hammer", "hook")
+ALL_SHAPES = COMPOSED_SHAPES + UNSEEN_SHAPES
 
 
 @dataclass(frozen=True)
@@ -27,7 +30,7 @@ class GeneratorConfig:
     def validate(self) -> None:
         if not 0.001 <= self.shell_thickness <= 0.008:
             raise ValueError("shell_thickness must be 1..8 mm")
-        allowed = COMPOSED_SHAPES
+        allowed = ALL_SHAPES
         if not self.heads or set(self.heads) - set(allowed):
             raise ValueError(f"heads must be a nonempty subset of {allowed}")
         for name in ("head_radius",):
