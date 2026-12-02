@@ -159,6 +159,33 @@ def test_ablation_clouds_have_their_layout_in_training_and_evaluation(mode):
             assert (cloud[..., 2].diff(dim=1) >= 0).all()
 
 
+def test_probe_clouds_replace_the_observed_cloud_in_place():
+    pytest.importorskip("mjlab")
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+
+    from effector_geometry.probes import probe_clouds
+    from effector_geometry.pushing_task import pushing_cfg, replace_tool_clouds
+
+    # As evaluate_path.py does for a multi-tool checkpoint: one tool, mesh parts.
+    cfg = pushing_cfg(panda_xml(), num_envs=4, task="path", tool=generate(15),
+                      geometry_obs="pointnet64_xyz", mesh_tools=True)
+    order = {name: list(group.terms) for name, group in cfg.observations.items()}
+    clouds = probe_clouds("cloud_pose", mesh_parts(generate(15)), 4, 64, 3)
+    replace_tool_clouds(cfg, clouds)
+    assert {name: list(group.terms) for name, group in cfg.observations.items()} == order
+    env = ManagerBasedRlEnv(cfg, device="cpu")
+    obs, _ = env.reset()
+    size = 64 * 3
+    assert obs["actor"].shape[1] == 44 + size
+    # The probe's clouds are the trailing block, world by world, for actor and critic.
+    assert torch.allclose(obs["actor"][:, -size:], torch.as_tensor(clouds).reshape(4, -1))
+    assert torch.equal(obs["actor"][:, -size:], obs["critic"][:, -size:])
+    env.close()
+    with pytest.raises(ValueError):
+        replace_tool_clouds(cfg, clouds[:2])  # one cloud per world
+
+
 def test_nan_reset_resets_a_diverged_world():
     pytest.importorskip("mjlab")
     import torch

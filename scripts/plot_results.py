@@ -57,6 +57,8 @@ def index_evaluations(patterns, scenarios):
         report = json.loads(results.read_text())
         if Path(report["scenarios"]).name != scenarios or not report.get("checkpoint"):
             continue
+        if report.get("probe"):
+            continue  # Diagnostic probes (protocol v4) are not the policy's normal behaviour.
         seed = int(SEED.search(Path(report["checkpoint"]).parent.name).group(1))
         found[(policy_name(report), int(report["tool_seed"]), seed)] = folder
     return found

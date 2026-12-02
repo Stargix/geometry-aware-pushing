@@ -39,6 +39,10 @@ STARTS_SEED="${STARTS_SEED:-3003}"
 STARTS_COUNT="${STARTS_COUNT:-4096}"
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"
+# Diagnostic probe at evaluation time (effector_geometry/probes.py: cloud_fixed,
+# cloud_noise, cloud_pose, cloud_partial for PointNet policies, memory_reset for
+# recurrent ones); empty evaluates normally. Result folders get _probe-<name>.
+PROBE="${PROBE:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
 STARTS_FILE="${STARTS_FILE:-outputs/contact_starts/tool${TOOL_SEED}_seed${STARTS_SEED}_n${STARTS_COUNT}.pt}"
@@ -189,6 +193,7 @@ case "$stage" in
         [ $# -ge 2 ] || { echo "evaluate needs one or more checkpoint paths" >&2; exit 2; }
         make_scenarios
         set_name="$(basename "$SCENARIOS" .json)${CLIP_ACTIONS:+_clip$CLIP_ACTIONS}"
+        set_name+="${PROBE:+_probe-$PROBE}"
         for checkpoint in "${@:2}"; do
             run="$(basename "$(dirname "$checkpoint")")"
             name="${run}_$(basename "$checkpoint" .pt)"
@@ -215,7 +220,7 @@ case "$stage" in
                         python scripts/evaluate_path.py --panda-xml "$PANDA_XML" \
                             --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
                             --tool-seed "$tool" --mesh-parts ${geometry[@]+"${geometry[@]}"} \
-                            ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} \
+                            ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} ${PROBE:+--probe "$PROBE"} \
                             --out "outputs/eval/${name}_tool${tool}_${set_name}_$stamp"
                     done
                     ;;
@@ -223,7 +228,7 @@ case "$stage" in
                     python scripts/evaluate_path.py --panda-xml "$PANDA_XML" \
                         --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
                         --tool-seed "$TOOL_SEED" ${geometry[@]+"${geometry[@]}"} \
-                        ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} \
+                        ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} ${PROBE:+--probe "$PROBE"} \
                         --out "outputs/eval/${name}_${set_name}_$stamp"
                     ;;
             esac

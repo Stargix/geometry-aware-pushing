@@ -90,9 +90,9 @@ def test_action_limit_evaluations_form_their_own_group(summary_module, tmp_path)
     assert summary["path_ent0.002_tool15_abc model_999 clip0.7"]["straight"]["success_mean"] == 1.0
 
 
-def write_tool_eval(root, seed, tool, straight, curve):
+def write_tool_eval(root, seed, tool, straight, curve, probe=None):
     run = f"2026-01-01_00-00-00_path_limit_geo_tools16_abc_seed{seed}"
-    folder = root / f"{run}_model_999_tool{tool}"
+    folder = root / f"{run}_model_999_tool{tool}{f'_probe-{probe}' if probe else ''}"
     folder.mkdir()
 
     def family(success):
@@ -108,9 +108,44 @@ def write_tool_eval(root, seed, tool, straight, curve):
         "families": {"straight": family(straight), "curve": family(curve)},
         "tool_seed": tool,
         "mesh_parts": True,
+        "probe": probe,
     }
     (folder / "results.json").write_text(json.dumps(report))
     return folder / "results.json"
+
+
+def test_probe_evaluations_form_their_own_tool_set_groups(summary_module, tmp_path):
+    files = []
+    for seed in (1, 2, 3):
+        for tool in (400, 401):
+            files.append(write_tool_eval(tmp_path, seed, tool, [True] * 4, [True] * 4))
+            files.append(
+                write_tool_eval(tmp_path, seed, tool, [True, False] * 2, [True] * 4, "cloud_noise")
+            )
+    summary = summary_module.summarize(summary_module.load(files))
+    assert "path_limit_geo_tools16_abc model_999 probe-cloud_noise on tool400" in summary
+    # The confirmation sets are aggregated by default; 2 of their 16 tools are present.
+    aggregates = summary_module.aggregate_tool_sets(summary)
+    normal = aggregates[
+        "path_limit_geo_tools16_abc model_999 on confirmation held-out tools (2 of 16)"
+    ]
+    probed = aggregates[
+        "path_limit_geo_tools16_abc model_999 probe-cloud_noise on confirmation held-out tools "
+        "(2 of 16)"
+    ]
+    assert normal["both"]["per_seed"] == [1.0] * 3 and probed["both"]["per_seed"] == [0.75] * 3
+
+
+def test_paired_bootstrap_uses_the_per_seed_differences(summary_module):
+    # Seeds differ a lot, but the probe lowers every seed by about 10 points.
+    normal = [0.9, 0.5, 0.7, 0.3, 0.8]
+    probed = [0.81, 0.39, 0.6, 0.21, 0.69]
+    paired = summary_module.bootstrap_paired_difference(probed, normal)
+    unpaired = summary_module.bootstrap_difference(probed, normal)
+    assert paired["difference"] == pytest.approx(-0.1) == unpaired["difference"]
+    assert paired["excludes_zero"] and not unpaired["excludes_zero"]
+    with pytest.raises(ValueError):
+        summary_module.bootstrap_paired_difference(probed, normal[:4])
 
 
 def test_multi_tool_evaluations_are_averaged_over_each_tool_set(summary_module, tmp_path):

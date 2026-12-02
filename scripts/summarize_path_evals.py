@@ -11,11 +11,14 @@ completion. Single episodes are not repeatable on the GPU, so compare groups by
 these seed statistics, not by individual seeds or cases.
 
 For multi-tool checkpoints, the protocol's tool sets (``effector_geometry.protocol``:
-held-out and training tools) are also aggregated: per seed, success is averaged
-over the set's tools (straight, curve, and both path types together), then
-reported as mean and standard deviation over seeds. Success on the held-out
-tools, both path types, is the protocol's primary metric. A set is complete when
-every tool in it was evaluated for that seed; partial sets are labelled.
+held-out, unseen-family and training tools, and protocol v4's confirmation sets)
+are also aggregated: per seed, success is averaged over the set's tools
+(straight, curve, and both path types together), then reported as mean and
+standard deviation over seeds. Success on the held-out tools, both path types,
+is the protocol's primary metric. A set is complete when every tool in it was
+evaluated for that seed; partial sets are labelled. Evaluations under a
+diagnostic probe (evaluate_path.py --probe) form their own groups ("probe-<name>");
+compare one with the same checkpoints' normal evaluation using --compare --paired.
 
 A seed whose mean completion over both path types is below --stalled is listed
 as stalled (the policy never learned to push); it is still included in the
@@ -31,9 +34,10 @@ from pathlib import Path
 
 import numpy as np
 
-from effector_geometry.protocol import TOOL_SETS
+from effector_geometry.protocol import CONFIRMATION_TOOL_SETS, TOOL_SETS
 
 FAMILIES = ("straight", "curve")
+ALL_TOOL_SETS = {**TOOL_SETS, **CONFIRMATION_TOOL_SETS}
 TOOL_GROUP = re.compile(r"^(?P<base>.+) on tool(?P<tool>\d+)$")
 # Optional "YYYY-MM-DD_hh-mm-ss_" prefix added by the runner, then the setting and seed.
 RUN_NAME = re.compile(
@@ -45,6 +49,11 @@ def clip_tag(report):
     """Evaluations with a different action limit are a separate group."""
     clip = report.get("clip_actions", 1.0)
     return "" if clip == 1.0 else f" clip{clip:g}"
+
+
+def probe_tag(report):
+    """Evaluations under a diagnostic probe are a separate group."""
+    return f" probe-{report['probe']}" if report.get("probe") else ""
 
 
 def tool_tag(report):
@@ -72,7 +81,8 @@ def load(results_files, scenarios=None):
             raise ValueError(f"Unrecognised run name: {checkpoint.parent.name}")
         evaluations.append(
             {
-                "group": f"{match['setting']} {checkpoint.stem}{clip_tag(report)}{tool_tag(report)}",
+                "group": f"{match['setting']} {checkpoint.stem}{clip_tag(report)}"
+                f"{probe_tag(report)}{tool_tag(report)}",
                 "seed": int(match["seed"]),
                 "scenarios": Path(report["scenarios"]).name,
                 "families": report["families"],
@@ -132,7 +142,7 @@ def spread(values):
     }
 
 
-def aggregate_tool_sets(summary, tool_sets=TOOL_SETS):
+def aggregate_tool_sets(summary, tool_sets=ALL_TOOL_SETS):
     """Average success over each tool set per seed, for groups evaluated tool by tool."""
     by_base = {}
     for group, entry in summary.items():
@@ -188,6 +198,27 @@ def bootstrap_difference(first, second, samples=10000, seed=0):
     low, high = np.percentile(draws, [2.5, 97.5])
     return {
         "difference": float(first.mean() - second.mean()),
+        "low": float(low),
+        "high": float(high),
+        "excludes_zero": bool(low > 0 or high < 0),
+    }
+
+
+def bootstrap_paired_difference(first, second, samples=10000, seed=0):
+    """Mean of ``first`` minus ``second`` for the same seeds, with a 95 % bootstrap interval.
+
+    For a probe against the same checkpoints' normal evaluation: the values are
+    paired by training seed, so the per-seed differences are resampled.
+    """
+    first, second = np.asarray(first, dtype=float), np.asarray(second, dtype=float)
+    if first.shape != second.shape:
+        raise ValueError("Paired values need the same seeds")
+    differences = first - second
+    rng = np.random.default_rng(seed)
+    draws = rng.choice(differences, (samples, len(differences))).mean(axis=1)
+    low, high = np.percentile(draws, [2.5, 97.5])
+    return {
+        "difference": float(differences.mean()),
         "low": float(low),
         "high": float(high),
         "excludes_zero": bool(low > 0 or high < 0),
@@ -275,7 +306,15 @@ def main():
         "'on held-out tools'); prints FIRST minus SECOND for both path types together, "
         "with a 95 %% bootstrap interval over seeds",
     )
+    parser.add_argument(
+        "--paired",
+        action="store_true",
+        help="With --compare: the two labels are the same checkpoints (e.g. a probe and the "
+        "normal evaluation), so compare seed by seed on their common seeds",
+    )
     args = parser.parse_args()
+    if args.paired and not args.compare:
+        parser.error("--paired needs --compare")
     files = [p / "results.json" if p.is_dir() else p for p in args.results]
     evaluations = load(files, args.scenarios)
     if not evaluations:
@@ -288,17 +327,32 @@ def main():
         missing = [label for label in args.compare if label not in aggregates]
         if missing:
             parser.error(f"Unknown tool-set labels: {missing}")
-        first, second = (aggregates[label]["both"]["per_seed"] for label in args.compare)
-        result = bootstrap_difference(first, second)
+        a, b = (aggregates[label] for label in args.compare)
+        if args.paired:
+            seeds = sorted(set(a["seeds"]) & set(b["seeds"]))
+            if not seeds:
+                parser.error("--paired: the two labels share no seeds")
+            first, second = (
+                [dict(zip(x["seeds"], x["both"]["per_seed"]))[s] for s in seeds] for x in (a, b)
+            )
+            result = bootstrap_paired_difference(first, second)
+        else:
+            first, second = a["both"]["per_seed"], b["both"]["per_seed"]
+            result = bootstrap_difference(first, second)
         verdict = "excludes zero" if result["excludes_zero"] else "includes zero"
+        pairing = f", paired over {len(first)} seeds" if args.paired else ""
         print(
             f"{args.compare[0]} minus {args.compare[1]}: "
             f"{result['difference'] * 100:+.1f} points, 95 % interval "
-            f"[{result['low'] * 100:+.1f}, {result['high'] * 100:+.1f}] ({verdict})"
+            f"[{result['low'] * 100:+.1f}, {result['high'] * 100:+.1f}] ({verdict}{pairing})"
         )
-        comparison = {"first": args.compare[0], "second": args.compare[1], **result}
-        a, b = (aggregates[label] for label in args.compare)
-        if a["tools"] == b["tools"] and len(a["tools"]) > 1:
+        comparison = {
+            "first": args.compare[0],
+            "second": args.compare[1],
+            "paired": args.paired,
+            **result,
+        }
+        if not args.paired and a["tools"] == b["tools"] and len(a["tools"]) > 1:
             tools = bootstrap_difference_tools(a["both_per_tool"], b["both_per_tool"])
             verdict = "excludes zero" if tools["excludes_zero"] else "includes zero"
             print(

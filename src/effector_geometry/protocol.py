@@ -12,12 +12,19 @@ policies (blind, memory, and raw-point geometry). Version 3 adds:
 - ``UNSEEN_FAMILY_TOOLS`` (seeds 300-307): 8 out-of-distribution held-out tools
   generated from ``UNSEEN_SHAPES`` (``hammer`` and ``hook``), testing true unseen-
   family generalization alongside ``HELD_OUT_TOOLS`` (seeds 200-207).
+
+Version 4 (2 December) keeps every earlier setting and adds a confirmation: the
+held-out and unseen-family tools have guided two design decisions (the ablation's
+choice of ``pointnet64_xyz`` and the follow-up's ``memory_pointnet``), so the final
+claims are checked on new tools that no decision has seen (``CONFIRMATION_TOOL_SETS``,
+including a new family, ``CONFIRMATION_SHAPES``). It also fixes diagnostic probes of
+what ``memory_pointnet`` relies on (``DIAGNOSTIC_RUNS``, ``effector_geometry.probes``).
 """
 
 from .generator import generate
-from .model import UNSEEN_SHAPES, GeneratorConfig, Tool
+from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -118,6 +125,49 @@ FOLLOW_UP_COMPARISONS = (
     ("rma_xyz", "memory"),  # supervised adaptation vs end-to-end RL, same LSTM
 )
 
+# Protocol v4 confirmation, fixed before any result on these tools. New generator
+# seeds for each kind of test tool: the training distribution (16 tools, twice the
+# earlier held-out set), new instances of the hammer and hook families, and the new
+# fork family. Evaluated once, with the existing final checkpoints of the arms below
+# (no retraining), the same scenarios (EVALUATION_PATH_SEED) and seeds 1-10.
+CONFIRMATION_HELD_OUT_TOOLS = tuple(range(400, 416))
+CONFIRMATION_UNSEEN_TOOLS = tuple(range(500, 508))
+CONFIRMATION_NEW_FAMILY_TOOLS = tuple(range(600, 608))
+# Four hammers (500-503) and four hooks (504-507): a free draw over both families
+# gave seven hammers and one hook, too few hooks to test that family.
+CONFIRMATION_UNSEEN_HEADS = {
+    seed: (UNSEEN_SHAPES[0],) if seed < 504 else (UNSEEN_SHAPES[1],)
+    for seed in CONFIRMATION_UNSEEN_TOOLS
+}
+CONFIRMATION_TOOL_SETS = {
+    "confirmation held-out tools": CONFIRMATION_HELD_OUT_TOOLS,
+    "confirmation unseen-family tools": CONFIRMATION_UNSEEN_TOOLS,
+    "confirmation new-family tools": CONFIRMATION_NEW_FAMILY_TOOLS,
+}
+CONFIRMATION_ARMS = ("memory_pointnet", "memory", "pointnet64_xyz")
+# The follow-up's two claims for memory_pointnet, checked on each confirmation set.
+CONFIRMATION_COMPARISONS = (
+    ("memory_pointnet", "pointnet64_xyz"),
+    ("memory_pointnet", "memory"),
+)
+
+# Diagnostic probes (``effector_geometry.probes``) of the follow-up arms: which
+# probes each arm is evaluated under, on HELD_OUT_TOOLS and UNSEEN_FAMILY_TOOLS. Each
+# probe is compared with the same checkpoints' unprobed evaluation, paired by seed.
+# Shape: does the policy use the observed shape? Memory: does it use the history?
+# The cloud probes: how much does it lose when the observed cloud is imperfect?
+DIAGNOSTIC_RUNS = {
+    "memory_pointnet": (
+        "cloud_fixed",
+        "memory_reset",
+        "cloud_noise",
+        "cloud_pose",
+        "cloud_partial",
+    ),
+    "pointnet64_xyz": ("cloud_fixed", "cloud_noise", "cloud_pose", "cloud_partial"),
+    "memory": ("memory_reset",),
+}
+
 # Go/no-go check before the full study: blind and geometry, these seeds, on the
 # training tools.
 GO_SEEDS = (1, 2, 3)
@@ -126,15 +176,26 @@ GO_MAX_STALLED = 1
 
 
 def protocol_tool(seed: int) -> Tool:
-    """Build a protocol tool by seed, using ``UNSEEN_SHAPES`` for OOD seeds 300-307."""
+    """Build a protocol tool by seed.
+
+    Unseen-family seeds 300-307 use ``UNSEEN_SHAPES``, the confirmation's 500-507
+    hammers or hooks (``CONFIRMATION_UNSEEN_HEADS``), its new family (600-607)
+    ``CONFIRMATION_SHAPES``, every other seed the default generator.
+    """
     if seed in UNSEEN_FAMILY_TOOLS:
         return generate(seed, GeneratorConfig(heads=UNSEEN_SHAPES))
+    if seed in CONFIRMATION_UNSEEN_HEADS:
+        return generate(seed, GeneratorConfig(heads=CONFIRMATION_UNSEEN_HEADS[seed]))
+    if seed in CONFIRMATION_NEW_FAMILY_TOOLS:
+        return generate(seed, GeneratorConfig(heads=CONFIRMATION_SHAPES))
     return generate(seed)
 
 
 def check_training_tools(seeds) -> None:
-    """Refuse held-out or unseen-family tools anywhere training data is made."""
+    """Refuse held-out, unseen-family or confirmation tools anywhere training data is made."""
     reserved = set(HELD_OUT_TOOLS) | set(UNSEEN_FAMILY_TOOLS)
+    for members in CONFIRMATION_TOOL_SETS.values():
+        reserved |= set(members)
     leaked = sorted(set(seeds) & reserved)
     if leaked:
         raise ValueError(

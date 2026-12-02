@@ -113,3 +113,61 @@ def test_follow_up_arms_and_comparisons_are_consistent():
     # The new teacher is the ablation's best arm, and the new policy observes its cloud.
     assert FOLLOW_UP_ARMS["rma_xyz"][2] == FOLLOW_UP_ARMS["pointnet64_xyz"][0]
     assert geometry_mode_for_policy("lstm_pointnet64_xyz", True) == "pointnet64_xyz"
+
+
+def test_confirmation_tools_are_new_and_refused_for_training():
+    from effector_geometry.protocol import CONFIRMATION_TOOL_SETS
+
+    sets = [TRAINING_TOOLS, HELD_OUT_TOOLS, UNSEEN_FAMILY_TOOLS, *CONFIRMATION_TOOL_SETS.values()]
+    seeds = [seed for members in sets for seed in members]
+    assert len(seeds) == len(set(seeds))  # all disjoint
+    assert [len(m) for m in CONFIRMATION_TOOL_SETS.values()] == [16, 8, 8]
+    for members in CONFIRMATION_TOOL_SETS.values():
+        with pytest.raises(ValueError, match=rf"\[{members[0]}\]"):
+            check_training_tools([100, members[0]])
+
+
+def test_confirmation_tools_cover_each_family_without_changing_earlier_tools():
+    from effector_geometry import GeneratorConfig, generate
+    from effector_geometry.model import CONFIRMATION_SHAPES
+    from effector_geometry.protocol import (
+        CONFIRMATION_HELD_OUT_TOOLS,
+        CONFIRMATION_NEW_FAMILY_TOOLS,
+        CONFIRMATION_UNSEEN_TOOLS,
+    )
+
+    def head(seed):
+        return protocol_tool(seed).topology.split(":")[-1]
+
+    assert protocol_tool(300).digest == generate(300, GeneratorConfig(heads=UNSEEN_SHAPES)).digest
+    assert {head(s) for s in CONFIRMATION_HELD_OUT_TOOLS} <= set(TRAIN_SHAPES)
+    assert [head(s) for s in CONFIRMATION_UNSEEN_TOOLS] == ["hammer"] * 4 + ["hook"] * 4
+    assert {head(s) for s in CONFIRMATION_NEW_FAMILY_TOOLS} == set(CONFIRMATION_SHAPES)
+    assert not set(CONFIRMATION_SHAPES) & (set(TRAIN_SHAPES) | set(UNSEEN_SHAPES))
+
+
+def test_confirmation_and_diagnostics_use_the_follow_up_arms():
+    from effector_geometry.geometry_encoder import POINT_CLOUD_LAYOUTS
+    from effector_geometry.policies import RECURRENT_POINTNET_POLICIES, geometry_mode_for_policy
+    from effector_geometry.probes import CLOUD_PROBES, MEMORY_PROBES, PROBES
+    from effector_geometry.protocol import (
+        CONFIRMATION_ARMS,
+        CONFIRMATION_COMPARISONS,
+        DIAGNOSTIC_RUNS,
+        FOLLOW_UP_ARMS,
+    )
+
+    assert set(CONFIRMATION_ARMS) <= set(FOLLOW_UP_ARMS)
+    assert all(
+        a in CONFIRMATION_ARMS and b in CONFIRMATION_ARMS for a, b in CONFIRMATION_COMPARISONS
+    )
+    for arm, probes in DIAGNOSTIC_RUNS.items():
+        policy, geometry_obs, _ = FOLLOW_UP_ARMS[arm]
+        assert probes and set(probes) <= set(PROBES)
+        # Cloud probes need an observed PointNet cloud, the memory probe a recurrent policy.
+        if set(probes) & set(CLOUD_PROBES):
+            assert geometry_mode_for_policy(policy, geometry_obs) in POINT_CLOUD_LAYOUTS
+        if set(probes) & set(MEMORY_PROBES):
+            assert policy in ("lstm", *RECURRENT_POINTNET_POLICIES)
+    # memory_pointnet gets every probe: the shape, the memory and each cloud error.
+    assert set(DIAGNOSTIC_RUNS["memory_pointnet"]) == set(PROBES)

@@ -4,6 +4,7 @@ from .generator import generate
 from .model import (
     ALL_SHAPES,
     COMPOSED_SHAPES,
+    CONFIRMATION_SHAPES,
     TRAIN_SHAPES,
     UNSEEN_SHAPES,
     GeneratorConfig,
@@ -14,6 +15,7 @@ from .model import (
 __all__ = [
     "ALL_SHAPES",
     "COMPOSED_SHAPES",
+    "CONFIRMATION_SHAPES",
     "GeneratorConfig",
     "Part",
     "TRAIN_SHAPES",

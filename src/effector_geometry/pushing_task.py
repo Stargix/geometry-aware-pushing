@@ -167,6 +167,30 @@ def tool_geometry(env, points):
     return tool_points_local(env, points).reshape(env.num_envs, -1)
 
 
+def world_tool_geometry(env, clouds):
+    """Observation: one fixed cloud per world, (B, P, C) flattened (evaluation probes)."""
+    table = per_world(env, clouds)
+    if table.ndim != 3 or table.shape[0] != env.num_envs:
+        raise ValueError(f"Expected one cloud per world ({env.num_envs}), got {tuple(table.shape)}")
+    return table.reshape(env.num_envs, -1)
+
+
+def replace_tool_clouds(cfg, clouds):
+    """Observe ``clouds`` (one per world) instead of the tool's own cloud (evaluation probes).
+
+    The term keeps its place in every observation group, so PointNet models still
+    find the cloud in the trailing entries.
+    """
+    clouds = np.asarray(clouds, dtype=np.float32)
+    if clouds.ndim != 3 or clouds.shape[0] != cfg.scene.num_envs:
+        raise ValueError(f"Expected one cloud per world ({cfg.scene.num_envs}), got {clouds.shape}")
+    term = ObservationTermCfg(func=world_tool_geometry, params={"clouds": clouds.tolist()})
+    for group in cfg.observations.values():
+        if "tool_geometry" not in group.terms:
+            raise ValueError("The task has no tool geometry observation to replace")
+        group.terms["tool_geometry"] = term
+
+
 class AugmentedToolCloud:
     """Observation: each world's tool point cloud, drawn anew at every reset (training).
 

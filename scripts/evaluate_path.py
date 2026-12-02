@@ -3,6 +3,9 @@
 Every scenario runs once per family, all failed episodes included. Run this
 once per training seed with the same scenario file, then compare the JSON
 results. Without --checkpoint, random actions are evaluated as a reference.
+--probe evaluates under a diagnostic probe (effector_geometry/probes.py): the
+observed point cloud is altered, or a recurrent policy's memory is cleared every
+step; compare with the same checkpoint's normal evaluation.
 """
 
 import argparse
@@ -23,9 +26,26 @@ from effector_geometry.geometry_encoder import (
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.paths import FAMILIES, load_scenarios
-from effector_geometry.policies import POLICIES, RMA_POLICIES, geometry_mode_for_policy, runner_cfg
+from effector_geometry.policies import (
+    POLICIES,
+    RECURRENT_POINTNET_POLICIES,
+    RMA_POLICIES,
+    geometry_mode_for_policy,
+    runner_cfg,
+)
+from effector_geometry.probes import (
+    CLOUD_PROBES,
+    FIXED_CLOUD_TOOL,
+    MEMORY_PROBES,
+    PROBES,
+    probe_clouds,
+)
 from effector_geometry.protocol import protocol_tool
-from effector_geometry.pushing_task import pushing_cfg
+from effector_geometry.pushing_task import pushing_cfg, replace_tool_clouds
+
+# Policies whose recurrent state memory_reset clears (the RMA students keep their own
+# history buffers and are not probed).
+MEMORY_POLICIES = ("lstm", *RECURRENT_POINTNET_POLICIES)
 
 STEPS = 500
 
@@ -71,6 +91,15 @@ def evaluate_family(args, tool, params):
         mesh_tools=args.mesh_parts,
     )
     cfg.seed = args.seed
+    if args.probe in CLOUD_PROBES:
+        count, channels = POINT_CLOUD_LAYOUTS[geometry_mode_for_policy(args.policy, True)]
+        fixed = None
+        if args.probe == "cloud_fixed":
+            fixed = protocol_tool(FIXED_CLOUD_TOOL)
+            fixed = mesh_parts(fixed) if args.mesh_parts else fixed
+        replace_tool_clouds(
+            cfg, probe_clouds(args.probe, sim_tool, len(params), count, channels, fixed)
+        )
     # Longer than STEPS so no environment resets during evaluation.
     cfg.episode_length_s = 11.0
     raw = ManagerBasedRlEnv(cfg, device=args.device)
@@ -98,9 +127,14 @@ def evaluate_family(args, tool, params):
     origins = raw.scene.env_origins[:, :2]
     trace = []
     latent_errors = []
+    reset_memory = args.probe in MEMORY_PROBES
+    if reset_memory and not hasattr(actor_mod, "reset"):
+        raise ValueError(f"{args.probe} needs a recurrent policy with reset()")
     observations = env.get_observations()
     with torch.inference_mode():
         for _ in range(STEPS):
+            if reset_memory:
+                actor_mod.reset()  # The next step starts from a zero state.
             observations, _, _, _ = env.step(policy(observations))
             trace.append((disk.root_link_pos_w[:, :2] - origins).cpu().clone())
             if (
@@ -158,15 +192,26 @@ def main():
     )
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--clip-actions", type=float, default=1.0)
+    parser.add_argument(
+        "--probe",
+        choices=PROBES,
+        help="Diagnostic probe: " + "; ".join(f"{name}: {text}" for name, text in PROBES.items()),
+    )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--out", type=Path, required=True, help="Results directory")
     args = parser.parse_args()
     if args.clip_actions <= 0:
         parser.error("--clip-actions must be positive")
     try:
-        geometry_mode_for_policy(args.policy, args.geometry_obs)
+        mode = geometry_mode_for_policy(args.policy, args.geometry_obs)
     except ValueError as error:
         parser.error(str(error))
+    if args.probe and not args.checkpoint:
+        parser.error("--probe needs --checkpoint")
+    if args.probe in CLOUD_PROBES and mode not in POINT_CLOUD_LAYOUTS:
+        parser.error(f"--probe {args.probe} needs a PointNet policy with --geometry-obs")
+    if args.probe in MEMORY_PROBES and args.policy not in MEMORY_POLICIES:
+        parser.error(f"--probe {args.probe} needs a recurrent policy: {MEMORY_POLICIES}")
     if args.out.exists():
         parser.error(f"Refusing to overwrite results: {args.out}")
 
@@ -183,6 +228,7 @@ def main():
         "mesh_parts": args.mesh_parts,
         "seed": args.seed,
         "clip_actions": args.clip_actions,
+        "probe": args.probe,
         "families": {},
     }
     for family in FAMILIES:

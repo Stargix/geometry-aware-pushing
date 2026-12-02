@@ -515,6 +515,60 @@ adds three policies, fixed before their runs, with the comparisons
   (`_rma_pointnet64_xyz_`). As in protocol v3, each student takes its teacher's
   seed.
 
+**Protocol v4: confirmation on new tools, and diagnostic probes** (2 December,
+fixed before any result on these tools or probes). The held-out and
+unseen-family tools have now guided two design decisions: the ablation picked
+`pointnet64_xyz` and the follow-up `memory_pointnet` by their results there.
+Version 4 changes nothing that was already fixed. It checks the follow-up's
+claims on tools no decision has seen, and asks what `memory_pointnet` relies on.
+
+*Confirmation tools* (`CONFIRMATION_TOOL_SETS`; refused for training like the
+other test tools). New generator seeds, evaluated once:
+
+- 400-415: 16 tools from the training distribution, twice the earlier held-out
+  set. Ten of them lie outside the training tools' range on some descriptor
+  (the training tools have no prism or plate heads, and 402 is 31 cm long); they
+  are not singled out.
+- 500-507: new hammers (500-503) and hooks (504-507). A free draw over both
+  families gave seven hammers and one hook, so the family is fixed per seed.
+- 600-607: a new family, `fork` (`CONFIRMATION_SHAPES`): a crossbar with two to
+  four prongs and open gaps between them. It was added to the generator only now,
+  so no policy, design decision or check has seen one.
+
+The existing final checkpoints of `memory_pointnet`, `memory` and
+`pointnet64_xyz` (seeds 1-10, no retraining) are evaluated on these 32 tools with
+the frozen path set. The two follow-up claims (`CONFIRMATION_COMPARISONS`:
+`memory_pointnet` minus `pointnet64_xyz`, and minus `memory`) are tested on each
+set separately with a 95 % bootstrap interval over seeds. A claim is confirmed on
+a set if its interval excludes zero in the same direction as before; the sets are
+not pooled.
+
+*Diagnostic probes* (`effector_geometry/probes.py`, `DIAGNOSTIC_RUNS`;
+`evaluate_path.py --probe`, `PROBE=<name>` in `run.sh`). Each probe changes one
+input of an existing checkpoint; the tool, paths and physics are unchanged.
+
+| Probe | What changes | Question |
+| --- | --- | --- |
+| `cloud_fixed` | every tool is observed as training tool 100's cloud | does the policy use the observed shape? |
+| `memory_reset` | the LSTM state is cleared before every step | does it use the history of the interaction? |
+| `cloud_noise` | 5 mm noise on every point (training: 2 mm) | how robust is it to a noisy cloud? |
+| `cloud_pose` | cloud rotated 5° about a random axis and shifted 5 mm | ... to a mount calibration error? |
+| `cloud_partial` | only the side of the surface facing a random horizontal view | ... to one camera's view of the tool? |
+
+`memory_pointnet` is evaluated under all five, `pointnet64_xyz` under the four
+cloud probes, and `memory` under `memory_reset`, on the held-out and
+unseen-family tools (200-207, 300-307). Each probe is compared with the same
+checkpoints' normal evaluation, paired by seed (`summarize_path_evals.py --compare
+... --paired`: a 95 % bootstrap interval over the per-seed differences). How the
+results are read, fixed now:
+
+- If `cloud_fixed` lowers `memory_pointnet` to about `memory`'s level, its gain
+  over `memory` comes from the shape. If `memory_reset` lowers it to about
+  `pointnet64_xyz`'s level, its gain over `pointnet64_xyz` comes from the history.
+- Under the cloud errors, a policy that can also infer the tool from the
+  interaction should lose less than one that relies on the cloud alone; the two
+  policies' paired losses are compared descriptively.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and
@@ -928,8 +982,8 @@ results. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
 default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
 `CONTACT_STARTS`, the share of contact-start episodes, recorded with `run.sh starts`
 or automatically before training;
-`CLIP_ACTIONS` for evaluation; `EVAL_SEED`, default
-1001; `EVAL_COUNT`, paths per type, default 32) and writes a
+`CLIP_ACTIONS` and `PROBE` (a diagnostic probe, protocol v4) for evaluation;
+`EVAL_SEED`, default 1001; `EVAL_COUNT`, paths per type, default 32) and writes a
 log of each stage to `outputs/ucloud_logs`. For an unattended job, write the
 commands, one per line, to a plan file `plan.txt` next to the repository on
 `/work` and select `deploy/ucloud/batch.sh` as the batch script: it runs
@@ -938,7 +992,9 @@ writes `outputs/ucloud_logs/pipeline_latest.status` (`DONE` or `FAILED <step>`)
 and ends the job, so no GPU idles after a failure. Without a plan, `batch.sh` runs
 the single `STAGE` (and `CHECKPOINT`, space-separated, for `evaluate`) set at its
 top. Batch jobs stop at their time limit; continue an interrupted run with
-`--resume`.
+`--resume`. One evaluation (128 worlds) leaves most of a B200 idle, so a plan line
+can run several evaluate stages at once with `deploy/ucloud/parallel.sh 'COMMAND'
+'COMMAND' ...`, which fails if any of them fails.
 
 ## Working together
 
