@@ -30,9 +30,15 @@ OUTCOME_COLOURS = {"success": "#2ca02c", "failure": "#d62728"}
 
 
 def policy_name(report):
+    # The protocol v3 policies are labelled by their own names so they are never
+    # counted as the geometry MLP.
+    if report.get("policy") not in (None, "mlp", "lstm"):
+        return str(report["policy"])
     if report.get("policy") == "lstm":
         return "memory+geometry" if report.get("geometry_obs") else "memory"
-    return "geometry" if report.get("geometry_obs") else "blind"
+    if report.get("geometry_obs"):
+        return "geometry_aug" if "_geo_aug_" in str(report.get("checkpoint", "")) else "geometry"
+    return "blind"
 
 
 def index_evaluations(patterns, scenarios):

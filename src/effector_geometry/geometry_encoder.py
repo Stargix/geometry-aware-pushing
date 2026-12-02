@@ -23,7 +23,19 @@ SURFACE_SEED_OFFSET = 1_000_003
 DEFAULT_NUM_POINTS = 128
 POINT_FEATURE_DIM = 6  # (x, y, z, nx, ny, nz) in tool_mount frame
 DEFAULT_LATENT_DIM = 64
-GEOMETRY_OBS_MODES = (False, True, "xyz", "pointnet")
+# Point-cloud layout of each PointNet observation mode: (points, channels per point).
+# "pointnet" is the protocol v3 policy (positions and normals). The 64-point modes
+# are ablations: "pointnet64_xyz" sees as many points as the geometry MLP and no
+# normals, so it differs from it only in the encoder; "pointnet64" adds the normals.
+POINT_CLOUD_LAYOUTS = {
+    "pointnet": (DEFAULT_NUM_POINTS, POINT_FEATURE_DIM),
+    "pointnet64": (64, POINT_FEATURE_DIM),
+    "pointnet64_xyz": (64, 3),
+}
+GEOMETRY_OBS_MODES = (False, True, "xyz", *POINT_CLOUD_LAYOUTS)
+# Points of the geometry MLP's observation (geometry_obs=True): positions only,
+# sorted by height so each input slot has a consistent meaning.
+MLP_GEOMETRY_POINTS = 64
 # Training augmentation of the PointNet input (``pushing_cfg(point_augmentation=True)``):
 # each episode draws DEFAULT_NUM_POINTS of AUGMENT_BANK_POINTS surface samples of its
 # tool and adds Gaussian noise of AUGMENT_NOISE_STD metres to the positions.
@@ -294,3 +306,21 @@ if torch is not None:
             def forward(self, obs, masks=None, hidden_state=None, stochastic_output: bool = False):
                 del stochastic_output
                 return self.mlp(self.get_latent(obs, masks=masks, hidden_state=hidden_state))
+
+    def _fixed_layout_model(name: str, mode: str):
+        """A PointNetModel whose cloud layout defaults to ``POINT_CLOUD_LAYOUTS[mode]``.
+
+        The runner builds models from a class path alone, so each layout gets its own
+        class; checkpoints then load into the layout they were trained with.
+        """
+        points, channels = POINT_CLOUD_LAYOUTS[mode]
+
+        def __init__(self, *args, num_points=points, point_dim=channels, **kwargs):
+            PointNetModel.__init__(
+                self, *args, num_points=num_points, point_dim=point_dim, **kwargs
+            )
+
+        return type(name, (PointNetModel,), {"__init__": __init__, "__module__": __name__})
+
+    PointNet64Model = _fixed_layout_model("PointNet64Model", "pointnet64")
+    PointNet64XYZModel = _fixed_layout_model("PointNet64XYZModel", "pointnet64_xyz")

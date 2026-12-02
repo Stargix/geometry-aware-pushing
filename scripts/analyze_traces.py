@@ -44,14 +44,21 @@ FAMILIES = ("straight", "curve")
 
 
 def policy_name(report: dict) -> str:
-    """The protocol's policy label of an evaluation (blind, memory, rma, geometry, pointnet)."""
-    if report.get("policy") in ("rma", "rma_tcn"):
+    """The protocol's policy label of an evaluation (blind, memory, rma, geometry, pointnet).
+
+    The PointNet ablations keep their policy name (pointnet64, pointnet64_xyz). A
+    geometry MLP trained on resampled points ("_geo_aug_" in its checkpoint's run
+    name) is "geometry_aug"; it is evaluated like the geometry MLP.
+    """
+    if report.get("policy") in ("rma", "rma_tcn") or str(report.get("policy")).startswith(
+        "pointnet"
+    ):
         return str(report["policy"])
-    if report.get("policy") == "pointnet":
-        return "pointnet"
     if report.get("policy") == "lstm":
         return "memory+geometry" if report.get("geometry_obs") else "memory"
-    return "geometry" if report.get("geometry_obs") else "blind"
+    if report.get("geometry_obs"):
+        return "geometry_aug" if "_geo_aug_" in str(report.get("checkpoint", "")) else "geometry"
+    return "blind"
 
 
 def project(positions: np.ndarray, path: np.ndarray):
@@ -235,7 +242,7 @@ def main():
 
     from effector_geometry.protocol import TOOL_SETS
 
-    order = ("blind", "memory", "rma", "rma_tcn", "geometry", "pointnet")
+    order = ("blind", "memory", "rma", "rma_tcn", "geometry", "geometry_aug", "pointnet")
     present = {r["policy"] for r in rows}
     policies = [p for p in order if p in present] + sorted(present - set(order))
     print("succ%: success; eng%: episodes where the disk moved; eng s: time to move it 5 mm;")

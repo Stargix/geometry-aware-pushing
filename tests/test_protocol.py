@@ -71,3 +71,23 @@ def test_policy_arms_and_comparisons_are_consistent():
     assert all(policy in POLICIES for policy, _ in POLICY_ARMS.values())
     assert len(set(POLICY_ARMS.values())) == len(POLICY_ARMS)
     assert all(a in POLICY_ARMS and b in POLICY_ARMS for a, b in COMPARISONS)
+
+
+def test_each_ablation_comparison_changes_one_setting():
+    from effector_geometry.geometry_encoder import POINT_CLOUD_LAYOUTS
+    from effector_geometry.policies import POLICIES
+    from effector_geometry.protocol import ABLATION_ARMS, ABLATION_COMPARISONS
+
+    assert all(policy in POLICIES for policy, _, _ in ABLATION_ARMS.values())
+    # PointNet arms always train on resampled points (train_pushing.py).
+    assert all(aug for policy, _, aug in ABLATION_ARMS.values() if policy in POINT_CLOUD_LAYOUTS)
+
+    def settings(arm):
+        policy, _, aug = ABLATION_ARMS[arm]
+        points, channels = POINT_CLOUD_LAYOUTS.get(policy, (64, 3))
+        encoder = "pointnet" if policy in POINT_CLOUD_LAYOUTS else "mlp"
+        return {"encoder": encoder, "points": points, "normals": channels == 6, "aug": aug}
+
+    for a, b in ABLATION_COMPARISONS:
+        changed = [k for k, v in settings(a).items() if settings(b)[k] != v]
+        assert len(changed) == 1, (a, b, changed)

@@ -479,6 +479,23 @@ their parts as convex meshes (`mesh_parts`), in training and evaluation alike.
 - `scripts/train_rma_student.py` (`--policy rma` or `--policy rma_tcn`, Phase-2 student; `run.sh rma`): freezes the PointNet teacher's state normalizer and action MLP and trains an adaptation module $\hat{z}_t = \phi(s_{\le t})$ (`rma`: 256-unit LSTM matching `memory`; `rma_tcn`: 50-step 1D-TCN as in Kumar et al., 2021) via supervised MSE $\|\hat{z}_t - z^*\|_2^2$ on student rollouts with **zero** geometry input at test time (`evaluate_path.py` and `analyze_traces.py` also log $\|\hat{z}_t - z^*\|_2$ at $t=0$, pre-contact, and post-contact);
 - `UNSEEN_FAMILY_TOOLS` (seeds `300-307`, `EVAL_TOOLS="300 301 302 303 304 305 306 307"` in `run.sh`): 8 out-of-distribution held-out tools generated from `UNSEEN_SHAPES` (`hammer` and `hook`), refused by `check_training_tools` and summarized separately as `on unseen-family tools`.
 
+**Ablation of the PointNet result.** `pointnet` and the `geometry` MLP differ in four
+ways at once: the encoder, 128 vs 64 points, the normals, and the per-episode
+resampling of the points in training. `ABLATION_ARMS` in `effector_geometry/protocol.py`
+adds three policies so that each of its four comparisons (`ABLATION_COMPARISONS`)
+changes one of them:
+
+- `geometry_aug` (`--geometry-obs --point-augmentation`, `POINT_AUGMENTATION=1` in
+  `run.sh`; run names get `aug_`): the geometry MLP trained on 64 of 1024 surface
+  samples drawn anew every episode, with the same noise, sorted by height; evaluated
+  like `geometry` on the fixed cloud.
+- `pointnet64_xyz` (`--policy pointnet64_xyz --geometry-obs`): the PointNet encoder on
+  64 positions without normals, the same input as `geometry_aug`.
+- `pointnet64` (`--policy pointnet64 --geometry-obs`): 64 positions with normals.
+
+All three train and evaluate exactly like the other arms (same seeds, tools,
+iterations and scenario set).
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and
@@ -739,6 +756,66 @@ and memory policies move the tip past the disk without pushing it; the geometry
 policy pushes the disk along the whole path but does not bring it to rest. Green:
 reference path and its four checkpoints; blue: the disk's trail. Half-rate GIFs;
 the full MP4s are attached to the pull request.*
+
+### Study results (protocol v3 and the PointNet ablation)
+
+Protocol v3 (30 November) added the `pointnet` teacher, its two RMA students and
+the unseen-family tools 300-307; the ablation (1 December, three batch jobs at
+commit `ea20e98`) added `geometry_aug`, `pointnet64_xyz` and `pointnet64`. Every
+policy has seeds 1-10, and every final checkpoint (RMA students: `model_299`) is
+evaluated on all 32 tools as before. The v2 policies were evaluated again on
+the unseen-family tools.
+
+**Success** (mean ± sd over 10 seeds, both path types):
+
+| Policy | Training tools | Held-out tools | Unseen-family tools |
+| --- | --- | --- | --- |
+| blind | 51.1 ± 15.6 % | 18.1 ± 14.3 % | 13.6 ± 10.0 % |
+| memory | 71.7 ± 11.4 % | **54.3 ± 9.6 %** | 39.9 ± 13.6 % |
+| geometry | 81.5 ± 5.3 % | 44.4 ± 13.9 % | 18.0 ± 4.5 % |
+| pointnet (128 points, normals) | 80.7 ± 5.2 % | 38.9 ± 14.4 % | 32.7 ± 10.6 % |
+| rma (LSTM student) | 59.1 ± 7.9 % | 42.8 ± 8.2 % | 31.1 ± 10.4 % |
+| rma_tcn (TCN student) | 49.2 ± 4.8 % | 39.6 ± 10.7 % | 28.8 ± 6.5 % |
+| geometry_aug | 78.2 ± 5.4 % | **54.3 ± 7.6 %** | 32.4 ± 8.1 % |
+| pointnet64_xyz | 82.1 ± 8.0 % | 51.8 ± 8.7 % | **42.1 ± 6.5 %** |
+| pointnet64 | **83.8 ± 6.1 %** | 42.8 ± 11.4 % | 30.4 ± 8.6 % |
+
+**Ablation comparisons** (`ABLATION_COMPARISONS`, each changing one setting;
+differences in points with a 95 % bootstrap interval over seeds, computed as in
+`summarize_path_evals.py --compare`):
+
+| Comparison | Changes | Held-out tools | Unseen-family tools |
+| --- | --- | --- | --- |
+| geometry_aug − geometry | resampling the points each episode | +9.8 [+0.8, +19.2] | **+14.4 [+8.6, +19.6]** |
+| pointnet64_xyz − geometry_aug | PointNet encoder instead of the MLP | −2.5 [−9.3, +4.1] | **+9.7 [+3.8, +16.0]** |
+| pointnet64 − pointnet64_xyz | adding the normals | −9.0 [−17.4, −0.7] | **−11.7 [−18.1, −5.3]** |
+| pointnet − pointnet64 | 128 instead of 64 points | −3.9 [−14.7, +7.0] | +2.3 [−5.9, +10.3] |
+
+On the training tools no comparison's interval excludes zero (all within 4 points).
+
+- **Resampling** explains most of the geometry MLP's weakness on new families.
+  With one fixed cloud per tool, the policy can use the cloud as a tool label.
+- **The encoder** matters only on unseen families. On new instances of the
+  training kinds, the MLP with resampling does as well as PointNet.
+- **The normals hurt** generalization, most of all on the unseen families. They
+  explain why v3's `pointnet` (with normals) was no better than `geometry` on
+  held-out tools (−5.6 [−17.0, +6.4]).
+- **The point count** makes no measurable difference.
+
+The best geometry policy is therefore `pointnet64_xyz`. It is 12.9 points
+[+3.0, +22.6] better than v3's `pointnet` on held-out tools and 9.4
+[+2.2, +16.7] better on the unseen families. Against `memory` it is level on
+held-out tools (−2.5 [−10.4, +4.8]) and on the unseen families (+2.2 [−6.4,
++11.2]), with half the spread over seeds on the latter (sd 6.5 against 13.6).
+It is better on the training tools (+10.4 [+2.4, +18.7]).
+
+The policies still fail on different tools. `pointnet64_xyz` succeeds on the
+extrapolation tools 202, 204 and 206 in only 3, 14 and 11 % of episodes, and on
+unseen tool 304 in 6 %. There, `geometry_aug` (16, 41, 49 %) or `memory` (26,
+20, 26 %; 46 % on 304) do better. Seven policies on two tool sets make 4
+planned and several further comparisons, so intervals that only just exclude
+zero (the held-out effects of resampling and normals) are suggestive, not
+settled.
 
 ### Running on UCloud
 

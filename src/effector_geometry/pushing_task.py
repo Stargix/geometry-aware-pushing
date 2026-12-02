@@ -32,8 +32,9 @@ from .geometry import sample_surface
 from .geometry_encoder import (
     AUGMENT_BANK_POINTS,
     AUGMENT_NOISE_STD,
-    DEFAULT_NUM_POINTS,
     GEOMETRY_OBS_MODES,
+    MLP_GEOMETRY_POINTS,
+    POINT_CLOUD_LAYOUTS,
     tool_point_cloud_features,
 )
 from .mjlab_scene import (
@@ -174,9 +175,11 @@ class AugmentedToolCloud:
     episode sees ``count`` points drawn without replacement from a larger surface
     sample of its own tool (``bank``: mount-frame positions and unit normals, one
     table per tool), with Gaussian noise of ``noise_std`` metres on the positions;
-    normals are kept. The cloud stays fixed within an episode. Actor and critic
-    get separate copies of this term (mjlab copies terms per group), so the first
-    instance draws and every instance reads that shared draw.
+    normals are kept. With ``sort_by_height`` the drawn points are ordered by
+    height, as the geometry MLP's fixed cloud is. The cloud stays fixed within an
+    episode. Actor and critic get separate copies of this term (mjlab copies terms
+    per group), so the first instance draws and every instance reads that shared
+    draw.
     """
 
     _CACHE_KEY = "augmented_tool_cloud"
@@ -185,6 +188,7 @@ class AugmentedToolCloud:
         self.env = env
         self.count = int(cfg.params["count"])
         self.noise_std = float(cfg.params["noise_std"])
+        self.sort_by_height = bool(cfg.params.get("sort_by_height", False))
         cache = env.__dict__.setdefault("_effector_cache", {})
         self.owner = self._CACHE_KEY not in cache
         if self.owner:
@@ -208,6 +212,9 @@ class AugmentedToolCloud:
         choice = torch.rand(len(ids), bank.shape[1], device=bank.device).argsort(dim=1)
         cloud = bank[tools.unsqueeze(1), choice[:, : self.count]]  # (n, count, 6), a copy
         cloud[..., :3] += self.noise_std * torch.randn_like(cloud[..., :3])
+        if self.sort_by_height:
+            order = cloud[..., 2].argsort(dim=1)
+            cloud = torch.gather(cloud, 1, order.unsqueeze(-1).expand_as(cloud))
         self.state["cloud"][ids] = cloud
 
     def reset(self, env_ids=None):
@@ -220,8 +227,8 @@ class AugmentedToolCloud:
         if len(ids):
             self._draw(ids)
 
-    def __call__(self, env, bank, count, noise_std):
-        del env, bank, count, noise_std  # used at construction
+    def __call__(self, env, bank, count, noise_std, sort_by_height=False):
+        del env, bank, count, noise_std, sort_by_height  # used at construction
         cloud = self.state["cloud"]
         return cloud.reshape(cloud.shape[0], -1)
 
@@ -683,16 +690,19 @@ def pushing_cfg(
     with the converted tool. Every tool starts from its own posture
     (``start_posture``: the standard one when the tool fits it, else raised).
     ``geometry_obs`` adds the tool's 64 surface points (mount frame, sorted by
-    height) to the observations, for the geometry-aware policy.
+    height) to the observations, for the geometry-aware policy; a mode of
+    ``POINT_CLOUD_LAYOUTS`` instead appends the point cloud of that PointNet
+    policy (positions, and normals where the layout has six channels).
 
     ``nan_reset`` (training) ends and resets any world whose physics state turned
     NaN or Inf (mjlab ``nan_detection``; the reset rebuilds that world's data), so
     one diverging world among thousands does not stop training. Its rate is logged
     as ``Episode_Termination/physics_nan``.
 
-    ``point_augmentation`` (training, ``geometry_obs="pointnet"`` only) draws each
+    ``point_augmentation`` (training, any ``geometry_obs`` but False) draws each
     episode's point cloud anew (``AugmentedToolCloud``); without it every episode
-    of a tool sees the same canonical cloud, as evaluation does.
+    of a tool sees the same canonical cloud, as evaluation does. For the geometry
+    MLP the drawn points are positions only, sorted by height.
     """
     if task not in TASKS:
         raise ValueError(f"Unknown task {task!r}; expected one of {TASKS}")
@@ -702,8 +712,8 @@ def pushing_cfg(
         raise ValueError("path_reward applies to the path task only")
     if geometry_obs not in GEOMETRY_OBS_MODES:
         raise ValueError(f"Unknown geometry_obs {geometry_obs!r}; expected {GEOMETRY_OBS_MODES}")
-    if point_augmentation and geometry_obs != "pointnet":
-        raise ValueError('point_augmentation needs geometry_obs="pointnet"')
+    if point_augmentation and geometry_obs is False:
+        raise ValueError("point_augmentation needs a geometry observation")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     if tools is None:
         tools = [tool if tool is not None else protocol_tool(tool_seed)]
@@ -748,10 +758,23 @@ def pushing_cfg(
         "disk_velocity": ObservationTermCfg(func=disk_velocity),
         "previous_action": ObservationTermCfg(func=mdp.last_action),
     }
-    if geometry_obs is True or geometry_obs == "xyz":
+    if (geometry_obs is True or geometry_obs == "xyz") and point_augmentation:
+        banks = [
+            tool_point_cloud_features(t, count=AUGMENT_BANK_POINTS)[:, :3].tolist() for t in tools
+        ]
+        observations["tool_geometry"] = ObservationTermCfg(
+            func=AugmentedToolCloud,
+            params={
+                "bank": banks if multi else banks[0],
+                "count": MLP_GEOMETRY_POINTS,
+                "noise_std": AUGMENT_NOISE_STD,
+                "sort_by_height": True,
+            },
+        )
+    elif geometry_obs is True or geometry_obs == "xyz":
         shape = []
         for t in tools:
-            sampled = sample_surface(t, count=64, seed=t.seed)[0]
+            sampled = sample_surface(t, count=MLP_GEOMETRY_POINTS, seed=t.seed)[0]
             shape.append(sampled[np.argsort(sampled[:, 2])].tolist())
         observations["tool_geometry"] = ObservationTermCfg(
             func=tool_geometry, params={"points": shape if multi else shape[0]}
@@ -800,23 +823,28 @@ def pushing_cfg(
             "stable_finish": RewardTermCfg(func=path_stable_finish, weight=2.0),
             "action_rate": action_rate,
         }
-    if geometry_obs == "pointnet":
-        # Append (128 x 6) [x, y, z, nx, ny, nz] last so PointNetModel slices the
-        # trailing 768 entries after all state terms (including path_lookahead).
+    if geometry_obs in POINT_CLOUD_LAYOUTS:
+        # Append the (points x channels) cloud, e.g. 128 x [x, y, z, nx, ny, nz],
+        # last so PointNetModel slices the trailing entries after all state terms
+        # (including path_lookahead).
+        count, channels = POINT_CLOUD_LAYOUTS[geometry_obs]
         if point_augmentation:
             banks = [
-                tool_point_cloud_features(t, count=AUGMENT_BANK_POINTS).tolist() for t in tools
+                tool_point_cloud_features(t, count=AUGMENT_BANK_POINTS)[:, :channels].tolist()
+                for t in tools
             ]
             observations["tool_geometry"] = ObservationTermCfg(
                 func=AugmentedToolCloud,
                 params={
                     "bank": banks if multi else banks[0],
-                    "count": DEFAULT_NUM_POINTS,
+                    "count": count,
                     "noise_std": AUGMENT_NOISE_STD,
                 },
             )
         else:
-            clouds = [tool_point_cloud_features(t).tolist() for t in tools]
+            clouds = [
+                tool_point_cloud_features(t, count=count)[:, :channels].tolist() for t in tools
+            ]
             observations["tool_geometry"] = ObservationTermCfg(
                 func=tool_geometry, params={"points": clouds if multi else clouds[0]}
             )
