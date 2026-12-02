@@ -230,3 +230,19 @@ def test_scaling_range_and_out_of_range_tools_match_the_descriptors():
     assert {s for s in SCALING_TEST_TOOLS if beyond(s)} == set(SCALING_OUT_OF_RANGE_TOOLS)
     # Every fourth stretched seed (the full list: scripts/tool_bank.py --stretch).
     assert all(beyond(s) for s in SCALING_STRETCH_SEEDS[::4])
+
+
+def test_scaling_ranking_arms_use_follow_up_policies_and_a_scaling_bank():
+    from effector_geometry.protocol import (
+        FOLLOW_UP_ARMS,
+        SCALING_ARMS,
+        SCALING_POLICY,
+        SCALING_RANKING_BANK,
+        SCALING_RANKING_PAIRS,
+        SCALING_RANKING_POLICIES,
+    )
+
+    assert SCALING_RANKING_BANK in SCALING_ARMS
+    assert all(p in FOLLOW_UP_ARMS for p in SCALING_RANKING_POLICIES)
+    ranked = {SCALING_POLICY, *SCALING_RANKING_POLICIES}
+    assert all(a in ranked and b in ranked for a, b in SCALING_RANKING_PAIRS)

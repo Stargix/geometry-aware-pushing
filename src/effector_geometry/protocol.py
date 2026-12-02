@@ -354,6 +354,18 @@ SCALING_COMPARISONS = (
     ("tools64", "tools16"),
     ("stretch256", "tools256"),
 )
+# Does the ranking change with more tools? These policies (FOLLOW_UP_ARMS) are also
+# trained on the natural 256-tool bank, seeds 1-3; their 16-tool arms are the
+# existing runs. Planned comparisons: each policy's 256-tool arm against its
+# 16-tool arm, and the three pairwise differences at 256 tools against the same
+# differences at 16 tools, on all 48 test tools.
+SCALING_RANKING_POLICIES = ("pointnet64_xyz", "memory")
+SCALING_RANKING_BANK = "tools256"
+SCALING_RANKING_PAIRS = (
+    ("memory_pointnet", "pointnet64_xyz"),
+    ("memory_pointnet", "memory"),
+    ("pointnet64_xyz", "memory"),
+)
 # Probes re-run at every size, as in DIAGNOSTIC_RUNS: does the balance between the
 # given shape and the history shift as the training tools grow?
 SCALING_PROBES = ("cloud_fixed", "memory_reset")

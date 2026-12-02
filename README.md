@@ -588,6 +588,11 @@ share, 16,384 environments, 1,000 iterations and the evaluation are unchanged.
   16 training tools' (25.3 and 11.4 cm; `SCALING_STRETCH_SEEDS`, listed by
   `scripts/tool_bank.py --stretch`). It differs from the natural 256-tool bank
   only in covering longer tools.
+- *Ranking check.* `pointnet64_xyz` and `memory` are also trained on the natural
+  256-tool bank (seeds 1-3; `SCALING_RANKING_POLICIES`). Each policy's 256-tool
+  arm is compared with its existing 16-tool arm, and the three pairwise
+  differences at 256 tools with the same differences at 16 tools: does the
+  ranking hold with more tools, or does a shape-only policy catch up?
 - *Contact starts.* The 16-tool runs drew on 16 × 4,096 recorded starts; every
   bank gets the same total, split evenly (64 tools: 1,024 each, 256: 256, 1,024:
   64). `make_contact_starts.py --tool-seeds` records many tools per simulation.
