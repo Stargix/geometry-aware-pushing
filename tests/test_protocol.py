@@ -171,3 +171,62 @@ def test_confirmation_and_diagnostics_use_the_follow_up_arms():
             assert policy in ("lstm", *RECURRENT_POINTNET_POLICIES)
     # memory_pointnet gets every probe: the shape, the memory and each cloud error.
     assert set(DIAGNOSTIC_RUNS["memory_pointnet"]) == set(PROBES)
+
+
+def test_scaling_banks_are_nested_training_tools_that_split_the_environments():
+    from effector_geometry.protocol import (
+        FOLLOW_UP_ARMS,
+        SCALING_ARMS,
+        SCALING_BANK,
+        SCALING_COMPARISONS,
+        SCALING_POLICY,
+        SCALING_SIZES,
+        SCALING_STRETCH_BANK,
+        SCALING_STRETCH_SEEDS,
+        TRAINING_ENVS,
+        scaling_starts_per_tool,
+    )
+
+    # The 16-tool arm is the existing training set, so its runs are reused.
+    assert SCALING_BANK[:16] == TRAINING_TOOLS
+    assert len(set(SCALING_BANK)) == len(SCALING_BANK) == max(SCALING_SIZES)
+    for size in SCALING_SIZES:
+        bank = SCALING_ARMS[f"tools{size}"]
+        assert bank == SCALING_BANK[:size]
+        assert TRAINING_ENVS % size == 0
+        assert scaling_starts_per_tool(size) * size == 16 * 4096
+    with pytest.raises(ValueError):
+        scaling_starts_per_tool(48)
+    for bank in SCALING_ARMS.values():
+        check_training_tools(bank)  # no held-out, unseen-family or confirmation tool
+    # The stretched bank: the natural 256-tool bank's size, half of it shared.
+    assert len(SCALING_STRETCH_SEEDS) == 128 and len(set(SCALING_STRETCH_BANK)) == 256
+    assert SCALING_STRETCH_BANK[:128] == SCALING_BANK[:128]
+    assert not set(SCALING_STRETCH_SEEDS) & set(SCALING_BANK)
+    assert list(SCALING_STRETCH_SEEDS) == sorted(SCALING_STRETCH_SEEDS)
+    assert min(SCALING_STRETCH_SEEDS) >= 3000
+    assert all(a in SCALING_ARMS and b in SCALING_ARMS for a, b in SCALING_COMPARISONS)
+    assert SCALING_POLICY in FOLLOW_UP_ARMS
+
+
+def test_scaling_range_and_out_of_range_tools_match_the_descriptors():
+    from effector_geometry.descriptors import tool_descriptors
+    from effector_geometry.protocol import (
+        SCALING_OUT_OF_RANGE_TOOLS,
+        SCALING_RANGE_LENGTH,
+        SCALING_RANGE_LEVER,
+        SCALING_STRETCH_SEEDS,
+        SCALING_TEST_TOOLS,
+    )
+
+    training = [tool_descriptors(protocol_tool(s)) for s in TRAINING_TOOLS]
+    assert max(t["length"] for t in training) == pytest.approx(SCALING_RANGE_LENGTH, abs=5e-4)
+    assert max(t["lever_arm"] for t in training) == pytest.approx(SCALING_RANGE_LEVER, abs=5e-4)
+
+    def beyond(seed):
+        d = tool_descriptors(protocol_tool(seed))
+        return d["length"] > SCALING_RANGE_LENGTH or d["lever_arm"] > SCALING_RANGE_LEVER
+
+    assert {s for s in SCALING_TEST_TOOLS if beyond(s)} == set(SCALING_OUT_OF_RANGE_TOOLS)
+    # Every fourth stretched seed (the full list: scripts/tool_bank.py --stretch).
+    assert all(beyond(s) for s in SCALING_STRETCH_SEEDS[::4])

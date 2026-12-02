@@ -36,7 +36,11 @@ PATH_REWARD="${PATH_REWARD:-base}"
 # is recorded (stage "starts", or automatically before training) with STARTS_SEED.
 CONTACT_STARTS="${CONTACT_STARTS:-}"
 STARTS_SEED="${STARTS_SEED:-3003}"
+# Starts tried per tool (protocol v5 banks: 65,536 / number of tools).
 STARTS_COUNT="${STARTS_COUNT:-4096}"
+# Optional tag put in front of training run names (e.g. stretch for the protocol v5
+# stretched bank), so banks of the same size are told apart.
+RUN_TAG="${RUN_TAG:-}"
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 # Diagnostic probe at evaluation time (effector_geometry/probes.py: cloud_fixed,
@@ -112,12 +116,17 @@ tool_starts_file() {
 }
 make_starts() {
     if [ -n "$TRAIN_TOOLS" ]; then
+        # Record every missing tool in one call: many tools per simulation, one file
+        # per tool (the name tool_starts_file expects).
+        missing=()
         for tool in $TRAIN_TOOLS; do
-            file="$(tool_starts_file "$tool")"
-            [ -f "$file" ] || python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" \
-                --tool-seed "$tool" --mesh-parts --count "$STARTS_COUNT" --seed "$STARTS_SEED" \
-                --out "$file"
+            [ -f "$(tool_starts_file "$tool")" ] || missing+=("$tool")
         done
+        if [ "${#missing[@]}" -gt 0 ]; then
+            python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" \
+                --tool-seeds "${missing[@]}" --count "$STARTS_COUNT" --seed "$STARTS_SEED" \
+                --out-dir outputs/contact_starts
+        fi
     elif [ ! -f "$STARTS_FILE" ]; then
         python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" --tool-seed "$TOOL_SEED" \
             --count "$STARTS_COUNT" --seed "$STARTS_SEED" --out "$STARTS_FILE"
@@ -130,6 +139,7 @@ if [ -n "$TRAIN_TOOLS" ]; then
 fi
 [ "$GEOMETRY_OBS" = 1 ] && tool_args+=(--geometry-obs)
 [ "$POINT_AUGMENTATION" = 1 ] && tool_args+=(--point-augmentation)
+[ -n "$RUN_TAG" ] && tool_args+=(--run-tag "$RUN_TAG")
 tool_args+=(--policy "$POLICY")
 start_args=()
 if [ -n "$CONTACT_STARTS" ]; then

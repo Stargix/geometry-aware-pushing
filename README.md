@@ -569,6 +569,49 @@ results are read, fixed now:
   interaction should lose less than one that relies on the cloud alone; the two
   policies' paired losses are compared descriptively.
 
+**Protocol v5: more training tools, and longer ones** (2 December, fixed before
+any v5 run). Every study so far trained on the same 16 tools, while prior work on
+unseen tools trains on hundreds to thousands, and every scaling study found
+(see `reports/Methods for unseen tool generalization.md`) still improves well
+past 16. Two questions follow: does generalization grow with the number of
+training tools, and do the failures on tools longer than any training tool come
+from missing coverage? `SCALING_ARMS` in `effector_geometry/protocol.py` changes
+only the training tools; the policy (`memory_pointnet`), reward, contact-start
+share, 16,384 environments, 1,000 iterations and the evaluation are unchanged.
+
+- *Nested banks.* A K-tool arm trains on the first K seeds of `SCALING_BANK`
+  (training tools 100-115, then generator seeds 1000-2007), for K = 64, 256 and
+  1,024. K = 16 is the existing training set: the existing `memory_pointnet`
+  runs (seeds 1-10) are the 16-tool arm.
+- *Stretched bank.* 256 tools: the natural 256-tool bank's first 128, plus the
+  first 128 generator seeds from 3000 up whose length or lever arm exceeds the
+  16 training tools' (25.3 and 11.4 cm; `SCALING_STRETCH_SEEDS`, listed by
+  `scripts/tool_bank.py --stretch`). It differs from the natural 256-tool bank
+  only in covering longer tools.
+- *Contact starts.* The 16-tool runs drew on 16 × 4,096 recorded starts; every
+  bank gets the same total, split evenly (64 tools: 1,024 each, 256: 256, 1,024:
+  64). `make_contact_starts.py --tool-seeds` records many tools per simulation.
+- *Seeds and evaluation.* Seeds 1-3 per new arm. Every checkpoint is evaluated
+  on all 48 test tools (held-out 200-207, unseen-family 300-307 and the 32
+  confirmation tools) and on the 16 original training tools, with the frozen
+  path set, and under the probes `cloud_fixed` and `memory_reset` on 200-207 and
+  300-307.
+- *Planned comparisons* (`SCALING_COMPARISONS`, 95 % bootstrap interval over
+  seeds): success on all 48 test tools, and per test set, for 1,024, 256 and 64
+  tools against 16; and for the stretched bank against the natural 256-tool bank,
+  on the test tools beyond the 16 training tools' range
+  (`SCALING_OUT_OF_RANGE_TOOLS`: 202, 204, 206, 301, 303, 304, 306, 402, 405, 411,
+  500, 501, 603 and 607). In the natural banks about a fifth of the tools already
+  lie beyond that range (21 % of the 1,008 new bank seeds); in the stretched
+  bank, half.
+- *Read-outs fixed now.* If success keeps rising from 256 to 1,024 tools,
+  the 16-tool results understate what this policy can do, and later method
+  comparisons should use the larger bank. If the stretched bank helps on the
+  out-of-range tools but not elsewhere, the long-tool failures were missing
+  coverage. If it does not help, they are a limit of the controller or the
+  physics, which no representation change will fix. The probes show whether the
+  policy leans more on the shape or on the history as the bank grows.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

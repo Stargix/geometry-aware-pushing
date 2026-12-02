@@ -19,12 +19,17 @@ choice of ``pointnet64_xyz`` and the follow-up's ``memory_pointnet``), so the fi
 claims are checked on new tools that no decision has seen (``CONFIRMATION_TOOL_SETS``,
 including a new family, ``CONFIRMATION_SHAPES``). It also fixes diagnostic probes of
 what ``memory_pointnet`` relies on (``DIAGNOSTIC_RUNS``, ``effector_geometry.probes``).
+
+Version 5 (2 December) keeps every earlier setting and asks whether more training
+tools, or training tools that cover longer tools, improve generalization
+(``SCALING_ARMS``): nested banks of 64, 256 and 1,024 generator tools against the
+16 training tools, and a 256-tool bank stretched towards long tools.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -167,6 +172,199 @@ DIAGNOSTIC_RUNS = {
     "pointnet64_xyz": ("cloud_fixed", "cloud_noise", "cloud_pose", "cloud_partial"),
     "memory": ("memory_reset",),
 }
+
+# Protocol v5 (fixed before any v5 run): does generalization to new tools grow with
+# the number of training tools, and does covering longer tools fix the failures on
+# tools longer than any of the 16 training tools? Only the training tools change;
+# policy, reward, contact-start share, environments, iterations and evaluation stay
+# as in POLICY_ARMS.
+#
+# Nested banks: a K-tool arm trains on the first K seeds of SCALING_BANK, all from
+# the default generator. K = 16 is TRAINING_TOOLS, so the existing memory_pointnet
+# runs (seeds 1-10) are the 16-tool arm and are not retrained.
+SCALING_BANK = TRAINING_TOOLS + tuple(range(1000, 2008))
+SCALING_SIZES = (16, 64, 256, 1024)
+# Length and lever arm of the longest of the 16 training tools (m): the range the
+# stretched bank covers beyond.
+SCALING_RANGE_LENGTH = 0.253
+SCALING_RANGE_LEVER = 0.114
+# The stretched bank has the natural 256-tool bank's size: its first 128 tools,
+# plus the first 128 generator seeds from 3000 up whose length or lever arm exceeds
+# the 16 training tools' (listed by scripts/tool_bank.py --stretch).
+SCALING_STRETCH_SEEDS = (
+    3003,
+    3004,
+    3005,
+    3006,
+    3012,
+    3013,
+    3016,
+    3026,
+    3027,
+    3038,
+    3041,
+    3051,
+    3054,
+    3057,
+    3063,
+    3069,
+    3070,
+    3072,
+    3078,
+    3087,
+    3089,
+    3098,
+    3108,
+    3123,
+    3127,
+    3129,
+    3130,
+    3136,
+    3149,
+    3150,
+    3155,
+    3183,
+    3184,
+    3190,
+    3191,
+    3192,
+    3196,
+    3201,
+    3204,
+    3205,
+    3217,
+    3218,
+    3223,
+    3234,
+    3244,
+    3248,
+    3251,
+    3260,
+    3261,
+    3264,
+    3265,
+    3269,
+    3275,
+    3276,
+    3290,
+    3291,
+    3293,
+    3296,
+    3301,
+    3303,
+    3308,
+    3309,
+    3311,
+    3320,
+    3333,
+    3352,
+    3353,
+    3354,
+    3381,
+    3382,
+    3384,
+    3388,
+    3414,
+    3419,
+    3420,
+    3422,
+    3423,
+    3426,
+    3437,
+    3441,
+    3452,
+    3459,
+    3461,
+    3466,
+    3475,
+    3480,
+    3489,
+    3492,
+    3494,
+    3497,
+    3500,
+    3501,
+    3503,
+    3505,
+    3518,
+    3522,
+    3526,
+    3535,
+    3540,
+    3542,
+    3546,
+    3553,
+    3564,
+    3570,
+    3571,
+    3575,
+    3576,
+    3581,
+    3583,
+    3584,
+    3589,
+    3600,
+    3602,
+    3604,
+    3607,
+    3610,
+    3620,
+    3623,
+    3624,
+    3628,
+    3630,
+    3635,
+    3653,
+    3654,
+    3658,
+    3659,
+    3665,
+    3678,
+)
+SCALING_STRETCH_BANK = SCALING_BANK[:128] + SCALING_STRETCH_SEEDS
+SCALING_ARMS = {
+    "tools16": SCALING_BANK[:16],
+    "tools64": SCALING_BANK[:64],
+    "tools256": SCALING_BANK[:256],
+    "tools1024": SCALING_BANK[:1024],
+    "stretch256": SCALING_STRETCH_BANK,
+}
+SCALING_POLICY = "memory_pointnet"
+SCALING_SEEDS = (1, 2, 3)
+# Contact starts per tool: the 16-tool runs' total (16 x 4,096) split evenly, so
+# every arm draws from the same number of recorded starts.
+SCALING_STARTS_TOTAL = 16 * 4096
+# Test tools: every held-out, unseen-family and confirmation tool. Out of range:
+# those longer, or with a longer lever arm, than any of the 16 training tools
+# (named before any v5 result; a test checks the list).
+SCALING_TEST_TOOLS = (
+    HELD_OUT_TOOLS
+    + UNSEEN_FAMILY_TOOLS
+    + CONFIRMATION_HELD_OUT_TOOLS
+    + CONFIRMATION_UNSEEN_TOOLS
+    + CONFIRMATION_NEW_FAMILY_TOOLS
+)
+SCALING_OUT_OF_RANGE_TOOLS = (202, 204, 206, 301, 303, 304, 306, 402, 405, 411, 500, 501, 603, 607)
+# Planned comparisons, each with a 95 % bootstrap interval over seeds: success on all
+# 48 test tools (and per test set) for the size arms against the 16-tool arm, and on
+# the out-of-range tools for the stretched bank against the natural 256-tool bank.
+SCALING_COMPARISONS = (
+    ("tools1024", "tools16"),
+    ("tools256", "tools16"),
+    ("tools64", "tools16"),
+    ("stretch256", "tools256"),
+)
+# Probes re-run at every size, as in DIAGNOSTIC_RUNS: does the balance between the
+# given shape and the history shift as the training tools grow?
+SCALING_PROBES = ("cloud_fixed", "memory_reset")
+
+
+def scaling_starts_per_tool(tools: int) -> int:
+    """Contact starts recorded per tool for a bank of ``tools`` tools."""
+    if SCALING_STARTS_TOTAL % tools:
+        raise ValueError(f"{tools} tools do not split {SCALING_STARTS_TOTAL} starts evenly")
+    return SCALING_STARTS_TOTAL // tools
+
 
 # Go/no-go check before the full study: blind and geometry, these seeds, on the
 # training tools.

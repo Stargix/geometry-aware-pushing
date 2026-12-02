@@ -12,6 +12,13 @@ Starts where the disk stayed put and the tool ended close behind it are saved
 with their path parameters and the tool digest; training with
 ``--contact-starts`` then begins a share of episodes from them. Existing files
 are never overwritten.
+
+With ``--tool-seeds`` (multi-tool training banks) many tools are recorded at once:
+up to ``--max-worlds`` worlds per simulation, ``--count`` tries per tool, one file
+per tool in ``--out-dir`` (``tool<seed>_mesh_seed<seed>_n<count>.pt``, the name
+``run.sh`` expects). Each tool's paths come from its own generator, seeded by
+``--seed`` and the tool seed, so a tool's starts do not depend on its batch. Tools
+whose file exists are skipped.
 """
 
 import argparse
@@ -27,7 +34,7 @@ from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.paths import PathTaskCfg, point_at, sample_paths
 from effector_geometry.protocol import check_training_tools
-from effector_geometry.pushing_task import pushing_cfg, tool_points_world
+from effector_geometry.pushing_task import pushing_cfg, tool_index, tool_points_world
 
 EVALUATION_SEEDS = (1001, 2002)
 # The close-in gets 300 steps: long, bent tools (e.g. tool 1) saturate the wrist's
@@ -42,63 +49,57 @@ def unit(vector):
     return vector / torch.linalg.vector_norm(vector, dim=-1, keepdim=True).clamp_min(1e-6)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--panda-xml", type=Path, required=True)
-    parser.add_argument("--tool-seed", type=int, default=15)
-    parser.add_argument("--design", type=Path, help="Use a saved tool design")
-    parser.add_argument(
-        "--mesh-parts",
-        action="store_true",
-        help="Convert the tool's non-mesh parts to meshes, as multi-tool training does; "
-        "required for starts used with --tool-seeds",
-    )
-    parser.add_argument("--count", type=int, default=4096, help="Starts to try")
-    parser.add_argument("--seed", type=int, default=3003, help="Path sampling seed")
-    parser.add_argument("--gap", type=float, default=0.003, help="Tool-to-disk gap (m)")
-    parser.add_argument(
-        "--min-valid",
-        type=float,
-        default=0.25,
-        help="Refuse to save when fewer starts than this share are valid (a systematic "
-        "failure); awkward tools keep 50-70 %%, which training can use",
-    )
-    parser.add_argument("--device", default="cuda:0")
-    parser.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args()
-    if args.seed in EVALUATION_SEEDS:
-        parser.error(f"--seed {args.seed} is reserved for evaluation scenarios")
-    if args.count <= 0 or not 0.0 <= args.gap < 0.02:
-        parser.error("--count must be positive and --gap in [0, 0.02)")
-    if args.out.exists():
-        parser.error(f"Refusing to overwrite contact starts: {args.out}")
+def batches(seeds, per_tool, max_worlds):
+    """Groups of tool seeds recorded in one simulation: at most ``max_worlds`` worlds."""
+    size = max(1, max_worlds // per_tool)
+    seeds = list(seeds)
+    return [seeds[i : i + size] for i in range(0, len(seeds), size)]
 
-    tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
-    try:
-        check_training_tools([tool.seed])  # Starts are training data.
-    except ValueError as error:
-        parser.error(str(error))
-    if args.mesh_parts:
-        tool = mesh_parts(tool)
-    task = PathTaskCfg()
-    generator = torch.Generator().manual_seed(args.seed)
-    params = sample_paths(args.count, task.ranges, task.curve_probability, generator=generator)
+
+def starts_file(out_dir, seed, path_seed, count):
+    """The per-tool file name run.sh's tool_starts_file expects."""
+    return Path(out_dir) / f"tool{seed}_mesh_seed{path_seed}_n{count}.pt"
+
+
+def record(args, tools, params, per_tool, mesh):
+    """Run the scripted close-in for ``per_tool`` worlds per tool.
+
+    ``tools`` are the tools as simulated (mesh-converted when ``mesh``); ``params``
+    holds the path rows, tool by tool. Returns the env (still open), its valid mask
+    and each world's tool index.
+    """
+    multi = len(tools) > 1
     cfg = pushing_cfg(
         args.panda_xml,
-        tool.seed,
-        args.count,
-        tool=tool,
+        tools[0].seed,
+        per_tool * len(tools),
+        tool=None if multi else tools[0],
+        tools=tools if multi else None,
         task="path",
         scenarios=params.tolist(),
     )
     cfg.seed = args.seed
     env = ManagerBasedRlEnv(cfg, device=args.device)
     env.reset()
-    robot, disk = env.scene["robot"], env.scene["disk"]
+    disk = env.scene["disk"]
     command = env.command_manager.get_term("goal")
     device, n = args.device, env.num_envs
+    if multi:
+        index = tool_index(env)
+        expected = torch.arange(len(tools), device=index.device).repeat_interleave(per_tool)
+        if not torch.equal(index, expected):
+            raise RuntimeError("Worlds are not assigned to tools in equal consecutive blocks")
+        table = torch.stack(
+            [
+                torch.as_tensor(sample_surface(t, count=SURFACE_POINTS, seed=t.seed)[0])
+                for t in tools
+            ]
+        )
+        local = table.float().tolist()
+    else:
+        index = torch.zeros(n, dtype=torch.long, device=device)
+        local = sample_surface(tools[0], count=SURFACE_POINTS, seed=tools[0].seed)[0]
 
-    local, _, _ = sample_surface(tool, count=SURFACE_POINTS, seed=tool.seed)
     model = env.sim.mj_model
     disk_radius = float(model.geom_size[int(disk.indexing.geom_ids[0]), 0])
     disk_height = 2.0 * float(model.geom_size[int(disk.indexing.geom_ids[0]), 1])
@@ -171,34 +172,161 @@ def main():
             continue
         q = torch.quantile(value.float() * 100, torch.tensor([0.0, 0.5, 1.0], device=device))
         print(f"{name}: min {q[0]:.2f}, median {q[1]:.2f}, max {q[2]:.2f} cm")
-    print(
-        f"valid: {int(valid.sum())}/{n}; disk height {disk_height * 100:.1f} cm, "
-        f"disk radius {disk_radius * 100:.2f} cm, tool {tool.digest[:12]} ({tool.topology})"
-    )
-    if valid.float().mean() < args.min_valid:
-        raise RuntimeError(
-            f"Fewer than {args.min_valid:.0%} of the contact starts are valid; not saving them"
+    print(f"disk height {disk_height * 100:.1f} cm, disk radius {disk_radius * 100:.2f} cm")
+    return env, valid, index
+
+
+def save(args, env, valid, index, tools, params, per_tool, out_for, mesh):
+    """Save each tool's valid starts; return the tools below --min-valid."""
+    robot = env.scene["robot"]
+    low = []
+    for k, tool in enumerate(tools):
+        mask = valid & (index == k)
+        share = float(mask.sum()) / per_tool
+        print(
+            f"tool {tool.seed} {tool.digest[:12]} ({tool.topology}): valid "
+            f"{int(mask.sum())}/{per_tool}"
         )
-    info = {
-        "seed": args.seed,
-        "steps": STEPS,
-        "gap": args.gap,
-        "tried": n,
-        "surface_points": SURFACE_POINTS,
-        "tool_seed": tool.seed,
-        "mesh_parts": args.mesh_parts,
-        "panda_xml": str(args.panda_xml),
-    }
-    save_contact_starts(
-        args.out,
-        params[valid.cpu()],
-        robot.data.joint_pos[valid],
-        robot.data.joint_vel[valid],
-        tool.digest,
-        info,
+        if share < args.min_valid:
+            low.append(tool.seed)
+            continue
+        info = {
+            "seed": args.seed,
+            "steps": STEPS,
+            "gap": args.gap,
+            "tried": per_tool,
+            "surface_points": SURFACE_POINTS,
+            "tool_seed": tool.seed,
+            "mesh_parts": mesh,
+            "panda_xml": str(args.panda_xml),
+        }
+        rows = mask[index == k].cpu()
+        save_contact_starts(
+            out_for(tool),
+            params[k * per_tool : (k + 1) * per_tool][rows],
+            robot.data.joint_pos[mask],
+            robot.data.joint_vel[mask],
+            tool.digest,
+            info,
+        )
+        print(
+            f"Wrote {int(mask.sum())} contact starts for tool {tool.digest[:12]} to {out_for(tool)}"
+        )
+    return low
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--panda-xml", type=Path, required=True)
+    parser.add_argument("--tool-seed", type=int, default=15)
+    parser.add_argument("--design", type=Path, help="Use a saved tool design")
+    parser.add_argument(
+        "--tool-seeds",
+        type=int,
+        nargs="+",
+        help="Record many generator tools at once (always with mesh parts, as multi-tool "
+        "training simulates them); one file per tool in --out-dir",
     )
-    print(f"Wrote {int(valid.sum())} contact starts for tool {tool.digest[:12]} to {args.out}")
-    env.close()
+    parser.add_argument(
+        "--mesh-parts",
+        action="store_true",
+        help="Convert the tool's non-mesh parts to meshes, as multi-tool training does; "
+        "required for starts used with --tool-seeds",
+    )
+    parser.add_argument("--count", type=int, default=4096, help="Starts to try (per tool)")
+    parser.add_argument("--seed", type=int, default=3003, help="Path sampling seed")
+    parser.add_argument("--gap", type=float, default=0.003, help="Tool-to-disk gap (m)")
+    parser.add_argument(
+        "--min-valid",
+        type=float,
+        default=0.25,
+        help="Refuse to save when fewer starts than this share are valid (a systematic "
+        "failure); awkward tools keep 50-70 %%, which training can use",
+    )
+    parser.add_argument(
+        "--max-worlds", type=int, default=4096, help="Worlds per simulation (--tool-seeds)"
+    )
+    parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--out", type=Path, help="Output file (one tool)")
+    parser.add_argument("--out-dir", type=Path, help="Output folder (--tool-seeds)")
+    args = parser.parse_args()
+    if args.seed in EVALUATION_SEEDS:
+        parser.error(f"--seed {args.seed} is reserved for evaluation scenarios")
+    if args.count <= 0 or not 0.0 <= args.gap < 0.02 or args.max_worlds <= 0:
+        parser.error("--count and --max-worlds must be positive and --gap in [0, 0.02)")
+    task = PathTaskCfg()
+
+    if args.tool_seeds is None:
+        if args.out is None:
+            parser.error("--out is required for one tool")
+        if args.out.exists():
+            parser.error(f"Refusing to overwrite contact starts: {args.out}")
+        tool = Tool.load(args.design) if args.design else generate(args.tool_seed)
+        try:
+            check_training_tools([tool.seed])  # Starts are training data.
+        except ValueError as error:
+            parser.error(str(error))
+        if args.mesh_parts:
+            tool = mesh_parts(tool)
+        generator = torch.Generator().manual_seed(args.seed)
+        params = sample_paths(args.count, task.ranges, task.curve_probability, generator=generator)
+        env, valid, index = record(args, [tool], params, args.count, args.mesh_parts)
+        low = save(
+            args, env, valid, index, [tool], params, args.count, lambda t: args.out, args.mesh_parts
+        )
+        env.close()
+        if low:
+            raise RuntimeError(
+                f"Fewer than {args.min_valid:.0%} of the contact starts are valid; not saving them"
+            )
+        return
+
+    if args.out_dir is None or args.design or args.out:
+        parser.error("--tool-seeds needs --out-dir and no --design or --out")
+    if len(set(args.tool_seeds)) != len(args.tool_seeds):
+        parser.error("--tool-seeds must not repeat a seed")
+    try:
+        check_training_tools(args.tool_seeds)
+    except ValueError as error:
+        parser.error(str(error))
+    todo = [
+        s
+        for s in args.tool_seeds
+        if not starts_file(args.out_dir, s, args.seed, args.count).exists()
+    ]
+    print(f"{len(args.tool_seeds) - len(todo)} of {len(args.tool_seeds)} tools already recorded")
+    low = []
+    for group in batches(todo, args.count, args.max_worlds):
+        tools = [mesh_parts(generate(s)) for s in group]
+        params = torch.cat(
+            [
+                sample_paths(
+                    args.count,
+                    task.ranges,
+                    task.curve_probability,
+                    generator=torch.Generator().manual_seed(args.seed * 1_000_003 + t.seed),
+                )
+                for t in tools
+            ]
+        )
+        env, valid, index = record(args, tools, params, args.count, True)
+        low += save(
+            args,
+            env,
+            valid,
+            index,
+            tools,
+            params,
+            args.count,
+            lambda t: starts_file(args.out_dir, t.seed, args.seed, args.count),
+            True,
+        )
+        env.close()
+    if low:
+        raise RuntimeError(
+            f"Tools {low} kept fewer than {args.min_valid:.0%} valid contact starts; "
+            "their files were not written"
+        )
 
 
 if __name__ == "__main__":

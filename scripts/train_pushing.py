@@ -80,7 +80,14 @@ def main():
         help="PPO entropy bonus (runner default 0.005); lower it if the action std keeps growing",
     )
     parser.add_argument("--resume", type=Path, help="Checkpoint under outputs/runs/panda_pushing")
+    parser.add_argument(
+        "--run-tag",
+        help="Lowercase tag put first in the run name (e.g. stretch), to tell training "
+        "banks of the same size apart",
+    )
     args = parser.parse_args()
+    if args.run_tag is not None and not re.fullmatch(r"[a-z][a-z0-9]{0,15}", args.run_tag):
+        parser.error("--run-tag must be 1-16 lowercase letters or digits, starting with a letter")
     if args.path_reward != "base" and args.task != "path":
         parser.error("--path-reward applies to --task path only")
     if args.contact_starts and args.task != "path":
@@ -163,6 +170,8 @@ def main():
             parser.error("--entropy-coef must be non-negative")
         agent.algorithm.entropy_coef = args.entropy_coef
     prefix = "" if args.task == "goal" else f"{args.task}_"
+    if args.run_tag:
+        prefix = f"{args.run_tag}_{prefix}"
     if args.path_reward != "base":
         prefix += f"{args.path_reward}_"
     if args.contact_starts:
