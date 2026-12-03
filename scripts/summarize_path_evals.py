@@ -226,13 +226,16 @@ def bootstrap_paired_difference(first, second, samples=10000, seed=0):
 
 
 PROBE_LABEL = re.compile(r"^(?P<base>.+) probe-(?P<probe>\S+) on (?P<set>.+)$")
+PARTIAL = re.compile(r" \(\d+ of \d+\)$")
 
 
 def probe_differences(aggregates):
     """Every probe's tool-set label against the same checkpoints' normal evaluation.
 
-    ``{probe label: {"normal": label, "seeds": [...], **paired bootstrap}}`` for each
-    probe label whose unprobed label (the same text without " probe-<name>") exists.
+    ``{probe label: {"normal": label, "tools": [...], "seeds": [...], **paired
+    bootstrap}}`` for each probe label whose unprobed label (the same text without
+    " probe-<name>") exists. A probe that covers only some of a set's tools (a region
+    a tool does not have) is compared with the normal evaluation on those same tools.
     """
     out = {}
     for label, entry in aggregates.items():
@@ -241,15 +244,25 @@ def probe_differences(aggregates):
             continue
         normal = f"{match['base']} on {match['set']}"
         if normal not in aggregates:
+            # The normal label of the same set, complete or partial.
+            stem = f"{match['base']} on {PARTIAL.sub('', match['set'])}"
+            candidates = [k for k in aggregates if k == stem or PARTIAL.sub("", k) == stem]
+            if not candidates:
+                continue
+            normal = candidates[0]
+        reference = aggregates[normal]
+        tools = entry["tools"]
+        if not set(tools) <= set(reference["tools"]):
             continue
-        seeds = sorted(set(entry["seeds"]) & set(aggregates[normal]["seeds"]))
+        seeds = sorted(set(entry["seeds"]) & set(reference["seeds"]))
         if not seeds:
             continue
-        first, second = (
-            [dict(zip(x["seeds"], x["both"]["per_seed"]))[s] for s in seeds]
-            for x in (entry, aggregates[normal])
-        )
-        out[label] = {"normal": normal, "seeds": seeds,
+        # The normal evaluation's success on the probe's tools, per seed.
+        rows = [reference["both_per_tool"][reference["tools"].index(t)] for t in tools]
+        normal_per_seed = dict(zip(reference["seeds"], np.mean(rows, axis=0)))
+        first = [dict(zip(entry["seeds"], entry["both"]["per_seed"]))[s] for s in seeds]
+        second = [float(normal_per_seed[s]) for s in seeds]
+        out[label] = {"normal": normal, "tools": tools, "seeds": seeds,
                       **bootstrap_paired_difference(first, second)}  # fmt: skip
     return out
 

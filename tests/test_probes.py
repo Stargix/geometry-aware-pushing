@@ -18,6 +18,7 @@ from effector_geometry.probes import (
     TIP_REGION_DEPTH,
     memory_reset_interval,
     probe_clouds,
+    region_is_empty,
     region_mask,
     surface_regions,
 )
@@ -140,3 +141,14 @@ def test_unknown_probe_and_layout_are_refused():
         probe_clouds("memory_reset", TOOL, 2, 64, 3)
     with pytest.raises(ValueError):
         probe_clouds("cloud_noise", TOOL, 2, 64, 4)
+
+
+def test_a_tool_without_the_region_is_skipped_not_failed():
+    from effector_geometry.protocol import protocol_tool
+
+    direct = protocol_tool(200)  # head mounted directly on the flange: no support
+    assert direct.topology.startswith("direct")
+    assert region_is_empty("cloud_support", direct)
+    assert not region_is_empty("cloud_head", direct)
+    assert not region_is_empty("cloud_support", TOOL)
+    assert not region_is_empty("cloud_noise", direct) and not region_is_empty(None, direct)

@@ -18,6 +18,9 @@ Protocol v6 adds two families (``protocol.ANALYSIS_PROBES``):
   sample (the head, the support, the tip, or all but the tip), against
   ``cloud_resample``, a draw from the whole surface. PointNet max-pools over the
   points, so a cloud drawn from one region is the policy's view of that region alone.
+  A tool without the region (``cloud_support`` on a head mounted directly on the
+  flange: held-out 200 and 203, unseen-family 305) is not evaluated under that probe,
+  and the probe is compared with the normal evaluation on the remaining tools.
 """
 
 from __future__ import annotations
@@ -119,6 +122,15 @@ def region_mask(probe: str, head: np.ndarray, tip: np.ndarray) -> np.ndarray:
     if probe not in masks:
         raise ValueError(f"Not a region probe: {probe!r}; expected one of {REGION_PROBES}")
     return masks[probe]
+
+
+def region_is_empty(probe: str | None, tool: Tool) -> bool:
+    """True if ``tool`` has no surface in ``probe``'s region (e.g. no support: a head
+    mounted directly on the flange). Such a tool is not evaluated under that probe."""
+    if probe not in REGION_PROBES:
+        return False
+    _, head, tip = surface_regions(tool, AUGMENT_BANK_POINTS)
+    return not region_mask(probe, head, tip).any()
 
 
 def probe_clouds(

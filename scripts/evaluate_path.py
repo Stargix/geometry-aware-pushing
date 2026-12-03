@@ -43,6 +43,7 @@ from effector_geometry.probes import (
     PROBES,
     memory_reset_interval,
     probe_clouds,
+    region_is_empty,
 )
 from effector_geometry.protocol import protocol_tool
 from effector_geometry.pushing_task import pushing_cfg, replace_tool_clouds
@@ -255,6 +256,12 @@ def main():
         parser.error(f"Refusing to overwrite results: {args.out}")
 
     tool = Tool.load(args.design) if args.design else None
+    shown = tool if tool is not None else protocol_tool(args.tool_seed)
+    if region_is_empty(args.probe, mesh_parts(shown) if args.mesh_parts else shown):
+        # Nothing to show under this probe (e.g. cloud_support on a head mounted
+        # directly on the flange): no evaluation, and the next tool goes on.
+        print(f"Tool {shown.seed} has no surface for {args.probe}: not evaluated")
+        return
     scenarios = load_scenarios(args.scenarios)
     args.out.mkdir(parents=True)
     report = {

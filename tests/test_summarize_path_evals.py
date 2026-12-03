@@ -148,6 +148,32 @@ def test_probe_evaluations_form_their_own_tool_set_groups(summary_module, tmp_pa
     assert differences[label]["difference"] == pytest.approx(-0.25)
 
 
+def test_a_probe_on_some_of_a_sets_tools_is_compared_on_those_tools(summary_module, tmp_path):
+    # Tool 401 has no evaluation under the probe (no surface in its region); the
+    # normal evaluation is 1.0 on tool 400 and 0.5 on tool 401.
+    files = []
+    for seed in (1, 2, 3):
+        files.append(write_tool_eval(tmp_path, seed, 400, [True] * 4, [True] * 4))
+        files.append(write_tool_eval(tmp_path, seed, 401, [True, False] * 2, [True, False] * 2))
+        files.append(write_tool_eval(tmp_path, seed, 400, [True] * 2 + [False] * 2, [True] * 4,
+                                     "cloud_support"))  # fmt: skip
+    aggregates = summary_module.aggregate_tool_sets(
+        summary_module.summarize(summary_module.load(files))
+    )
+    differences = summary_module.probe_differences(aggregates)
+    label = (
+        "path_limit_geo_tools16_abc model_999 probe-cloud_support on confirmation held-out "
+        "tools (1 of 16)"
+    )
+    result = differences[label]
+    assert result["normal"] == (
+        "path_limit_geo_tools16_abc model_999 on confirmation held-out tools (2 of 16)"
+    )
+    # Compared with the normal evaluation on tool 400 alone (1.0), not the set's 0.75.
+    assert result["tools"] == [400]
+    assert result["difference"] == pytest.approx(-0.25)
+
+
 def test_paired_bootstrap_uses_the_per_seed_differences(summary_module):
     # Seeds differ a lot, but the probe lowers every seed by about 10 points.
     normal = [0.9, 0.5, 0.7, 0.3, 0.8]
