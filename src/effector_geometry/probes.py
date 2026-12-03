@@ -9,6 +9,15 @@ Cloud probes replace each world's observed point cloud for PointNet policies (al
 in the mount frame; one draw per world, fixed for the episode, seeded by
 ``PROBE_SEED`` and the tool's seed). ``memory_reset`` clears a recurrent policy's
 state before every step.
+
+Protocol v6 adds two families (``protocol.ANALYSIS_PROBES``):
+
+- memory windows (``memory_window<k>``): the recurrent state is cleared every k
+  steps, so the policy remembers at most the last k steps; ``memory_reset`` is k = 1;
+- tool regions: the cloud is drawn only from one region of the dense surface
+  sample (the head, the support, the tip, or all but the tip), against
+  ``cloud_resample``, a draw from the whole surface. PointNet max-pools over the
+  points, so a cloud drawn from one region is the policy's view of that region alone.
 """
 
 from __future__ import annotations
@@ -16,7 +25,12 @@ from __future__ import annotations
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .geometry_encoder import AUGMENT_BANK_POINTS, tool_point_cloud_features
+from .geometry import sample_surface
+from .geometry_encoder import (
+    AUGMENT_BANK_POINTS,
+    SURFACE_SEED_OFFSET,
+    tool_point_cloud_features,
+)
 from .model import Tool
 
 PROBE_SEED = 4004
@@ -40,8 +54,71 @@ PROBES = {
     "cloud_partial": "only surface points facing a random horizontal viewing direction (the "
     "side one camera sees; self-occlusion ignored), drawn from the dense surface sample",
 }
-CLOUD_PROBES = ("cloud_fixed", "cloud_noise", "cloud_pose", "cloud_partial")
-MEMORY_PROBES = ("memory_reset",)
+STEP_S = 0.02  # control step (0.005 s physics step x decimation 4)
+MEMORY_WINDOWS = (5, 10, 25, 50, 100)
+MEMORY_WINDOW_PROBES = tuple(f"memory_window{k}" for k in MEMORY_WINDOWS)
+PROBES |= {
+    f"memory_window{k}": f"the recurrent state is cleared every {k} steps ({k * STEP_S:g} s): "
+    f"the policy remembers at most its last {k} steps"
+    for k in MEMORY_WINDOWS
+}
+# The tip region: surface points within this distance of the tip (the largest z in
+# the mount frame), i.e. the end that pushes.
+TIP_REGION_DEPTH = 0.02
+REGION_PROBES = ("cloud_resample", "cloud_head", "cloud_support", "cloud_tip", "cloud_no_tip")
+PROBES |= {
+    "cloud_resample": "a new draw from the whole dense surface sample (the region probes' "
+    "control: the same draw, no region left out)",
+    "cloud_head": "only the head's surface points, drawn from the dense surface sample",
+    "cloud_support": "only the support's surface points (neck and segments), drawn from the "
+    "dense surface sample",
+    "cloud_tip": f"only surface points within {TIP_REGION_DEPTH * 100:g} cm of the tip, drawn "
+    "from the dense surface sample",
+    "cloud_no_tip": f"every surface point except those within {TIP_REGION_DEPTH * 100:g} cm of "
+    "the tip, drawn from the dense surface sample",
+}
+CLOUD_PROBES = ("cloud_fixed", "cloud_noise", "cloud_pose", "cloud_partial", *REGION_PROBES)
+MEMORY_PROBES = ("memory_reset", *MEMORY_WINDOW_PROBES)
+
+
+def memory_reset_interval(probe: str | None) -> int | None:
+    """Steps between clears of the recurrent state under ``probe`` (None: never cleared)."""
+    if probe == "memory_reset":
+        return 1
+    if probe in MEMORY_WINDOW_PROBES:
+        return int(probe.removeprefix("memory_window"))
+    return None
+
+
+def surface_regions(tool: Tool, count: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``tool_point_cloud_features(tool, count)`` with each point's region.
+
+    Returns the ``(count, 6)`` features and two boolean masks: on a head part (the
+    rest lies on the support: neck and segments), and within ``TIP_REGION_DEPTH`` of
+    the tip.
+    """
+    features = tool_point_cloud_features(tool, count=count)
+    points, _, labels = sample_surface(tool, count=count, seed=tool.seed + SURFACE_SEED_OFFSET)
+    if not np.allclose(points, features[:, :3], atol=1e-6):
+        raise AssertionError("Surface sample and point-cloud features disagree")
+    body = [p for p in tool.parts if p.role != "mount"]
+    head = np.array([body[i].role.startswith("head") for i in labels], dtype=bool)
+    tip = points[:, 2] >= points[:, 2].max() - TIP_REGION_DEPTH
+    return features, head, tip
+
+
+def region_mask(probe: str, head: np.ndarray, tip: np.ndarray) -> np.ndarray:
+    """The points a region probe keeps."""
+    masks = {
+        "cloud_resample": np.ones_like(head),
+        "cloud_head": head,
+        "cloud_support": ~head,
+        "cloud_tip": tip,
+        "cloud_no_tip": ~tip,
+    }
+    if probe not in masks:
+        raise ValueError(f"Not a region probe: {probe!r}; expected one of {REGION_PROBES}")
+    return masks[probe]
 
 
 def probe_clouds(
@@ -78,6 +155,14 @@ def probe_clouds(
             visible = bank[bank[:, 3:] @ view > 0]
             pick = rng.choice(len(visible), count, replace=len(visible) < count)
             clouds[world] = visible[pick]
+    elif probe in REGION_PROBES:
+        bank, head, tip = surface_regions(tool, AUGMENT_BANK_POINTS)
+        kept = bank[region_mask(probe, head, tip)]
+        if not len(kept):
+            raise ValueError(f"Tool {tool.seed} has no surface points for {probe}")
+        clouds = np.empty((worlds, count, bank.shape[1]), dtype=np.float32)
+        for world in range(worlds):
+            clouds[world] = kept[rng.choice(len(kept), count, replace=len(kept) < count)]
     else:
         cloud = tool_point_cloud_features(tool, count=count)
         clouds = np.repeat(cloud[None], worlds, axis=0)

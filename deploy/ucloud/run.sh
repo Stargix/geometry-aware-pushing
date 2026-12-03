@@ -44,9 +44,14 @@ RUN_TAG="${RUN_TAG:-}"
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 # Diagnostic probe at evaluation time (effector_geometry/probes.py: cloud_fixed,
-# cloud_noise, cloud_pose, cloud_partial for PointNet policies, memory_reset for
-# recurrent ones); empty evaluates normally. Result folders get _probe-<name>.
+# cloud_noise, cloud_pose, cloud_partial and the region probes cloud_resample,
+# cloud_head, cloud_support, cloud_tip, cloud_no_tip for PointNet policies;
+# memory_reset and memory_window<k> for recurrent ones); empty evaluates normally.
+# Result folders get _probe-<name>.
 PROBE="${PROBE:-}"
+# Recurrent policies: save the hidden state of this many episodes per path type
+# (evaluate_path.py --save-hidden, for scripts/analyze_hidden_state.py); empty saves none.
+SAVE_HIDDEN="${SAVE_HIDDEN:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
 STARTS_FILE="${STARTS_FILE:-outputs/contact_starts/tool${TOOL_SEED}_seed${STARTS_SEED}_n${STARTS_COUNT}.pt}"
@@ -233,6 +238,7 @@ case "$stage" in
                             --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
                             --tool-seed "$tool" --mesh-parts ${geometry[@]+"${geometry[@]}"} \
                             ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} ${PROBE:+--probe "$PROBE"} \
+                            ${SAVE_HIDDEN:+--save-hidden "$SAVE_HIDDEN"} \
                             --out "outputs/eval/${name}_tool${tool}_${set_name}_$stamp"
                     done
                     ;;
@@ -241,6 +247,7 @@ case "$stage" in
                         --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
                         --tool-seed "$TOOL_SEED" ${geometry[@]+"${geometry[@]}"} \
                         ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} ${PROBE:+--probe "$PROBE"} \
+                        ${SAVE_HIDDEN:+--save-hidden "$SAVE_HIDDEN"} \
                         --out "outputs/eval/${name}_${set_name}_$stamp"
                     ;;
             esac

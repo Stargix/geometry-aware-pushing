@@ -628,6 +628,54 @@ share, 16,384 environments, 1,000 iterations and the evaluation are unchanged.
   physics, which no representation change will fix. The probes show whether the
   policy leans more on the shape or on the history as the bank grows.
 
+**Protocol v6: what the policies use** (3 December, fixed before any v6 run).
+No training: the three 256-tool arms of v5 (`memory_pointnet`, `pointnet64_xyz`,
+`memory`; seeds 1-3; `ANALYSIS_*` in `effector_geometry/protocol.py`) are
+evaluated to ask three questions.
+
+- *How much history does the memory use?* Memory-window probes
+  (`memory_window5`, `10`, `25`, `50`, `100`) clear the recurrent state every k
+  steps (0.1-2 s), so the policy remembers at most its last k steps;
+  `memory_reset` is k = 1 and the unprobed evaluation k = ∞. Run for `memory` and
+  `memory_pointnet` on 200-207 and 300-307 (128 paths per type), each paired by
+  seed with the same checkpoints' unprobed evaluation. Where success levels off
+  is the history the policy needs. Clearing the state mid-episode is new to the
+  policy, so short windows may understate what a policy trained with them could do.
+- *When does the memory hold the tool?* On the analysis tools (below), the
+  recurrent arms save their LSTM hidden state every 0.2 s for 16 episodes per
+  path type (`evaluate_path.py --save-hidden`). `scripts/analyze_hidden_state.py`
+  fits a ridge regression from the hidden state to each shape descriptor,
+  cross-validated across tools, and compares it with the same regression from
+  the observed state alone: the rise of R² over the episode shows when the
+  memory has inferred the tool beyond what the current observation shows.
+- *Which part of the tool does the shape encoder use?* Region probes show the
+  PointNet arms a cloud drawn only from the head, only the support (neck and
+  segments), only the tip (within 2 cm of it), or all but the tip, against
+  `cloud_resample` (a draw from the whole surface, the control); on 200-207 and
+  300-307, paired by seed. `scripts/point_importance.py` adds PointNet's critical
+  points (Qi et al., 2017): the share of the max-pooled channels each region wins,
+  against its share of the points. Max-pooling favours extreme points even
+  untrained (the tip lies at the largest z: an untrained encoder already gives
+  the tip about twice its share), so randomly initialized encoders are the
+  reference; what training changed is the difference.
+- *Which tool properties favour memory or the shape?* All three arms are
+  evaluated on 200 new tools from the default generator (`ANALYSIS_TOOLS`,
+  6000-6199, never trained on; 32 paths per type).
+  `scripts/analyze_tool_features.py` sets per-tool success, and each pairwise
+  difference, against the shape descriptors: rank correlations, a multiple
+  regression on standardized descriptors with bootstrap intervals over tools, a
+  depth-2 regression tree (leaves of at least 20 tools) as readable rules,
+  k-means clusters of similar tools, and success per head type. The v2 analysis
+  found memory ahead on tools whose tip sits on the mount axis and geometry ahead
+  on tools whose tip sits far to the side (24 tools); 200 tools test that with
+  far more power.
+- *Read-outs fixed now.* All v6 results are descriptive: no planned confirmatory
+  comparison. A memory window that already matches the unprobed policy means the
+  memory needs only that much history. A region whose removal costs most is the
+  part of the tool the shape input is read from. A tree split or cluster where
+  `pointnet64_xyz - memory` changes sign names the tools for which each kind of
+  information matters.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

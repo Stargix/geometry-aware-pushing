@@ -225,6 +225,35 @@ def bootstrap_paired_difference(first, second, samples=10000, seed=0):
     }
 
 
+PROBE_LABEL = re.compile(r"^(?P<base>.+) probe-(?P<probe>\S+) on (?P<set>.+)$")
+
+
+def probe_differences(aggregates):
+    """Every probe's tool-set label against the same checkpoints' normal evaluation.
+
+    ``{probe label: {"normal": label, "seeds": [...], **paired bootstrap}}`` for each
+    probe label whose unprobed label (the same text without " probe-<name>") exists.
+    """
+    out = {}
+    for label, entry in aggregates.items():
+        match = PROBE_LABEL.match(label)
+        if not match or not isinstance(entry, dict) or "seeds" not in entry:
+            continue
+        normal = f"{match['base']} on {match['set']}"
+        if normal not in aggregates:
+            continue
+        seeds = sorted(set(entry["seeds"]) & set(aggregates[normal]["seeds"]))
+        if not seeds:
+            continue
+        first, second = (
+            [dict(zip(x["seeds"], x["both"]["per_seed"]))[s] for s in seeds]
+            for x in (entry, aggregates[normal])
+        )
+        out[label] = {"normal": normal, "seeds": seeds,
+                      **bootstrap_paired_difference(first, second)}  # fmt: skip
+    return out
+
+
 def bootstrap_difference_tools(first, second, samples=10000, seed=0):
     """As ``bootstrap_difference``, but also resampling the tools.
 
@@ -312,6 +341,12 @@ def main():
         help="With --compare: the two labels are the same checkpoints (e.g. a probe and the "
         "normal evaluation), so compare seed by seed on their common seeds",
     )
+    parser.add_argument(
+        "--probe-differences",
+        action="store_true",
+        help="Print every probe's tool-set result minus the same checkpoints' normal "
+        "evaluation, paired by seed, with a 95 %% bootstrap interval",
+    )
     args = parser.parse_args()
     if args.paired and not args.compare:
         parser.error("--paired needs --compare")
@@ -361,6 +396,17 @@ def main():
             )
             comparison["seeds_and_tools"] = tools
         aggregates["comparison"] = comparison
+    if args.probe_differences:
+        differences = probe_differences(aggregates)
+        print("\nProbes minus the same checkpoints' normal evaluation (both path types, paired"
+              " by seed, 95 % bootstrap interval):")  # fmt: skip
+        for label, result in differences.items():
+            print(
+                f"  {label}: {result['difference'] * 100:+.1f} points "
+                f"[{result['low'] * 100:+.1f}, {result['high'] * 100:+.1f}] "
+                f"({len(result['seeds'])} seeds)"
+            )
+        aggregates["probe_differences"] = differences
     if args.out:
         if args.out.exists():
             parser.error(f"Refusing to overwrite: {args.out}")

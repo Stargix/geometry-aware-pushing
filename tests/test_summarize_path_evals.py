@@ -134,6 +134,18 @@ def test_probe_evaluations_form_their_own_tool_set_groups(summary_module, tmp_pa
         "(2 of 16)"
     ]
     assert normal["both"]["per_seed"] == [1.0] * 3 and probed["both"]["per_seed"] == [0.75] * 3
+    # Every probe label is paired with its normal label, seed by seed.
+    differences = summary_module.probe_differences(aggregates)
+    label = (
+        "path_limit_geo_tools16_abc model_999 probe-cloud_noise on confirmation held-out tools "
+        "(2 of 16)"
+    )
+    assert set(differences) == {label}
+    assert differences[label]["normal"] == (
+        "path_limit_geo_tools16_abc model_999 on confirmation held-out tools (2 of 16)"
+    )
+    assert differences[label]["seeds"] == [1, 2, 3]
+    assert differences[label]["difference"] == pytest.approx(-0.25)
 
 
 def test_paired_bootstrap_uses_the_per_seed_differences(summary_module):

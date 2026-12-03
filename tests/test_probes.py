@@ -8,11 +8,18 @@ from effector_geometry.geometry_encoder import AUGMENT_BANK_POINTS, tool_point_c
 from effector_geometry.probes import (
     CLOUD_PROBES,
     MEMORY_PROBES,
+    MEMORY_WINDOW_PROBES,
+    MEMORY_WINDOWS,
     NOISE_STD,
     POSE_ROTATION_DEG,
     POSE_TRANSLATION_M,
     PROBES,
+    REGION_PROBES,
+    TIP_REGION_DEPTH,
+    memory_reset_interval,
     probe_clouds,
+    region_mask,
+    surface_regions,
 )
 
 TOOL = generate(15)
@@ -91,6 +98,41 @@ def test_cloud_partial_keeps_one_side_of_the_dense_surface_sample():
         angles = np.sort(np.arctan2(world[:, 4], world[:, 3]))
         gaps = np.diff(np.concatenate((angles, angles[:1] + 2 * np.pi)))
         assert gaps.max() > np.pi
+
+
+def test_memory_probes_clear_the_state_at_their_interval():
+    assert memory_reset_interval("memory_reset") == 1
+    assert [memory_reset_interval(p) for p in MEMORY_WINDOW_PROBES] == list(MEMORY_WINDOWS)
+    assert memory_reset_interval(None) is None
+    assert memory_reset_interval("cloud_noise") is None
+    assert set(MEMORY_WINDOW_PROBES) <= set(MEMORY_PROBES)
+
+
+def test_surface_regions_label_the_canonical_cloud():
+    features, head, tip = surface_regions(TOOL, 256)
+    assert np.array_equal(features, tool_point_cloud_features(TOOL, count=256))
+    # Both regions are present, and the tip region is the deepest TIP_REGION_DEPTH.
+    assert head.any() and (~head).any()
+    z = features[:, 2]
+    assert np.array_equal(tip, z >= z.max() - TIP_REGION_DEPTH)
+    # The head sits at the far end: its points lie deeper than the support's on average.
+    assert z[head].mean() > z[~head].mean()
+
+
+@pytest.mark.parametrize("probe", REGION_PROBES)
+def test_region_probes_draw_only_from_their_region(probe):
+    shown = clouds(probe, worlds=8)
+    bank, head, tip = surface_regions(TOOL, AUGMENT_BANK_POINTS)
+    kept = bank[region_mask(probe, head, tip)]
+    for world in shown:
+        distance = np.linalg.norm(world[:, None, :] - kept[None, :, :], axis=-1).min(axis=1)
+        assert distance.max() < 1e-6
+    if probe == "cloud_tip":
+        assert shown[..., 2].min() >= bank[:, 2].max() - TIP_REGION_DEPTH - 1e-6
+    if probe == "cloud_no_tip":
+        assert shown[..., 2].max() < bank[:, 2].max() - TIP_REGION_DEPTH
+    with pytest.raises(ValueError):
+        region_mask("cloud_noise", head, tip)
 
 
 def test_unknown_probe_and_layout_are_refused():

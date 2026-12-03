@@ -169,8 +169,12 @@ def test_confirmation_and_diagnostics_use_the_follow_up_arms():
             assert geometry_mode_for_policy(policy, geometry_obs) in POINT_CLOUD_LAYOUTS
         if set(probes) & set(MEMORY_PROBES):
             assert policy in ("lstm", *RECURRENT_POINTNET_POLICIES)
-    # memory_pointnet gets every probe: the shape, the memory and each cloud error.
-    assert set(DIAGNOSTIC_RUNS["memory_pointnet"]) == set(PROBES)
+    # memory_pointnet gets every protocol v4 probe: the shape, the memory and each cloud
+    # error (v6 added the memory windows and the tool regions).
+    from effector_geometry.probes import MEMORY_WINDOW_PROBES, REGION_PROBES
+
+    v4 = set(PROBES) - set(MEMORY_WINDOW_PROBES) - set(REGION_PROBES)
+    assert set(DIAGNOSTIC_RUNS["memory_pointnet"]) == v4
 
 
 def test_scaling_banks_are_nested_training_tools_that_split_the_environments():
@@ -254,3 +258,40 @@ def test_scaling_ranking_arms_use_follow_up_policies_and_a_scaling_bank():
     assert all(p in FOLLOW_UP_ARMS for p in SCALING_RANKING_POLICIES)
     ranked = {SCALING_POLICY, *SCALING_RANKING_POLICIES}
     assert all(a in ranked and b in ranked for a, b in SCALING_RANKING_PAIRS)
+
+
+def test_analysis_arms_probes_and_tools_are_consistent():
+    from effector_geometry.geometry_encoder import POINT_CLOUD_LAYOUTS
+    from effector_geometry.policies import RECURRENT_POINTNET_POLICIES, geometry_mode_for_policy
+    from effector_geometry.probes import CLOUD_PROBES, MEMORY_PROBES, REGION_PROBES
+    from effector_geometry.protocol import (
+        ANALYSIS_ARMS,
+        ANALYSIS_BANK,
+        ANALYSIS_MEMORY_PROBES,
+        ANALYSIS_PROBES,
+        ANALYSIS_REGION_PROBES,
+        ANALYSIS_TOOLS,
+        FOLLOW_UP_ARMS,
+        SCALING_ARMS,
+        SCALING_BANK,
+        SCALING_STRETCH_SEEDS,
+        SCALING_TEST_TOOLS,
+    )
+
+    assert ANALYSIS_BANK in SCALING_ARMS
+    assert set(ANALYSIS_PROBES) == set(ANALYSIS_ARMS)
+    assert set(ANALYSIS_REGION_PROBES) == set(REGION_PROBES)
+    for arm, probes in ANALYSIS_PROBES.items():
+        policy, geometry_obs, _ = FOLLOW_UP_ARMS[arm]
+        if set(probes) & set(CLOUD_PROBES):
+            assert geometry_mode_for_policy(policy, geometry_obs) in POINT_CLOUD_LAYOUTS
+        if set(probes) & set(MEMORY_PROBES):
+            assert policy in ("lstm", *RECURRENT_POINTNET_POLICIES)
+    # Every recurrent arm gets the memory windows, every PointNet arm the regions.
+    assert set(ANALYSIS_MEMORY_PROBES) <= set(ANALYSIS_PROBES["memory"])
+    assert set(ANALYSIS_REGION_PROBES) <= set(ANALYSIS_PROBES["pointnet64_xyz"])
+    # The analysis tools are new: no bank, test or stretched tool, and refused for training.
+    used = set(SCALING_BANK) | set(SCALING_STRETCH_SEEDS) | set(SCALING_TEST_TOOLS)
+    assert len(ANALYSIS_TOOLS) == 200 and not set(ANALYSIS_TOOLS) & used
+    with pytest.raises(ValueError):
+        check_training_tools([ANALYSIS_TOOLS[0]])

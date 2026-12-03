@@ -5,7 +5,10 @@ once per training seed with the same scenario file, then compare the JSON
 results. Without --checkpoint, random actions are evaluated as a reference.
 --probe evaluates under a diagnostic probe (effector_geometry/probes.py): the
 observed point cloud is altered, or a recurrent policy's memory is cleared every
-step; compare with the same checkpoint's normal evaluation.
+step (or every k steps); compare with the same checkpoint's normal evaluation.
+--save-hidden N also saves a recurrent policy's hidden state and observed state
+for the first N episodes of each path type every HIDDEN_EVERY steps
+(<family>_hidden.npz), for scripts/analyze_hidden_state.py.
 """
 
 import argparse
@@ -38,6 +41,7 @@ from effector_geometry.probes import (
     FIXED_CLOUD_TOOL,
     MEMORY_PROBES,
     PROBES,
+    memory_reset_interval,
     probe_clouds,
 )
 from effector_geometry.protocol import protocol_tool
@@ -48,6 +52,7 @@ from effector_geometry.pushing_task import pushing_cfg, replace_tool_clouds
 MEMORY_POLICIES = ("lstm", *RECURRENT_POINTNET_POLICIES)
 
 STEPS = 500
+HIDDEN_EVERY = 10  # steps between saved hidden states (0.2 s)
 
 
 def _raw_actor(runner):
@@ -127,15 +132,29 @@ def evaluate_family(args, tool, params):
     origins = raw.scene.env_origins[:, :2]
     trace = []
     latent_errors = []
-    reset_memory = args.probe in MEMORY_PROBES
-    if reset_memory and not hasattr(actor_mod, "reset"):
+    interval = memory_reset_interval(args.probe)
+    if interval is not None and not hasattr(actor_mod, "reset"):
         raise ValueError(f"{args.probe} needs a recurrent policy with reset()")
+    saved = min(args.save_hidden, len(params))
+    if saved and not hasattr(actor_mod, "get_hidden_state"):
+        raise ValueError("--save-hidden needs a recurrent policy")
+    # The observed state without a PointNet policy's trailing cloud.
+    state_dim = getattr(actor_mod, "state_dim", None)
+    hidden_snaps, state_snaps = [], []
     observations = env.get_observations()
     with torch.inference_mode():
-        for _ in range(STEPS):
-            if reset_memory:
+        for step in range(STEPS):
+            if interval is not None and step % interval == 0:
                 actor_mod.reset()  # The next step starts from a zero state.
-            observations, _, _, _ = env.step(policy(observations))
+            actions = policy(observations)
+            if saved and step % HIDDEN_EVERY == 0:
+                # The state after reading this step's observation (LSTM output h).
+                hidden = actor_mod.get_hidden_state()
+                hidden = hidden[0] if isinstance(hidden, tuple) else hidden
+                state = observations["actor"][:saved]
+                hidden_snaps.append(hidden[-1, :saved].half().cpu().clone())
+                state_snaps.append(state[:, :state_dim].half().cpu().clone())
+            observations, _, _, _ = env.step(actions)
             trace.append((disk.root_link_pos_w[:, :2] - origins).cpu().clone())
             if (
                 z_target is not None
@@ -163,7 +182,15 @@ def evaluate_family(args, tool, params):
         lat_arr = None
     paths = (command.points - origins[:, None, :]).cpu().numpy()
     env.close()
-    return result, torch.stack(trace).numpy(), paths, lat_arr
+    hidden = None
+    if hidden_snaps:
+        hidden = {
+            "hidden": torch.stack(hidden_snaps).numpy(),  # (snapshots, episodes, units)
+            "state": torch.stack(state_snaps).numpy(),  # (snapshots, episodes, state)
+            "steps": np.arange(0, STEPS, HIDDEN_EVERY),
+            "success": np.asarray(result["success"][:saved]),
+        }
+    return result, torch.stack(trace).numpy(), paths, lat_arr, hidden
 
 
 def main():
@@ -197,11 +224,23 @@ def main():
         choices=PROBES,
         help="Diagnostic probe: " + "; ".join(f"{name}: {text}" for name, text in PROBES.items()),
     )
+    parser.add_argument(
+        "--save-hidden",
+        type=int,
+        default=0,
+        metavar="N",
+        help=f"Save a recurrent policy's hidden state for the first N episodes of each path "
+        f"type every {HIDDEN_EVERY} steps (<family>_hidden.npz)",
+    )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--out", type=Path, required=True, help="Results directory")
     args = parser.parse_args()
     if args.clip_actions <= 0:
         parser.error("--clip-actions must be positive")
+    if args.save_hidden < 0:
+        parser.error("--save-hidden must be non-negative")
+    if args.save_hidden and (not args.checkpoint or args.policy not in MEMORY_POLICIES):
+        parser.error(f"--save-hidden needs a checkpoint of a recurrent policy: {MEMORY_POLICIES}")
     try:
         mode = geometry_mode_for_policy(args.policy, args.geometry_obs)
     except ValueError as error:
@@ -229,15 +268,20 @@ def main():
         "seed": args.seed,
         "clip_actions": args.clip_actions,
         "probe": args.probe,
+        "save_hidden": args.save_hidden,
         "families": {},
     }
     for family in FAMILIES:
-        result, trace, paths, lat_arr = evaluate_family(args, tool, scenarios["families"][family])
+        result, trace, paths, lat_arr, hidden = evaluate_family(
+            args, tool, scenarios["families"][family]
+        )
         report["families"][family] = result
         npz_payload = {"trace": trace, "path": paths}
         if lat_arr is not None:
             npz_payload["latent_error"] = lat_arr
         np.savez(args.out / f"{family}_traces.npz", **npz_payload)
+        if hidden is not None:
+            np.savez(args.out / f"{family}_hidden.npz", **hidden)
         cross_track = np.array(result["max_cross_track_m"])
         print(
             f"{family}: success {np.mean(result['success']):.1%}, "

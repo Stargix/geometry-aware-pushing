@@ -24,12 +24,17 @@ Version 5 (2 December) keeps every earlier setting and asks whether more trainin
 tools, or training tools that cover longer tools, improve generalization
 (``SCALING_ARMS``): nested banks of 64, 256 and 1,024 generator tools against the
 16 training tools, and a 256-tool bank stretched towards long tools.
+
+Version 6 (3 December) trains nothing new and asks what the 256-tool policies use
+(``ANALYSIS_*``): how much interaction history the memory needs, which part of the
+tool the shape encoder reads, and which tool properties favour memory or shape, on
+200 new analysis tools.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -371,6 +376,38 @@ SCALING_RANKING_PAIRS = (
 SCALING_PROBES = ("cloud_fixed", "memory_reset")
 
 
+# Protocol v6 (3 December, fixed before any v6 run): what the policies use, on the
+# 256-tool arms of all three follow-up policies (SCALING_RANKING_BANK, seeds 1-3;
+# trained in v5). Evaluation and analysis only, no training.
+ANALYSIS_BANK = SCALING_RANKING_BANK
+ANALYSIS_ARMS = (SCALING_POLICY, *SCALING_RANKING_POLICIES)
+ANALYSIS_SEEDS = SCALING_SEEDS
+# Which tool properties favour which policy: 200 new tools from the default
+# generator (the training distribution, so no tool is an extrapolation), never
+# trained on; 32 paths per type each (scripts/analyze_tool_features.py). The
+# recurrent arms also save their hidden states there (evaluate_path.py
+# --save-hidden; scripts/analyze_hidden_state.py: when does the memory hold the tool's
+# shape, beyond what the current observation shows?).
+ANALYSIS_TOOLS = tuple(range(6000, 6200))
+ANALYSIS_PATHS_PER_TYPE = 32
+ANALYSIS_HIDDEN_EPISODES = 16
+# Probes on HELD_OUT_TOOLS and UNSEEN_FAMILY_TOOLS (EVALUATION_PATHS_PER_TYPE paths),
+# each compared with the same checkpoints' unprobed evaluation, paired by seed. How
+# much history does the memory use (memory windows; memory_reset is the one-step
+# window), and which part of the tool does the shape encoder use (regions, against
+# cloud_resample)? scripts/point_importance.py adds PointNet's critical points per
+# region for the PointNet arms.
+ANALYSIS_MEMORY_PROBES = ("memory_window5", "memory_window10", "memory_window25",
+                          "memory_window50", "memory_window100")  # fmt: skip
+ANALYSIS_REGION_PROBES = ("cloud_resample", "cloud_head", "cloud_support", "cloud_tip",
+                          "cloud_no_tip")  # fmt: skip
+ANALYSIS_PROBES = {
+    "memory_pointnet": ANALYSIS_MEMORY_PROBES + ANALYSIS_REGION_PROBES,
+    "memory": ANALYSIS_MEMORY_PROBES,
+    "pointnet64_xyz": ANALYSIS_REGION_PROBES,
+}
+
+
 def scaling_starts_per_tool(tools: int) -> int:
     """Contact starts recorded per tool for a bank of ``tools`` tools."""
     if SCALING_STARTS_TOTAL % tools:
@@ -402,8 +439,8 @@ def protocol_tool(seed: int) -> Tool:
 
 
 def check_training_tools(seeds) -> None:
-    """Refuse held-out, unseen-family or confirmation tools anywhere training data is made."""
-    reserved = set(HELD_OUT_TOOLS) | set(UNSEEN_FAMILY_TOOLS)
+    """Refuse held-out, unseen-family, confirmation or analysis tools in any training data."""
+    reserved = set(HELD_OUT_TOOLS) | set(UNSEEN_FAMILY_TOOLS) | set(ANALYSIS_TOOLS)
     for members in CONFIRMATION_TOOL_SETS.values():
         reserved |= set(members)
     leaked = sorted(set(seeds) & reserved)
