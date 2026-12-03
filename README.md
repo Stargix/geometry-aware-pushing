@@ -1163,6 +1163,178 @@ episodes:
   (prism, plate and fork, 8-9 % of episodes) and lowest for sphere and box
   heads (3-4 %), which points to the contact geometry.
 
+### Study results (protocol v5)
+
+Six batch jobs on 3 December at commit `9db56fe` (17a-17f), after a pilot that
+built the 1,024-tool bank, recorded its contact starts and ran short training
+runs. Each new arm has seeds 1-3; the 16-tool arms are the existing runs (seeds
+1-10). In the contact-start recording, 28 of the 578 newly recorded tools (4.8 %)
+kept fewer than 25 % valid starts and train from the fixed pose only, and 10 of
+the 256 tools recorded for the natural 256-tool bank (3.9 %).
+
+**Success on the test tools** (mean ± sd over seeds, both path types; all 48 =
+held-out 200-207, unseen families 300-307 and the 32 confirmation tools; out of
+range = the 14 test tools longer, or with a longer lever arm, than any of the 16
+training tools):
+
+| Arm | Seeds | All 48 | Held-out | Unseen families | Conf. held-out | Conf. hammers/hooks | Conf. forks | Out of range | Training 100-115 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| memory_pointnet, 16 tools | 10 | 59.0 ± 3.8 % | 72.3 % | 56.4 % | 57.9 % | 50.4 % | 59.0 % | 30.8 % | 88.1 % |
+| memory_pointnet, 64 tools | 3 | 78.0 ± 7.7 % | 90.9 % | 70.8 % | 75.8 % | 72.8 % | 81.6 % | 62.8 % | 86.0 % |
+| memory_pointnet, 256 tools | 3 | 76.0 ± 4.2 % | 88.0 % | 66.6 % | 71.7 % | 76.8 % | 81.4 % | 58.6 % | 86.0 % |
+| memory_pointnet, 1,024 tools | 3 | 78.7 ± 8.0 % | 89.6 % | 72.8 % | 81.2 % | 64.8 % | 82.8 % | 72.0 % | 85.1 % |
+| memory_pointnet, stretched 256 | 3 | **82.1 ± 3.8 %** | 87.0 % | 76.7 % | 80.3 % | 85.6 % | 82.7 % | **73.3 %** | 81.9 % |
+| pointnet64_xyz, 16 tools | 10 | 41.3 ± 2.5 % | 51.8 % | 42.1 % | 43.1 % | 31.4 % | 36.4 % | 13.7 % | 82.1 % |
+| pointnet64_xyz, 256 tools | 3 | 75.8 ± 5.8 % | 88.3 % | 69.4 % | 77.3 % | 56.1 % | 86.2 % | 56.8 % | 89.1 % |
+| memory, 16 tools | 10 | 41.7 ± 11.4 % | 54.3 % | 39.9 % | 37.6 % | 34.9 % | 45.8 % | 16.0 % | 71.7 % |
+| memory, 256 tools | 3 | 61.0 ± 9.1 % | 76.4 % | 49.4 % | 53.3 % | 69.3 % | 64.1 % | 37.5 % | 64.1 % |
+
+**Planned comparisons** (`SCALING_COMPARISONS`, differences in points, 95 %
+bootstrap interval over seeds):
+
+| Comparison | Tools | Difference |
+| --- | --- | --- |
+| memory_pointnet 1,024 − 16 | all 48 | **+19.7 [+10.9, +26.0]** |
+| memory_pointnet 256 − 16 | all 48 | **+17.0 [+12.4, +21.3]** |
+| memory_pointnet 64 − 16 | all 48 | **+19.0 [+11.4, +25.9]** |
+| memory_pointnet stretched − natural 256 | out of range (14) | **+14.7 [+5.6, +23.8]** |
+| memory_pointnet stretched − natural 256 | all 48 | **+6.1 [+1.0, +11.2]** |
+| pointnet64_xyz 256 − 16 | all 48 | **+34.5 [+28.2, +39.0]** |
+| memory 256 − 16 | all 48 | **+19.3 [+9.3, +30.2]** |
+
+Each size arm's lead over 16 tools also excludes zero on every one of the five
+test sets separately (+10 to +26 points). The ranking check, on all 48 test tools:
+
+| Pair | At 16 tools | At 256 tools | Change |
+| --- | --- | --- | --- |
+| memory_pointnet − pointnet64_xyz | +17.7 | +0.3 | **−17.4 [−24.4, −10.3]** |
+| memory_pointnet − memory | +17.3 | +15.1 | −2.3 [−14.3, +8.8] |
+| pointnet64_xyz − memory | −0.3 | +14.8 | **+15.2 [+2.6, +26.6]** |
+
+- **More training tools help a lot, and the gain is reached by 64 tools.** From
+  16 to 64 tools, success on all test tools rises by 19 points (held-out tools
+  to about 90 %, the forks from 59 to 82 %); 256 and 1,024 tools are no better
+  than 64 within the intervals. By the read-outs fixed in advance, later method
+  comparisons should use a bank of at least 64 tools.
+- **The long-tool failures were missing coverage.** The stretched bank lifts the
+  out-of-range tools by 15 points at the same bank size and is the best arm on
+  all 48 test tools; this is a gap in the training tools, not a limit of the
+  controller or the physics.
+- **The ranking changes.** With 256 tools, being told the shape alone
+  (`pointnet64_xyz`) is as good as `memory_pointnet`, and memory alone falls
+  15 points behind both. With 16 tools, the memory mostly made up for a shape
+  encoder that could not yet generalize. `memory_pointnet` keeps a clear lead
+  only on the confirmation hammers and hooks (76.8 against 56.1 %).
+- **The 16 training tools lose little.** `memory_pointnet` scores 86 % on them
+  with 64 or 256 tools against 88 % when they were the whole bank; memory alone
+  drops from 72 to 64 %.
+- **Three seeds per new arm.** A bootstrap over three seeds understates the
+  spread, so the smallest effects (for example the unseen families at 64 tools,
+  +14.4 [+0.6, +26.8]) are weak; the large ones stand.
+
+### Study results (protocol v6)
+
+Three batch jobs on 3 December at commits `cb017e8` (18a, 18b) and `daa2832`
+(18c), on the three 256-tool arms of v5, seeds 1-3. 18b stopped at the
+`cloud_support` probe: three of the 16 probe tools (200, 203, 305) have their
+head mounted directly on the flange and no support to show. The fix (`daa2832`)
+leaves such a tool out of that probe and compares the probe with the normal
+evaluation on the 13 remaining tools; 18c ran it, the critical points and the
+summary on a 1/7 MIG slice of a B200 (MuJoCo Warp runs there unchanged).
+
+**How much history the memory uses** (change in success from the same
+checkpoints' normal evaluation when the recurrent state is cleared every k
+steps, paired by seed; held-out / unseen-family tools, points):
+
+| Memory kept | memory_pointnet | memory |
+| --- | --- | --- |
+| 1 step (`memory_reset`) | −80.0 / −58.2 | −76.0 / −48.1 |
+| 5 steps (0.1 s) | −36.8 / −34.0 | −55.3 / −39.0 |
+| 10 steps (0.2 s) | −11.4 / −13.3 | −34.1 / −25.2 |
+| 25 steps (0.5 s) | −2.9 / −2.4 | −11.5 / −9.0 |
+| 50 steps (1 s) | −1.0 / −1.1 | −4.2 / −2.7 |
+| 100 steps (2 s) | −0.6 / −0.6 | −1.5 / −0.8 |
+
+- **Told the shape, the memory needs about half a second of history; inferring
+  it, one to two seconds.** Beyond 2 s nothing in the 10 s episode matters.
+- **Both still depend on the memory.** Cleared every step, `memory_pointnet`
+  falls from 88 % to 8 % on the held-out tools (16 tools: from 72 to 15 %).
+
+**Which part of the tool the shape input is read from** (change in success
+under each region probe; held-out / unseen-family tools, points):
+
+| Points shown | memory_pointnet | pointnet64_xyz |
+| --- | --- | --- |
+| whole surface, new draw (`cloud_resample`, control) | −0.7 / +1.2 | +0.1 / +3.1 |
+| head only | −0.5 / +2.3 | −10.6 / +1.5 |
+| tip only (last 2 cm) | −3.4 / +1.9 | −14.3 / +3.9 |
+| all but the tip | −1.7 / +1.0 | −0.9 / +0.2 |
+| support only (13 tools with a support) | **−18.3 / −26.1** | **−37.3 / −40.0** |
+| wrong tool's shape (`cloud_fixed`) | −75.4 / −51.5 | −83.9 / −56.1 |
+
+- **The head is the part that matters.** Shown only the support, the shape-only
+  policy loses about 40 points; shown only the head or the tip, it keeps most of
+  its success (the held-out tools lose 11-14 points). `memory_pointnet` loses
+  about half as much without the head: the interaction makes up part of it.
+- **Critical points are not importance.** PointNet's max-pooled channels (`point_importance.py`,
+  48 test tools, 32 clouds each) are won by support points about twice as often
+  as their share of the points (enrichment 1.86-2.00, against 1.26-1.31 for
+  untrained encoders) and by head points less often (0.71-0.80 against
+  1.05-1.08). Training moved much of the shape code onto the support, but the
+  actions depend on the head: the region probes, not the critical points, say
+  what the policy uses.
+
+**Which tool properties favour memory or the shape** (200 new tools 6000-6199,
+32 paths per type; `analyze_tool_features.py`). Success: `pointnet64_xyz`
+84.5 %, `memory_pointnet` 81.2 %, `memory` 65.3 %.
+
+- **Reaching far to the side is hard for every policy, most for memory.**
+  Success falls with tip offset (Spearman −0.68 for memory, −0.52 and −0.41 for
+  the shape policies), lever arm and the number of parts.
+- **Where memory and the shape split** (regression tree, leaves of at least 20
+  tools): on simple tools (at most 6 parts, lever arm up to 3 cm) memory is as
+  good as the shape (88-92 %); on tools with more than 6 parts the shape leads
+  by 34 points (up to 18.8 cm long, 81 tools) and 17 points (longer, 53 tools).
+  Memory falls to 40 % on multi-part tools whose tip is more than 8.2 cm off the
+  axis.
+- **No tool property separates the two shape policies** (rank correlations near
+  zero, regression R² 0.09); `memory_pointnet` leads only on the heaviest tools
+  (over 215 g, +4 points, 22 tools).
+- **Groups of similar tools** (k-means, 4 clusters): compact tools (7.9 cm long,
+  tip 1 cm off the axis, 71 tools) 87-91 % for all three; large heavy tools
+  (21 cm, lever arm 14 cm, 28 tools) 73-75 % for the shape policies and 49 % for
+  memory; scoops 85 % shape only against 52 % memory. Plates and crosses are
+  the hardest heads for every policy.
+
+**When the memory holds the tool** (ridge regression from the LSTM hidden state
+to each descriptor, cross-validated across the 200 tools, against the same
+regression from the observed state alone; `analyze_hidden_state.py`):
+
+| Time (s) | 0 | 0.2 | 0.6 | 1 | 2 | 9.8 |
+| --- | --- | --- | --- | --- | --- | --- |
+| memory: length R², hidden (observed) | 0.67 (0.66) | 0.86 (0.06) | 0.92 (0.95) | 0.92 (0.97) | 0.87 (0.96) | 0.72 (0.70) |
+| memory: tip offset R², hidden (observed) | 0.27 (0.27) | 0.36 (0.37) | 0.52 (0.50) | 0.55 (0.55) | 0.54 (0.57) | 0.43 (0.38) |
+| memory_pointnet: tip offset R², hidden (observed) | 0.92 (0.27) | 0.69 (0.44) | 0.58 (0.51) | 0.53 (0.50) | 0.48 (0.45) | 0.45 (0.33) |
+
+- **The observed state already gives much of the tool away.** Its length is
+  read from the current observation alone with R² 0.66 at the first step and
+  0.95 after 0.6 s, the lever arm and tip offset with about 0.5; the start
+  posture is chosen per tool, and the arm's state shows it. Memory's hidden
+  state holds no more than that: this probe finds no shape information built up
+  from the interaction beyond what the policy currently observes.
+- **`memory_pointnet` starts with the told shape in its memory** (tip offset R²
+  0.92), but it fades towards the observed-state level within a second.
+- **Tip width is read from neither** (R² below zero).
+- **Open question.** Memory may recognise the tool partly from its start
+  posture, not only from the pushing; clearing its state still drops it to
+  about 1 %, so the history matters to it. Training and evaluating from one
+  start posture for every tool would separate the two.
+
+The v6 jobs used about 5.8 B200 GPU-hours: 18a 3.75 (full GPU), 18b 1.9 (full
+GPU, until the failure), 18c 0.15 (MIG slice). Evaluating one tool per process
+spends most of each run on building the scene, so the GPU sat mostly idle;
+later evaluations run on a MIG slice.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results

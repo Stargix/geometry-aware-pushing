@@ -1,0 +1,132 @@
+// Measured results of the study (README "Study results" sections, outputs/analysis_v5, outputs/analysis_v6).
+// Success in % (mean over seeds, both path types); differences in percentage points.
+// Triples are [training tools, held-out 200-207, unseen families 300-307].
+export default {
+  v2: { blind: [51.1, 18.1, 13.6], memory: [71.7, 54.3, 39.9], geometry: [81.5, 44.4, 18.0] },
+  v2tools: [
+    { label: '200 sphere', v: [19, 91, 80], note: 'Short tool with its tip on the axis: memory finds the disk by touch (91 %).' },
+    { label: '203 frustum', v: [20, 87, 28], note: 'Short, tip on the axis: memory 87 %, geometry only 28 %.' },
+    { label: '206 pyramid', v: [0, 26, 45], note: 'Largest lever arm, tip 11 cm to the side: geometry, told where the tip is, does better.' },
+    { label: '202 polyhedron', v: [4, 26, 11], note: '30 cm long, longer than any training tool: every policy fails.' },
+    { label: '204 prism', v: [10, 20, 18], note: '25.7 cm and the only prism head: every policy fails.' },
+    { label: '105 (training, 3.5 cm)', v: [9, 73, 22], note: 'The shortest training tool: memory far ahead of geometry.' },
+  ],
+  v3: { pointnet: [80.7, 38.9, 32.7], rma: [59.1, 42.8, 31.1], rma_tcn: [49.2, 39.6, 28.8] },
+  ablation: [
+    { name: 'Geometry MLP, one fixed point list per tool', v: [81.5, 44.4, 18.0], note: 'great on its training tools, poor on new families.' },
+    { name: '+ resampling (geometry_aug)', v: [78.2, 54.3, 32.4], note: 'a fresh draw each episode removes the name tag: +14 on unseen families.' },
+    { name: '+ PointNet encoder (PointNet64 xyz)', v: [82.1, 51.8, 42.1], note: 'the encoder helps on new families (+10), not on held-out tools.' },
+    { name: '+ surface normals (PointNet64)', v: [83.8, 42.8, 30.4], note: 'normals hurt: −12 on unseen families.' },
+    { name: '+ 128 points (PointNet, protocol v3)', v: [80.7, 38.9, 32.7], note: 'the point count makes no measurable difference.' },
+  ],
+  ablationEffects: [ // [difference, CI low, CI high]
+    { label: 'resampling', held: [9.8, 0.8, 19.2], unseen: [14.4, 8.6, 19.6] },
+    { label: 'PointNet encoder', held: [-2.5, -9.3, 4.1], unseen: [9.7, 3.8, 16.0] },
+    { label: 'surface normals', held: [-9.0, -17.4, -0.7], unseen: [-11.7, -18.1, -5.3] },
+    { label: '128 instead of 64 points', held: [-3.9, -14.7, 7.0], unseen: [2.3, -5.9, 10.3] },
+  ],
+  v4p: { mp: [88.1, 72.3, 56.4], px: [82.1, 51.8, 42.1] },
+  bothTools: [
+    { label: '206 pyramid', v: [72, 26, 11], note: 'Largest lever arm: memory + PointNet 72 %, far above both parents.' },
+    { label: '204 prism', v: [37, 20, 14], note: 'The prism head: 37 % against 20 and 14.' },
+    { label: '304 hammer', v: [41, 46, 6], note: 'Memory leads here (46 %); memory + PointNet keeps most of it (41 %); shape alone fails (6 %).' },
+    { label: '202 polyhedron', v: [19, 26, 3], note: '30 cm long: still hard for every policy.' },
+  ],
+  board: [
+    ['memory + PointNet', 88.1, 72.3, 56.4], ['PointNet64 xyz', 82.1, 51.8, 42.1], ['memory', 71.7, 54.3, 39.9],
+    ['geometry (fixed points)', 81.5, 44.4, 18.0], ['geometry, resampled', 78.2, 54.3, 32.4],
+    ['PointNet (128 + normals)', 80.7, 38.9, 32.7], ['PointNet64 + normals', 83.8, 42.8, 30.4],
+    ['RMA LSTM (v3 teacher)', 59.1, 42.8, 31.1], ['RMA TCN (v3 teacher)', 49.2, 39.6, 28.8],
+    ['RMA LSTM (better teacher)', 67.1, 44.7, 32.5], ['RMA TCN (better teacher)', 53.4, 44.7, 30.4], ['blind', 51.1, 18.1, 13.6],
+  ],
+  confirm: [ // [memory, PointNet64 xyz, memory + PointNet]
+    { label: '16 held-out (400–415)', v: [37.6, 43.1, 57.9] },
+    { label: 'hammers + hooks (500–507)', v: [34.9, 31.4, 50.4] },
+    { label: 'forks, new family (600–607)', v: [45.8, 36.4, 59.0] },
+  ],
+  probes4: [ // [held-out, unseen families]
+    { label: 'none (normal)', mp: [72.3, 56.4], px: [51.8, 42.1], note: 'The normal evaluation. Pick a probe.' },
+    { label: 'wrong shape', mp: [9.5, 12.5], px: [1.5, 6.4], note: 'Shown training tool 100’s shape on every tool, it collapses far below memory’s own level: it trusts the shape it is told.' },
+    { label: 'memory cleared', mp: [15.2, 10.1], px: null, note: 'Cleared before every step, it falls far below PointNet64 xyz: the history is essential to it.' },
+    { label: '5 mm noise', mp: [71.6, 55.8], px: [49.7, 41.2], note: 'Realistic cloud errors cost at most about 2 points.' },
+    { label: '5° mount error', mp: [70.8, 55.3], px: [51.0, 41.2], note: 'A 5° and 5 mm mount calibration error: about 1–2 points.' },
+    { label: 'one side only', mp: [70.7, 57.3], px: [49.5, 43.8], note: 'Only the side one camera sees: at most about 2 points.' },
+  ],
+  failCols: ['success', 'near-miss ≤ 3.0 cm', '3.0–3.5 cm off', 'off the path > 3.5 cm', 'disk lost / checkpoints missed', 'no stable finish'],
+  fail: [
+    { label: 'training', v: [88.1, 4.1, 1.1, 5.1, 0.9, 0.7] },
+    { label: 'held-out', v: [72.3, 5.7, 1.6, 14.7, 4.6, 1.1] },
+    { label: 'unseen families', v: [56.4, 7.2, 3.5, 24.6, 5.9, 2.4] },
+    { label: 'conf. held-out', v: [57.9, 6.9, 2.7, 22.8, 8.4, 1.3] },
+    { label: 'hammers + hooks', v: [50.4, 2.9, 0.7, 5.9, 38.1, 2.0] },
+    { label: 'forks', v: [59.0, 7.6, 3.4, 16.9, 11.2, 1.9] },
+  ],
+  lit: [
+    { label: 'bottleneck', title: 'Too few training tools', hot: true, text: 'Prior unseen-tool work trains on 27 to 18,000 tools; every scaling study keeps improving well past 16.' },
+    { label: 'already right', title: 'The encoder and the protocol', text: 'Our PointNet matches the design that wins direct comparisons; few studies fix their analysis in advance.' },
+    { label: 'cheap upgrades', title: 'Data, losses, critic', text: 'Auxiliary prediction heads (contact point, lever arm), a better-informed critic, explicit tool descriptors.' },
+    { label: 'unlikely to help', title: 'Bigger machinery', text: 'Pretrained 3D encoders, equivariance, meta-RL or world models, wrist force sensing (signal below noise).' },
+  ],
+  bankCols: ['all 48 test tools', 'held-out 200–207', 'unseen families 300–307', 'conf. held-out 400–415', 'conf. hammers/hooks 500–507', 'conf. forks 600–607', 'out of range (14 tools)', 'training tools 100–115'],
+  bank: { // memory + PointNet by training bank
+    t16: [59.0, 72.3, 56.4, 57.9, 50.4, 59.0, 30.8, 88.1],
+    t64: [78.0, 90.9, 70.8, 75.8, 72.8, 81.6, 62.8, 86.0],
+    t256: [76.0, 88.0, 66.6, 71.7, 76.8, 81.4, 58.6, 86.0],
+    t1024: [78.7, 89.6, 72.8, 81.2, 64.8, 82.8, 72.0, 85.1],
+    stretch: [82.1, 87.0, 76.7, 80.3, 85.6, 82.7, 73.3, 81.9],
+  },
+  rank: { mp: [59.0, 76.0], px: [41.3, 75.8], me: [41.7, 61.0] },
+  cb: { // [16 tools, 256 tools], columns as bankCols
+    mp: [[59.0, 72.3, 56.4, 57.9, 50.4, 59.0, 30.8, 88.1], [76.0, 88.0, 66.6, 71.7, 76.8, 81.4, 58.6, 86.0]],
+    px: [[41.3, 51.8, 42.1, 43.1, 31.4, 36.4, 13.7, 82.1], [75.8, 88.3, 69.4, 77.3, 56.1, 86.2, 56.8, 89.1]],
+    me: [[41.7, 54.3, 39.9, 37.6, 34.9, 45.8, 16.0, 71.7], [61.0, 76.4, 49.4, 53.3, 69.3, 64.1, 37.5, 64.1]],
+  },
+  window: { // 256-tool policies; change for 1, 5, 10, 25, 50, 100 steps of memory; [held-out, unseen]
+    mp: { normal: [88.0, 66.6], change: [[-80.0, -58.2], [-36.8, -34.0], [-11.4, -13.3], [-2.9, -2.4], [-1.0, -1.1], [-0.6, -0.6]] },
+    me: { normal: [76.4, 49.4], change: [[-76.0, -48.1], [-55.3, -39.0], [-34.1, -25.2], [-11.5, -9.0], [-4.2, -2.7], [-1.5, -0.8]] },
+  },
+  regions: [ // change in points, [held-out, unseen]
+    { key: 'all', label: 'whole surface (control)', px: [0.1, 3.1], mp: [-0.7, 1.2], note: 'A fresh draw from the whole surface changes nothing: this is the control.' },
+    { key: 'head', label: 'head only', px: [-10.6, 1.5], mp: [-0.5, 2.3], note: 'The head alone keeps most of the success.' },
+    { key: 'tip', label: 'tip only (2 cm)', px: [-14.3, 3.9], mp: [-3.4, 1.9], note: 'Even the last 2 cm of the tip carries most of what the policy needs.' },
+    { key: 'notip', label: 'all but the tip', px: [-0.9, 0.2], mp: [-1.7, 1.0], note: 'Without the tip region, almost nothing is lost: the head above it suffices.' },
+    { key: 'support', label: 'support only', px: [-37.3, -40.0], mp: [-18.3, -26.1], note: 'Without the head, shape-only loses about 40 points; memory + PointNet half of that, from the interaction (13 tools that have a support).' },
+  ],
+  crit: { // enrichment: share of max-pooled channels won / share of points; trained = mean of 6 encoders (both shape policies, 3 seeds)
+    trained: { head: 0.75, support: 1.93, tip: 1.70 },
+    untrained: { head: 1.07, support: 1.28, tip: 2.40 },
+  },
+  heads: [ // 200 analysis tools; [memory + PointNet, PointNet64 xyz, memory]
+    { head: 'box', n: 25, v: [82.6, 80.1, 69.8] }, { head: 'cross', n: 7, v: [66.1, 73.7, 50.3] },
+    { head: 'cylinder', n: 21, v: [82.4, 86.2, 68.4] }, { head: 'diamond', n: 22, v: [83.6, 87.2, 72.3] },
+    { head: 'ellipsoid', n: 13, v: [84.7, 82.8, 65.1] }, { head: 'frustum', n: 15, v: [80.0, 84.8, 67.9] },
+    { head: 'plate', n: 12, v: [66.4, 71.9, 43.9] }, { head: 'polyhedron', n: 19, v: [79.0, 85.2, 62.1] },
+    { head: 'prism', n: 16, v: [82.7, 86.3, 64.8] }, { head: 'pyramid', n: 17, v: [86.5, 88.8, 76.1] },
+    { head: 'scoop', n: 14, v: [78.6, 85.0, 52.0] }, { head: 'sphere', n: 19, v: [86.7, 91.1, 69.2] },
+  ],
+  hidden: { // out-of-fold R^2 at 0, 0.2, 0.6, 1, 2, 4, 9.8 s: [hidden state, observed state alone]
+    length: {
+      me: [[0.67, 0.66], [0.86, 0.06], [0.92, 0.95], [0.92, 0.97], [0.87, 0.96], [0.83, 0.90], [0.72, 0.70]],
+      mp: [[0.99, 0.66], [0.97, 0.87], [0.94, 0.98], [0.91, 0.98], [0.88, 0.97], [0.85, 0.86], [0.84, 0.71]],
+    },
+    tip: {
+      me: [[0.27, 0.27], [0.36, 0.37], [0.52, 0.50], [0.55, 0.55], [0.54, 0.57], [0.51, 0.52], [0.43, 0.38]],
+      mp: [[0.92, 0.27], [0.69, 0.44], [0.58, 0.51], [0.53, 0.50], [0.48, 0.45], [0.44, 0.37], [0.45, 0.33]],
+    },
+    lever: {
+      me: [[0.27, 0.27], [0.35, 0.27], [0.49, 0.49], [0.51, 0.52], [0.51, 0.56], [0.49, 0.51], [0.40, 0.38]],
+      mp: [[0.90, 0.27], [0.66, 0.45], [0.57, 0.51], [0.54, 0.51], [0.50, 0.47], [0.46, 0.39], [0.45, 0.34]],
+    },
+  },
+  chain: [
+    ['00', 'Single-tool baseline: 96 %, the task is learnable.', 'one tool says nothing about others'],
+    ['01', 'Blind, memory, geometry on 16 tools: memory transfers best.', 'the geometry policy memorizes its point lists'],
+    ['02', 'PointNet and RMA: a shape encoder helps on new families; RMA lags.', 'four changes at once'],
+    ['03', 'The ablation: resampling and the encoder help, normals hurt.', 'each policy fails on different tools'],
+    ['04', 'Memory + PointNet: 72 % held-out, 56 % unseen families.', 'the choices were tuned on the test tools'],
+    ['05', 'Confirmed on 32 fresh tools; it needs the shape and the memory.', 'we do not know what limits us'],
+    ['06', 'Literature: the limit is the 16 training tools.', 'only 16 training tools'],
+    ['07', '64+ tools: 59 → 78 %; longer tools fix long tools; the shape alone catches up.', 'why did the ranking change?'],
+    ['08', 'Half a second of history; the head of the tool; memory struggles with far-reaching tips.', 'does memory read the start posture? (step 09)'],
+  ],
+};

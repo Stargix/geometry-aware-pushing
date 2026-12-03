@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Geometry-Aware Pushing</title>
+<style>/*FONTS*/</style>
+<style>/*CSS*/</style>
+</head>
+<body>
+<a class="brand" href="#map">Geometry-aware pushing · 9 steps</a>
+<nav class="rail" aria-label="Sections"></nav>
+<main>
+
+<!-- ================= COVER ================= -->
+<section id="cover" class="sec cover" data-rail="Cover" data-scene="toolcloud" data-tool="206">
+  <div class="copy">
+    <p class="kicker">A robot that pushes with tools it has never held · 17 Nov – 3 Dec 2026</p>
+    <h1>Told the <em>shape</em>, or learned from the <em>push</em>?</h1>
+    <p class="lede">A simulated Franka Panda pushes a disk along a path with procedurally generated tools. Over nine steps we asked whether the policy should be <b>told</b> its tool's shape, <b>infer</b> it from the interaction, or both, and how that answer changes when it trains on more tools.</p>
+    <p class="note">The 3D picture is a real tool from the study (held-out tool 206): 768 surface points, head in orange. Drag to rotate.</p>
+  </div>
+  <div class="stage" aria-label="3D point cloud of held-out tool 206, drag to rotate"></div>
+</section>
+
+<!-- ================= MAP ================= -->
+<section id="map" class="sec" data-rail="Map">
+  <div class="copy">
+    <p class="kicker">Overview</p>
+    <h2>Nine steps, four acts</h2>
+    <p class="lede">Every step exists to fix the problem the previous step left behind.</p>
+  </div>
+  <ol class="map-grid">
+    <li class="act">ACT I · CAN IT PUSH AT ALL?</li>
+    <li><a href="#t-base"><span class="tag">00</span> Single-tool baseline<small>Fixes: we don't know the task is learnable</small></a></li>
+    <li class="act">ACT II · TOLD OR INFERRED?</li>
+    <li><a href="#t-three"><span class="tag">01</span> Blind, memory, geometry<small>Fixes: one tool says nothing about others</small></a></li>
+    <li><a href="#t-pointnet"><span class="tag">02</span> PointNet and RMA<small>Fixes: the geometry policy memorizes</small></a></li>
+    <li><a href="#t-ablate"><span class="tag">03</span> The PointNet ablation<small>Fixes: four changes at once</small></a></li>
+    <li><a href="#t-both"><span class="tag">04</span> Memory plus shape<small>Fixes: each policy fails on different tools</small></a></li>
+    <li class="act">ACT III · DOES IT HOLD?</li>
+    <li><a href="#t-confirm"><span class="tag">05</span> Confirm and probe<small>Fixes: choices were tuned on the test tools</small></a></li>
+    <li><a href="#t-lit"><span class="tag">06</span> Literature review<small>Fixes: we don't know what limits us</small></a></li>
+    <li class="act">ACT IV · MORE TOOLS</li>
+    <li><a href="#t-scale"><span class="tag">07</span> Scale the training tools<small>Fixes: only 16 training tools</small></a></li>
+    <li><a href="#t-use"><span class="tag">08</span> What the policies use<small>Fixes: the ranking changed, but why?</small></a></li>
+    <li><a href="#t-tools"><span class="tag">08·</span> Which tools favour whom<small>Fixes: averages hide the tools</small></a></li>
+  </ol>
+</section>
+
+<!-- ================= PRIMER ================= -->
+<section id="primer" class="sec" data-rail="Primer">
+  <div class="copy">
+    <p class="kicker">Four words to know first</p>
+    <h2>The setup in one screen</h2>
+  </div>
+  <div class="cards">
+    <div class="card"><h3>Tool</h3><p class="note">A rigid end effector: a mount on the flange, a bent support of 1–4 segments, and one of 12 head shapes (box, sphere, scoop…). Generated from a seed.</p></div>
+    <div class="card"><h3>Test sets</h3><p class="note"><b>Held-out</b> 200–207: new tools, known head kinds. <b>Unseen families</b> 300–307: hammers and hooks. <b>Confirmation</b> 400–607: 32 more, incl. forks.</p></div>
+    <div class="card"><h3>Success</h3><p class="note">The disk passes every checkpoint within 2.5 cm, never leaves the path by more than 2.5 cm, and comes to rest for 0.3 s. 128 straight and 128 curved paths per tool.</p></div>
+    <div class="card"><h3>Seeds and intervals</h3><p class="note">Each policy is trained several times (seeds). A difference counts if its 95 % bootstrap interval over seeds excludes zero.</p></div>
+  </div>
+</section>
+
+<!-- ================= STEP 00 ================= -->
+<section id="t-base" class="sec theory" data-rail="00">
+  <div class="copy">
+    <p class="kicker"><span class="tag">00</span> Theory · leftover problem: we don't know the task is learnable</p>
+    <h2>One tool, one path: can PPO push at all?</h2>
+    <p class="lede">Before comparing anything, the task must be learnable. The arm holds one tool and pushes a disk along straight and curved paths. A PPO policy (16,384 simulated worlds on one GPU) learns from a reward for following the path. The strict success rule on the right decides every number in this lecture. Result: <b>96.5 %</b> on straight and <b>95.7 %</b> on curved paths.</p>
+  </div>
+  <div class="figure" id="fig-path"></div>
+</section>
+
+<section id="d-base" class="sec demo flat" data-rail="00·">
+  <header>
+    <p class="kicker"><span class="tag">00</span> Hands-on · The success rule</p>
+    <h2>When does a push count?</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 The rule</button>
+      <button role="tab" aria-selected="false">2 One tool</button>
+      <button role="tab" aria-selected="false">3 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl"><div class="range"><label>Largest sideways error of this push <b id="xt-v">1.5 cm</b></label><input id="xt" type="range" min="0" max="5" step="0.1" value="1.5"></div>
+      <div class="ctrl"><span class="lab">path</span><button class="btn" data-path="straight" aria-pressed="false">straight</button><button class="btn" data-path="curve" aria-pressed="true">curve</button></div></div>
+      <div class="chart" id="rule-chart"></div>
+      <p class="take" id="rule-take"></p>
+      <p class="note">The disk trace is illustrative<span class="ill">illustrative</span>; the 2.5 cm rule is the study's.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="bigrow"><div><span class="big">96.5 %</span><small>straight paths, tool 15</small></div><div><span class="big">95.7 %</span><small>curved paths, tool 15</small></div></div>
+      <p class="take">With a single tool the task is clearly learnable: the controller, reward and contact simulation work.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="chart" id="tools-spread"></div>
+      <p class="take warm">But tools differ enormously: the 16 training tools alone span 3.5 to 25 cm in length and up to 11 cm of lever arm, and the test tools reach further. A policy for tool 15 tells us nothing about the others. → Step 01 trains on 16 tools at once.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 01 ================= -->
+<section id="t-three" class="sec theory" data-rail="01">
+  <div class="copy">
+    <p class="kicker"><span class="tag">01</span> Theory · leftover problem: one tool says nothing about others</p>
+    <h2>Three policies, three kinds of knowledge</h2>
+    <p class="lede">Train on 16 tools, test on tools never seen. <b>Blind</b> sees only the arm, disk and path. <b>Memory</b> adds an LSTM that can infer the tool from how the disk responds. <b>Geometry</b> is told 64 surface points of the tool. Same PPO, reward and paths; only what the policy knows differs.</p>
+  </div>
+  <div class="figure" id="fig-three"></div>
+</section>
+
+<section id="d-three" class="sec demo flat" data-rail="01·">
+  <header>
+    <p class="kicker"><span class="tag">01</span> Hands-on · Protocol v2, 10 seeds per policy</p>
+    <h2>Who generalizes?</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Three test sets</button>
+      <button role="tab" aria-selected="false">2 Tool by tool</button>
+      <button role="tab" aria-selected="false">3 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl" id="three-sets"><span class="lab">test set</span><button class="btn" data-set="0" aria-pressed="false">training tools</button><button class="btn" data-set="1" aria-pressed="true">held-out</button><button class="btn" data-set="2" aria-pressed="false">unseen families</button></div>
+      <div class="chart" id="three-chart"></div>
+      <p class="take">On new tools, memory transfers best; on the training tools geometry is best.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="three-tools"><span class="lab">tool</span></div>
+      <div class="chart" id="tool-chart"></div>
+      <p class="take" id="tool-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl"><label class="switch"><input type="checkbox" id="gap-switch"> show the drop from training to unseen tools</label></div>
+      <div class="chart" id="gap-chart"></div>
+      <p class="take warm">Geometry falls from 81.5 % on its training tools to 18 % on unseen families. With one fixed point list per tool, it can use the list as a name tag ("this is tool 107") instead of learning what the shape means. → Step 02: a real shape encoder.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 02 ================= -->
+<section id="t-pointnet" class="sec theory" data-rail="02">
+  <div class="copy">
+    <p class="kicker"><span class="tag">02</span> Theory · leftover problem: the geometry policy memorizes</p>
+    <h2>A shape encoder, and a student that guesses the shape</h2>
+    <p class="lede"><b>PointNet</b> runs the same small network on every point and keeps each feature's maximum, so point order cannot matter. <b>RMA</b> (Rapid Motor Adaptation) first trains a teacher that sees the shape, then a student that must estimate the teacher's shape code from its own recent history.</p>
+  </div>
+  <div class="figure" id="fig-pointnet"></div>
+</section>
+
+<section id="d-pointnet" class="sec demo flat" data-rail="02·">
+  <header>
+    <p class="kicker"><span class="tag">02</span> Hands-on · Protocol v3</p>
+    <h2>PointNet and RMA, tried out</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Order does not matter</button>
+      <button role="tab" aria-selected="false">2 Results</button>
+      <button role="tab" aria-selected="false">3 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl"><button class="btn" id="pn-shuffle">shuffle the points</button><button class="btn" id="pn-move">move one point</button><span class="note">5 points, 3 features each<span class="ill">illustrative</span></span></div>
+      <div class="chart" id="pn-chart"></div>
+      <p class="take" id="pn-take">Max-pooling keeps each feature's largest value. Shuffle the points: the code stays the same. Move a point: the code changes only if it was a feature's winner.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="pn-sets"><span class="lab">test set</span><button class="btn" data-set="0" aria-pressed="false">training</button><button class="btn" data-set="1" aria-pressed="true">held-out</button><button class="btn" data-set="2" aria-pressed="false">unseen families</button></div>
+      <div class="chart" id="pn-res"></div>
+      <p class="take">PointNet beats the geometry MLP on new families (33 vs 18 %) but not on held-out tools (39 vs 44 %). Both RMA students stay below plain memory.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="cards">
+        <div class="card"><h3>128 points</h3><p class="note">instead of 64</p></div>
+        <div class="card"><h3>+ normals</h3><p class="note">which way each surface faces</p></div>
+        <div class="card"><h3>resampled</h3><p class="note">a new draw of points every episode</p></div>
+        <div class="card"><h3>PointNet</h3><p class="note">instead of an MLP</p></div>
+      </div>
+      <p class="take warm">PointNet differed from the geometry MLP in four ways at once. Which one helped, and which one hurt? → Step 03 changes one at a time.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 03 ================= -->
+<section id="t-ablate" class="sec theory" data-rail="03" data-scene="resample" data-tool="206">
+  <div class="copy">
+    <p class="kicker"><span class="tag">03</span> Theory · leftover problem: four changes at once</p>
+    <h2>Change one thing at a time</h2>
+    <p class="lede">An ablation chain adds the four changes one by one, each trained with 10 seeds. The key one is <b>resampling</b>: every episode the policy sees a fresh draw of 64 points (bright) from the tool's surface (faint), so the exact list can no longer act as a name tag. Only the shape stays the same.</p>
+    <div class="ctrl"><button class="btn" data-ev="redraw">new episode: draw 64 points</button></div>
+  </div>
+  <div class="stage" aria-label="Tool 206 with 64 highlighted surface points, redrawn on request"></div>
+</section>
+
+<section id="d-ablate" class="sec demo flat" data-rail="03·">
+  <header>
+    <p class="kicker"><span class="tag">03</span> Hands-on · The ablation, 10 seeds per arm</p>
+    <h2>Flip the switches</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 The chain</button>
+      <button role="tab" aria-selected="false">2 Each step's effect</button>
+      <button role="tab" aria-selected="false">3 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl" id="abl-switches"></div>
+      <div class="chart" id="abl-chart"></div>
+      <p class="take" id="abl-take"></p>
+      <p class="note">The ablation was a chain: each change was tested on top of the ones before it. Combinations outside the chain were not trained.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="abl-set"><span class="lab">tools</span><button class="btn" data-set="held" aria-pressed="false">held-out</button><button class="btn" data-set="unseen" aria-pressed="true">unseen families</button></div>
+      <div class="chart" id="abl-eff"></div>
+      <p class="take">Resampling +14 and the PointNet encoder +10 on unseen families; normals −12; the point count changes nothing.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <p class="take warm">Why would knowing which way each surface faces <i>hurt</i>? Positions got 2 mm of noise; normals stayed exact. The exact normals became a new name tag for each training tool. The best shape-only policy is PointNet64 xyz: 52 % held-out, 42 % unseen. But it still fails where memory succeeds, and the other way round. → Step 04.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 04 ================= -->
+<section id="t-both" class="sec theory" data-rail="04">
+  <div class="copy">
+    <p class="kicker"><span class="tag">04</span> Theory · leftover problem: each policy fails on different tools</p>
+    <h2>Give the memory the shape</h2>
+    <p class="lede">Memory and PointNet64 xyz reach about the same level on new tools, but on <b>different</b> tools. So feed the LSTM the state <i>and</i> the PointNet shape code: the policy is told the shape and can still learn from the interaction what the shape does not reveal. Encoder, LSTM and action head train together with PPO.</p>
+  </div>
+  <div class="figure" id="fig-both"></div>
+</section>
+
+<section id="d-both" class="sec demo flat" data-rail="04·">
+  <header>
+    <p class="kicker"><span class="tag">04</span> Hands-on · Follow-up, 10 seeds</p>
+    <h2>Memory plus PointNet</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Against its parents</button>
+      <button role="tab" aria-selected="false">2 Tool by tool</button>
+      <button role="tab" aria-selected="false">3 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl" id="both-sets"><span class="lab">test set</span><button class="btn" data-set="0" aria-pressed="false">training</button><button class="btn" data-set="1" aria-pressed="true">held-out</button><button class="btn" data-set="2" aria-pressed="false">unseen families</button></div>
+      <div class="chart" id="both-chart"></div>
+      <p class="take">+20.5 points over PointNet64 xyz and +18.0 over memory on held-out tools; both intervals exclude zero.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="both-tools"><span class="lab">tool</span></div>
+      <div class="chart" id="both-tool-chart"></div>
+      <p class="take" id="both-tool-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="chart" id="rma-chart"></div>
+      <p class="take warm">RMA students distilled from the better teacher still trail plain memory (−9.6 points on held-out tools) despite the same 256-unit LSTM. Training on the shape code is worse than training on reward. But the two design choices were picked by looking at the test tools: do they hold on tools nobody has seen? → Step 05.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= CHECKPOINT A ================= -->
+<section id="check-a" class="sec" data-rail="✓A">
+  <div class="copy">
+    <p class="kicker">Checkpoint · all policies trained on the 16 tools</p>
+    <h2>The 16-tool leaderboard</h2>
+    <p class="lede">Click a column to sort. Success, mean over 10 seeds, both path types.</p>
+  </div>
+  <div class="panel wide"><table class="t" id="board"></table></div>
+</section>
+
+<!-- ================= STEP 05 ================= -->
+<section id="t-confirm" class="sec theory" data-rail="05">
+  <div class="copy">
+    <p class="kicker"><span class="tag">05</span> Theory · leftover problem: choices were tuned on the test tools</p>
+    <h2>Confirm on fresh tools, then probe</h2>
+    <p class="lede">Two design choices were made by looking at the held-out and unseen tools. Protocol v4 re-tests the claims on <b>32 tools no decision has seen</b>, including a brand-new fork family. Then <b>probes</b> change one input of a finished policy at test time, to see what it relies on.</p>
+  </div>
+  <div class="figure" id="fig-confirm"></div>
+</section>
+
+<section id="d-confirm" class="sec demo flat" data-rail="05·">
+  <header>
+    <p class="kicker"><span class="tag">05</span> Hands-on · Protocol v4</p>
+    <h2>Does it hold, and what does it use?</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 32 fresh tools</button>
+      <button role="tab" aria-selected="false">2 Probes</button>
+      <button role="tab" aria-selected="false">3 How it fails</button>
+      <button role="tab" aria-selected="false">4 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl" id="conf-sets"><span class="lab">set</span></div>
+      <div class="chart" id="conf-chart"></div>
+      <p class="take">Memory plus PointNet leads on all three fresh sets; every planned interval excludes zero.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="probe-pol"><span class="lab">policy</span><button class="btn" data-p="mp" aria-pressed="true">memory + PointNet</button><button class="btn" data-p="px" aria-pressed="false">PointNet64 xyz</button></div>
+      <div class="ctrl" id="probe-sw"><span class="lab">probe</span></div>
+      <div class="chart" id="probe-chart"></div>
+      <p class="take" id="probe-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="fail-sets"><span class="lab">set</span></div>
+      <div class="chart" id="fail-chart"></div>
+      <p class="take">Near-misses (just over 2.5 cm) are a minority of failures on new tools; the main failure is leaving the path by more than 3.5 cm. On hammers and hooks, the disk is lost.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <p class="take warm">A wrong shape is not the same as no shape, so "needs the shape" and "is misled by a wrong one" are not yet separated. And every result so far rests on the same 16 training tools. Is that the real limit? → Step 06 asks the literature.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 06 ================= -->
+<section id="t-lit" class="sec theory" data-rail="06">
+  <div class="copy">
+    <p class="kicker"><span class="tag">06</span> Theory · leftover problem: we don't know what limits us</p>
+    <h2>The limit is 16 training tools, not the network</h2>
+    <p class="lede">A review of five research threads (shape encoders, adaptation from history, training distributions, sensing, tool use) points to one bottleneck: prior work on unseen tools trains on <b>27 to 18,000 tools</b>, and every scaling study keeps improving well past 16.</p>
+  </div>
+  <div class="figure" id="fig-lit"></div>
+</section>
+
+<section id="d-lit" class="sec demo flat" data-rail="06·">
+  <header>
+    <p class="kicker"><span class="tag">06</span> Hands-on · Literature review</p>
+    <h2>What to try, what to skip</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Four verdicts</button>
+      <button role="tab" aria-selected="false">2 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl" id="lit-btn"></div>
+      <div id="lit-card"></div>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <p class="take warm">No surveyed work varies the <i>pusher</i> instead of the pushed object, or measures a given shape against interaction history inside one policy. So the next step is ours to run: give the policy many more, and longer, training tools. → Step 07.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 07 ================= -->
+<section id="t-scale" class="sec theory" data-rail="07" data-scene="coverage">
+  <div class="copy">
+    <p class="kicker"><span class="tag">07</span> Theory · leftover problem: only 16 training tools</p>
+    <h2>Scale the tools, and stretch them</h2>
+    <p class="lede">Protocol v5 trains memory plus PointNet on nested banks of <b>64, 256 and 1,024</b> generated tools, and on a <b>stretched</b> 256-tool bank whose second half is longer or reaches further sideways than any original training tool. Each dot is a real tool, placed by length, lever arm and tip offset.</p>
+    <div class="ctrl" id="cov-toggles"></div>
+  </div>
+  <div class="stage" aria-label="3D scatter of tools by length, lever arm and tip offset"><div class="legend3d">x length · y lever arm · z tip offset (cm)</div></div>
+</section>
+
+<section id="d-scale" class="sec demo flat" data-rail="07·">
+  <header>
+    <p class="kicker"><span class="tag">07</span> Hands-on · Protocol v5, 3 seeds per new arm</p>
+    <h2>More tools, better pushing</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Bank size</button>
+      <button role="tab" aria-selected="false">2 Ranking</button>
+      <button role="tab" aria-selected="false">3 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl"><div class="range"><label>training tools <b id="bank-v">16</b></label><input id="bank" type="range" min="0" max="3" step="1" value="0" list="bank-ticks"></div>
+      <label class="switch"><input type="checkbox" id="stretch"> stretched bank (256)</label></div>
+      <div class="chart" id="bank-chart"></div>
+      <p class="take" id="bank-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl"><span class="lab">16 tools</span><label class="switch"><input type="checkbox" id="rank-sw"> 256 tools</label></div>
+      <div class="chart" id="rank-chart"></div>
+      <p class="take" id="rank-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="chart" id="scale-wait"></div>
+      <p class="take warm">64 tools are already enough: 256 and 1,024 add nothing measurable. And with 256 tools, the shape alone matches memory plus shape. What do these policies actually use, and how much history? → Step 08.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 08a ================= -->
+<section id="t-use" class="sec theory" data-rail="08" data-scene="regions" data-tool="304">
+  <div class="copy">
+    <p class="kicker"><span class="tag">08</span> Theory · leftover problem: the ranking changed, but why?</p>
+    <h2>Probe the 256-tool policies</h2>
+    <p class="lede">Protocol v6 trains nothing new. <b>Memory windows</b> clear the LSTM every k steps, so the policy remembers at most its last k steps. <b>Region probes</b> show the shape encoder only part of the tool: the head (orange), the support (blue) or the last 2 cm at the tip. Here: unseen-family tool 304, a hammer.</p>
+    <div class="ctrl" id="use-regions"></div>
+  </div>
+  <div class="stage" aria-label="Hammer tool 304 point cloud with its head, support and tip regions"></div>
+</section>
+
+<section id="d-use" class="sec demo" data-rail="08·" data-scene="regions" data-tool="206">
+  <header>
+    <p class="kicker"><span class="tag">08</span> Hands-on · Protocol v6 probes, 3 seeds</p>
+    <h2>How much history, which part of the tool?</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Memory kept</button>
+      <button role="tab" aria-selected="false">2 Points shown</button>
+      <button role="tab" aria-selected="false">3 Critical points</button>
+      <button role="tab" aria-selected="false">4 Wait, what?</button>
+    </div>
+  </header>
+  <div class="stage" aria-label="Tool 206 with the region shown to the policy highlighted"></div>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl"><div class="range"><label>memory kept <b id="win-v">25 steps · 0.5 s</b></label><input id="win" type="range" min="0" max="6" step="1" value="3"></div></div>
+      <div class="ctrl" id="win-set"><span class="lab">tools</span><button class="btn" data-set="held" aria-pressed="true">held-out</button><button class="btn" data-set="unseen" aria-pressed="false">unseen families</button></div>
+      <div class="chart" id="win-time"></div>
+      <div class="chart" id="win-chart"></div>
+      <p class="take" id="win-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="reg-btn"><span class="lab">show</span></div>
+      <div class="ctrl" id="reg-set"><span class="lab">tools</span><button class="btn" data-set="held" aria-pressed="true">held-out</button><button class="btn" data-set="unseen" aria-pressed="false">unseen families</button></div>
+      <div class="chart" id="reg-chart"></div>
+      <p class="take" id="reg-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl"><span class="lab">untrained</span><label class="switch"><input type="checkbox" id="crit-sw" checked> trained encoder</label></div>
+      <div class="chart" id="crit-chart"></div>
+      <p class="take">PointNet's max-pooled features are "won" by single points. Training moved the wins onto the support (about twice its share of the points) and away from the head.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <p class="take warm">The support decides much of the shape code, yet removing it barely matters, while removing the head costs up to 40 points. What shapes the code is not what drives the actions. So which tools favour which policy? → Step 08, part two.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 08b ================= -->
+<section id="t-tools" class="sec theory" data-rail="08b">
+  <div class="copy">
+    <p class="kicker"><span class="tag">08</span> Theory · leftover problem: averages hide the tools</p>
+    <h2>200 new tools, one shape at a time</h2>
+    <p class="lede">The three 256-tool policies push with 200 new generator tools. A shallow regression tree finds the shape thresholds that best split success. For memory (right) the first split is the <b>number of parts</b>, then how far the <b>tip</b> sits off the axis: memory has to find a far-off tip by touch.</p>
+  </div>
+  <div class="figure" id="fig-tree"></div>
+</section>
+
+<section id="d-tools" class="sec demo flat" data-rail="08b·">
+  <header>
+    <p class="kicker"><span class="tag">08</span> Hands-on · 200 analysis tools 6000–6199</p>
+    <h2>Which tools favour which policy?</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Design a tool</button>
+      <button role="tab" aria-selected="false">2 By head type</button>
+      <button role="tab" aria-selected="false">3 What memory knows</button>
+      <button role="tab" aria-selected="false">4 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl">
+        <div class="range"><label>parts <b id="tp-v">8</b></label><input id="tp" type="range" min="2" max="16" step="1" value="8"></div>
+        <div class="range"><label>length <b id="tl-v">16 cm</b></label><input id="tl" type="range" min="4" max="30" step="0.5" value="16"></div>
+        <div class="range"><label>lever arm <b id="tv-v">9 cm</b></label><input id="tv" type="range" min="0" max="20" step="0.5" value="9"></div>
+        <div class="range"><label>tip offset <b id="to-v">6 cm</b></label><input id="to" type="range" min="0" max="20" step="0.5" value="6"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:260px 1fr;gap:16px;align-items:center">
+        <div class="chart" id="tool-sketch"></div>
+        <div class="chart" id="design-chart"></div>
+      </div>
+      <p class="note" id="design-note"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="head-pol"><span class="lab">show</span></div>
+      <div class="chart" id="head-chart"></div>
+      <p class="take">Plates and crosses are hardest for every policy; on scoops memory reaches 52 % against 85 % for the shape alone.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl"><div class="range"><label>time in the episode <b id="hs-v">0.6 s</b></label><input id="hs" type="range" min="0" max="6" step="1" value="2"></div></div>
+      <div class="ctrl" id="hs-desc"><span class="lab">read</span><button class="btn" data-d="length" aria-pressed="true">length</button><button class="btn" data-d="tip" aria-pressed="false">tip offset</button><button class="btn" data-d="lever" aria-pressed="false">lever arm</button></div>
+      <div class="chart" id="hs-chart"></div>
+      <p class="take" id="hs-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <p class="take warm">The current observation alone reveals a tool's length almost perfectly after 0.6 s, because every tool starts from its own arm posture. So the memory policy may recognise the tool from its start posture, not only from pushing. A shared start posture for all tools would settle it: the first item on the roadmap.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= CHECKPOINT B ================= -->
+<section id="check-b" class="sec" data-rail="✓B">
+  <div class="copy">
+    <p class="kicker">Checkpoint · what changed with more tools</p>
+    <h2>Before and after scaling</h2>
+    <p class="lede">Flip between the 16-tool view and the 256-tool view.</p>
+    <div class="ctrl"><span class="lab">16 tools</span><label class="switch"><input type="checkbox" id="cb-sw"> 256 tools</label></div>
+  </div>
+  <div class="panel wide"><table class="t" id="cb-table"></table></div>
+</section>
+
+<!-- ================= RECAP ================= -->
+<section id="recap" class="sec" data-rail="Recap">
+  <div class="copy">
+    <p class="kicker">Recap</p>
+    <h2>Each step fixed the last one's leftover problem</h2>
+  </div>
+  <ol class="chain" id="chain"></ol>
+</section>
+
+<!-- ================= HOMEWORK ================= -->
+<section id="hw" class="sec" data-rail="Next">
+  <div class="copy">
+    <p class="kicker">Open questions and next experiments</p>
+    <h2>What we would run next</h2>
+  </div>
+  <div class="cards">
+    <div class="card hot"><h3>09 · One start posture</h3><p class="note">Evaluate every tool from the same arm posture. Does memory recognise the tool from its posture or from pushing? Evaluation only, on a GPU slice.</p></div>
+    <div class="card"><h3>10 · More seeds</h3><p class="note">Seeds 4–10 for the 256-tool shape and memory + shape policies and the stretched bank: are "the shape catches up" and "stretching helps" firm?</p></div>
+    <div class="card"><h3>11 · A stretched 64-tool bank</h3><p class="note">64 tools were enough. Do 64 tools that cover long tools give the best policy for the least training, and is the shape alone enough there?</p></div>
+    <div class="card"><h3>12 · Cheaper evaluation</h3><p class="note">Many tools per simulation on a 1/7 GPU slice instead of one process per tool: 20–50 times cheaper.</p></div>
+    <div class="card"><h3>Think about</h3><p class="note">Why does the support win PointNet's features while the actions depend on the head? What would a policy that never sees a start posture learn?</p></div>
+  </div>
+</section>
+
+</main>
+<p class="hint">↑ ↓ section · ← → or 1–9 tabs · drag to rotate · double-click to reset</p>
+<script>/*JS*/</script>
+</body>
+</html>
