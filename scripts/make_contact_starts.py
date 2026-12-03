@@ -18,12 +18,17 @@ up to ``--max-worlds`` worlds per simulation, ``--count`` tries per tool, one fi
 per tool in ``--out-dir`` (``tool<seed>_mesh_seed<seed>_n<count>.pt``, the name
 ``run.sh`` expects). Each tool's paths come from its own generator, seeded by
 ``--seed`` and the tool seed, so a tool's starts do not depend on its batch. Tools
-whose file exists are skipped. A tool below ``--min-valid`` gets an empty file and
-trains without contact starts, unless more than 5 % of the call's tools (at least
-one) fall below it, which stops the call as a systematic failure.
+whose file exists are skipped. Every simulation runs in its own process and is
+retried if it crashes. A tool below ``--min-valid`` gets an empty file and trains
+without contact starts, unless more than 20 % of the call's tools (at least one)
+fall below it, which stops the call as a systematic failure.
 """
 
 import argparse
+import json
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import torch
@@ -192,12 +197,13 @@ def starts_info(args, tool, per_tool, mesh):
 
 
 def allowed_low(recorded):
-    """Tools of one --tool-seeds call that may fall below --min-valid: 5 %, at least one.
+    """Tools of one --tool-seeds call that may fall below --min-valid: 20 %, at least one.
 
-    More means a systematic failure (a broken controller or scene), not an awkward
-    tool, and nothing is marked.
+    About 4 % of new generator tools fell below it (17 of the first 400 of the
+    1,024-tool bank, pilot job 12489556). Far more means a systematic failure (a
+    broken controller or scene), not awkward tools, and nothing is marked.
     """
-    return max(1, recorded // 20)
+    return max(1, recorded // 5)
 
 
 def save(args, env, valid, index, tools, params, per_tool, out_for, mesh):
@@ -266,6 +272,12 @@ def main():
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--out", type=Path, help="Output file (one tool)")
     parser.add_argument("--out-dir", type=Path, help="Output folder (--tool-seeds)")
+    parser.add_argument(
+        "--low-out",
+        type=Path,
+        help="Internal (--tool-seeds): record in this process and list the tools below "
+        "--min-valid in this JSON file instead of marking them",
+    )
     args = parser.parse_args()
     if args.seed in EVALUATION_SEEDS:
         parser.error(f"--seed {args.seed} is reserved for evaluation scenarios")
@@ -312,6 +324,9 @@ def main():
         if not starts_file(args.out_dir, s, args.seed, args.count).exists()
     ]
     print(f"{len(args.tool_seeds) - len(todo)} of {len(args.tool_seeds)} tools already recorded")
+    if args.low_out is None:
+        record_in_children(args, todo)
+        return
     low = []
     for group in batches(todo, args.count, args.max_worlds):
         tools = [mesh_parts(generate(s)) for s in group]
@@ -339,23 +354,65 @@ def main():
             True,
         )
         env.close()
+    args.low_out.write_text(json.dumps([[t.seed, kept, joints] for t, kept, joints in low]))
+
+
+def child_command(args, group, low_out):
+    """The command that records ``group`` in a fresh process (see record_in_children)."""
+    return [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--panda-xml", str(args.panda_xml),
+        "--tool-seeds", *(str(s) for s in group),
+        "--count", str(args.count),
+        "--seed", str(args.seed),
+        "--gap", str(args.gap),
+        "--min-valid", str(args.min_valid),
+        "--max-worlds", str(args.max_worlds),
+        "--device", args.device,
+        "--out-dir", str(args.out_dir),
+        "--low-out", str(low_out),
+    ]  # fmt: skip
+
+
+def record_in_children(args, todo, attempts=3):
+    """Record each simulation's tools in its own process, then mark the low tools.
+
+    One process building simulation after simulation hit CUDA error 700 while
+    creating the 26th (pilot job 12489556), so every simulation gets a fresh
+    process, and a crashed one is retried; its finished tools are kept.
+    """
+    low = []
+    with tempfile.TemporaryDirectory() as scratch:
+        for k, group in enumerate(batches(todo, args.count, args.max_worlds)):
+            low_out = Path(scratch) / f"low{k}.json"
+            for attempt in range(1, attempts + 1):
+                code = subprocess.run(child_command(args, group, low_out)).returncode
+                if code == 0:
+                    break
+                print(f"Simulation {k + 1} (tools {group[0]}-{group[-1]}) exited with {code}")
+            else:
+                raise RuntimeError(f"Simulation {k + 1} failed {attempts} times; tools {group}")
+            low += json.loads(low_out.read_text())
     if len(low) > allowed_low(len(todo)):
         raise RuntimeError(
-            f"Tools {[t.seed for t, _, _ in low]} kept fewer than {args.min_valid:.0%} valid "
+            f"Tools {[seed for seed, _, _ in low]} kept fewer than {args.min_valid:.0%} valid "
             f"contact starts, more than {allowed_low(len(todo))} of {len(todo)}: a systematic "
             "failure; their files were not written"
         )
-    for tool, kept, joints in low:
+    for seed, kept, joints in low:
         # An empty file: the tool stays in the bank and trains from the fixed arm
         # pose only, and later calls do not record it again.
+        tool = mesh_parts(generate(seed))
         info = starts_info(args, tool, args.count, True) | {"valid": kept, "below_min_valid": True}
-        path = starts_file(args.out_dir, tool.seed, args.seed, args.count)
+        path = starts_file(args.out_dir, seed, args.seed, args.count)
         empty = torch.zeros(0, joints)
         save_contact_starts(path, torch.zeros(0, 5), empty, empty, tool.digest, info)
         print(
-            f"Tool {tool.seed} kept {kept}/{args.count} valid starts (below "
+            f"Tool {seed} kept {kept}/{args.count} valid starts (below "
             f"{args.min_valid:.0%}): wrote an empty file, it trains without contact starts"
         )
+    print(f"{len(low)} of {len(todo)} tools train without contact starts")
 
 
 if __name__ == "__main__":

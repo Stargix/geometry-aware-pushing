@@ -27,11 +27,30 @@ def test_batches_fill_the_world_budget_without_splitting_a_tool(starts_module):
 
 
 def test_one_awkward_tool_is_allowed_but_not_a_systematic_failure(starts_module):
-    # 5 % of the tools in one call, at least one: tool 1008 alone in a batch of 32
-    # passes, as does a lone retry; a broken controller failing many tools does not.
+    # 20 % of the tools in one call, at least one: the pilot's 17 of 400 pass, as
+    # does a lone retry; a broken controller failing most tools does not.
     assert starts_module.allowed_low(1) == 1
-    assert starts_module.allowed_low(32) == 1
-    assert starts_module.allowed_low(1024) == 51
+    assert starts_module.allowed_low(400) == 80 > 17
+    assert starts_module.allowed_low(1024) == 204
+
+
+def test_each_simulation_runs_in_a_fresh_process(starts_module, tmp_path):
+    args = starts_module.argparse.Namespace(
+        panda_xml=Path("panda.xml"),
+        count=64,
+        seed=3003,
+        gap=0.003,
+        min_valid=0.25,
+        max_worlds=1024,
+        device="cuda:0",
+        out_dir=tmp_path,
+    )
+    command = starts_module.child_command(args, [1000, 1001], tmp_path / "low.json")
+    assert command[1] == str(SCRIPT)
+    tail = command[command.index("--tool-seeds") :]
+    assert tail[:3] == ["--tool-seeds", "1000", "1001"]
+    assert tail[tail.index("--low-out") + 1] == str(tmp_path / "low.json")
+    assert tail[tail.index("--max-worlds") + 1] == "1024"
 
 
 def test_starts_file_matches_the_name_run_sh_expects(starts_module):
