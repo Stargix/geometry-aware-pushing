@@ -1,7 +1,9 @@
-"""Does a policy recognise its tool from the start posture? (protocol v7)
+"""Does a policy recognise its tool from the start posture? (protocol v7 and v8)
 
 Reads a summary JSON of summarize_path_evals.py --out (the 256-tool runs' evaluations
-on the protocol paths, normal and under ``--probe start_shared``) and the JSON of
+on the protocol paths, normal and under the posture JSON's probe: ``start_shared``,
+or v8's ``start_shared_in_range``, whose start lies within the training starts and
+which leaves out the tools that need a higher one) and the JSON of
 shared_start_posture.py. Per policy and tool, the probe's success minus the normal
 success is taken per training seed; tools are then averaged within each subset:
 
@@ -34,9 +36,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-GROUP = re.compile(
-    r"^(?P<setting>.+) model_999(?P<probe> probe-start_shared)? on tool(?P<tool>\d+)$"
-)
+def group_pattern(probe: str) -> re.Pattern:
+    """Summary group labels of the normal evaluation and of ``probe``, per tool."""
+    return re.compile(
+        rf"^(?P<setting>.+) model_999(?P<probe> probe-{probe})? on tool(?P<tool>\d+)$"
+    )
+
+
 POLICIES = {
     "geo_lstm_pointnet64_xyz": "memory_pointnet",
     "geo_pointnet64_xyz": "pointnet64_xyz",
@@ -59,11 +65,12 @@ def per_seed_both(entry: dict) -> dict[int, float]:
                                                entry["curve"]["success_per_seed"])}  # fmt: skip
 
 
-def changes(groups: dict) -> dict:
+def changes(groups: dict, probe: str = "start_shared") -> dict:
     """{policy: {tool: {seed: (normal, probed)}}} from summary groups."""
+    pattern = group_pattern(probe)
     table: dict = {}
     for label, entry in groups.items():
-        m = GROUP.match(label)
+        m = pattern.match(label)
         if not m or not (policy := policy_of(m["setting"])):
             continue
         kind = "probed" if m["probe"] else "normal"
@@ -114,9 +121,10 @@ def main():
     groups = summary["groups"] if "tool_sets" in summary else summary  # as summarize writes it
     posture = json.loads(args.posture.read_text())
     raised = set(posture["own_start_raised"])
-    data = changes(groups)
+    probe = posture.get("probe", "start_shared")  # v7 JSONs name no probe
+    data = changes(groups, probe)
     if not data:
-        parser.error("No 256-tool evaluations under start_shared in the summary")
+        parser.error(f"No 256-tool evaluations under {probe} in the summary")
     tested = sorted({t for p in data.values() for t, s in p.items() if s} & set(POSTURE_EVAL_TOOLS))
     subsets = {"all test tools": tested,
                "own start standard": [t for t in tested if t not in raised],
@@ -127,9 +135,14 @@ def main():
     print(f"Shared start: mount {posture['lift_m'] * 100:.1f} cm above the standard posture "
           f"(training tools: at most {posture['training_max_lift_m'] * 100:.1f} cm); "
           f"{len(subsets['own start raised'])} of {len(tested)} test tools normally "
-          "start raised.\n")  # fmt: skip
+          "start raised.")  # fmt: skip
+    excluded = sorted(set(posture.get("excluded", ())) & set(POSTURE_EVAL_TOOLS))
+    if excluded:
+        print(f"Not evaluated (need a higher start than {probe} allows): {excluded}")
+    print()
     print(f"{'policy':<17s}{'tools':<36s}{'n':>4s}{'normal':>9s}{'shared':>9s}   change [95 % CI]")
-    report = {"lift_m": posture["lift_m"], "training_max_lift_m": posture["training_max_lift_m"],
+    report = {"probe": probe, "lift_m": posture["lift_m"],
+              "training_max_lift_m": posture["training_max_lift_m"], "excluded": excluded,
               "subsets": subsets, "changes": {}, "vs_control": {}, "extra_lift": {}}  # fmt: skip
     per_policy = {}
     for policy in ("memory_pointnet", "pointnet64_xyz", "memory"):

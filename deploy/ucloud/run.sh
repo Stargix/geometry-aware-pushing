@@ -46,15 +46,15 @@ CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 # Diagnostic probe at evaluation time (effector_geometry/probes.py: cloud_fixed,
 # cloud_noise, cloud_pose, cloud_partial and the region probes cloud_resample,
 # cloud_head, cloud_support, cloud_tip, cloud_no_tip for PointNet policies;
-# memory_reset and memory_window<k> for recurrent ones; start_shared, with
-# START_POSTURE, for any policy); empty evaluates normally.
+# memory_reset and memory_window<k> for recurrent ones; start_shared and
+# start_shared_in_range, with START_POSTURE, for any policy); empty evaluates normally.
 # Result folders get _probe-<name>.
 PROBE="${PROBE:-}"
 # Recurrent policies: save the hidden state of this many episodes per path type
 # (evaluate_path.py --save-hidden, for scripts/analyze_hidden_state.py); empty saves none.
 SAVE_HIDDEN="${SAVE_HIDDEN:-}"
-# The start_shared probe's posture (JSON from scripts/shared_start_posture.py); set it
-# together with PROBE=start_shared.
+# The start_shared probes' posture (JSON from scripts/shared_start_posture.py, which
+# names its probe); set it together with PROBE=start_shared or start_shared_in_range.
 START_POSTURE="${START_POSTURE:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"

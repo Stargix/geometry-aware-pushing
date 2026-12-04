@@ -316,3 +316,11 @@ def test_posture_probe_uses_the_analysis_arms_and_every_test_and_analysis_tool()
     # The shared posture clears every tool it is evaluated on.
     assert set(POSTURE_EVAL_TOOLS) | set(POSTURE_HIDDEN_TOOLS) <= set(POSTURE_PROBE_TOOLS)
     assert set(POSTURE_PROBE_TOOLS) == set(SCALING_TEST_TOOLS) | set(ANALYSIS_TOOLS)
+
+
+def test_in_range_posture_probe_is_a_posture_probe():
+    from effector_geometry.probes import POSTURE_PROBES, PROBES
+    from effector_geometry.protocol import POSTURE_IN_RANGE_PROBE, POSTURE_PROBE
+
+    assert POSTURE_IN_RANGE_PROBE in POSTURE_PROBES and POSTURE_IN_RANGE_PROBE in PROBES
+    assert POSTURE_IN_RANGE_PROBE != POSTURE_PROBE

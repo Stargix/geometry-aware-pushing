@@ -88,11 +88,15 @@ CLOUD_PROBES = ("cloud_fixed", "cloud_noise", "cloud_pose", "cloud_partial", *RE
 MEMORY_PROBES = ("memory_reset", *MEMORY_WINDOW_PROBES)
 # Protocol v7: every tool starts from one shared arm posture (scripts/shared_start_posture.py
 # writes it; evaluate_path.py --start-posture reads it), so the start no longer shows
-# how long the tool is. Applies to every policy.
-POSTURE_PROBES = ("start_shared",)
+# how long the tool is. Applies to every policy. Protocol v8 adds start_shared_in_range:
+# the shared posture is raised no higher than any training tool's start, and the tools
+# that need more (listed in the posture JSON as "excluded") are not evaluated.
+POSTURE_PROBES = ("start_shared", "start_shared_in_range")
 PROBES |= {
     "start_shared": "every tool starts from one shared arm posture, raised so that every probe "
     "tool clears the disk (normally a long tool starts raised, which shows its length)",
+    "start_shared_in_range": "every tool starts from one shared arm posture, raised no higher "
+    "than any training tool starts; tools needing a higher start are not evaluated",
 }
 
 

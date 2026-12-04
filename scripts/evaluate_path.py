@@ -239,16 +239,21 @@ def main():
         "--start-posture",
         type=Path,
         help="JSON from scripts/shared_start_posture.py: the shared start posture of the "
-        "start_shared probe (required by it, refused without it)",
+        "start_shared probes (required by them, refused without them; the JSON names its probe)",
     )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--out", type=Path, required=True, help="Results directory")
     args = parser.parse_args()
     if (args.probe in POSTURE_PROBES) != (args.start_posture is not None):
-        parser.error("--probe start_shared and --start-posture go together")
+        parser.error(f"--probe {'/'.join(POSTURE_PROBES)} and --start-posture go together")
     args.shared_posture = None
+    excluded = ()
     if args.start_posture is not None:
-        args.shared_posture = json.loads(args.start_posture.read_text())["joints"]
+        shared = json.loads(args.start_posture.read_text())
+        if shared.get("probe", "start_shared") != args.probe:  # v7 JSONs name no probe
+            parser.error(f"{args.start_posture} is for --probe {shared.get('probe')}")
+        args.shared_posture = shared["joints"]
+        excluded = shared.get("excluded", ())
     if args.clip_actions <= 0:
         parser.error("--clip-actions must be positive")
     if args.save_hidden < 0:
@@ -274,6 +279,10 @@ def main():
         # Nothing to show under this probe (e.g. cloud_support on a head mounted
         # directly on the flange): no evaluation, and the next tool goes on.
         print(f"Tool {shown.seed} has no surface for {args.probe}: not evaluated")
+        return
+    if shown.seed in excluded:
+        # Needs a higher start than start_shared_in_range allows: no evaluation.
+        print(f"Tool {shown.seed} cannot start from {args.start_posture}: not evaluated")
         return
     scenarios = load_scenarios(args.scenarios)
     args.out.mkdir(parents=True)

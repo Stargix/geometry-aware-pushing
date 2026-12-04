@@ -708,6 +708,17 @@ start changes, not what an action does.
   Once the tool touches the disk, the contact posture still shows the length
   physically, so the probe removes only the start cue.
 
+**Protocol v8: the start posture within the training range** (4 December, after
+v7's results). v7's shared start sat 15.9 cm above the standard posture, beyond
+every training start (at most 13.1 cm). All three arms lost 30-49 points, the
+control as much as `memory` (−47.6 against −49.2), so the losses came from the
+unfamiliar start, and the v7 read-out could not separate a misread length from
+it. The `start_shared_in_range` probe (`scripts/shared_start_posture.py
+--within-training`) raises the shared start only as far as the tallest probe
+tool whose own lift is within the training range needs; tools that need more are
+listed as `excluded` and not evaluated. Arms, tools, paths, the hidden-state run
+and the read-outs are those of v7.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

@@ -32,12 +32,15 @@ tool the shape encoder reads, and which tool properties favour memory or shape, 
 
 Version 7 (4 December) adds one probe (``POSTURE_*``): every tool starts from one
 shared arm posture, to test whether the policies recognise the tool from its start.
+
+Version 8 (4 December) repeats that probe with the shared start kept within the
+starts seen in training (``POSTURE_IN_RANGE_PROBE``).
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 7
+PROTOCOL_VERSION = 8
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -434,6 +437,15 @@ POSTURE_EVAL_TOOLS = SCALING_TEST_TOOLS
 # alike, the observation no longer shows the tool at the first step.
 POSTURE_HIDDEN_ARM = "memory"
 POSTURE_HIDDEN_TOOLS = ANALYSIS_TOOLS
+
+# Protocol v8 (4 December, after v7's results): v7's shared start sat 15.9 cm above the
+# standard posture, beyond every training start (at most 13.1 cm), and the control
+# lost about as much as the memory policy, so the unfamiliar start, not the misread
+# length, drove the losses. The start_shared_in_range probe raises the shared start no
+# higher than any training tool starts (scripts/shared_start_posture.py
+# --within-training): only the probe tools whose own lift is within that range set
+# it, and the others are not evaluated. Same arms, tools, paths and analyses as v7.
+POSTURE_IN_RANGE_PROBE = "start_shared_in_range"
 
 
 def scaling_starts_per_tool(tools: int) -> int:

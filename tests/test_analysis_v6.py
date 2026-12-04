@@ -160,3 +160,41 @@ def test_posture_probe_report_compares_with_the_control(tmp_path, monkeypatch, c
     assert both["difference"] == pytest.approx(0.0)
     assert report["extra_lift"]["memory"]["rho"] == pytest.approx(-1.0)
     assert "training tools: at most 7.0 cm" in capsys.readouterr().out
+
+
+def test_in_range_posture_probe_is_read_from_the_posture_json(tmp_path, monkeypatch, capsys):
+    import json
+
+    posture = load("analyze_posture_probe")
+    entry = {"seeds": [1, 2], "straight": {"success_per_seed": [0.8, 0.6]},
+             "curve": {"success_per_seed": [0.8, 0.6]}}  # fmt: skip
+    low = {**entry, "straight": {"success_per_seed": [0.5, 0.5]},
+           "curve": {"success_per_seed": [0.5, 0.5]}}  # fmt: skip
+    groups = {}
+    for frag in ("geo_pointnet64_xyz", "lstm"):
+        setting = f"path_limit_cs0.5_{frag}_ent0.002_tools256_abc"
+        for t in (200, 202):  # 201 is excluded: evaluated normally only
+            groups[f"{setting} model_999 on tool{t}"] = entry
+            groups[f"{setting} model_999 probe-start_shared_in_range on tool{t}"] = low
+            groups[f"{setting} model_999 probe-start_shared on tool{t}"] = entry  # v7: ignored
+        groups[f"{setting} model_999 on tool201"] = entry
+    data = posture.changes(groups, "start_shared_in_range")
+    assert data["memory"][200] == {1: (0.8, 0.5), 2: (0.6, 0.5)}
+    assert data["memory"][201] == {}
+    summary = tmp_path / "summary.json"
+    summary.write_text(json.dumps({"groups": groups, "tool_sets": {}}))
+    shared = tmp_path / "shared.json"
+    shared.write_text(json.dumps({
+        "probe": "start_shared_in_range", "lift_m": 0.05, "training_max_lift_m": 0.07,
+        "own_start_raised": [202], "excluded": [201],
+        "tools": [{"seed": 200, "extra_lift_m": 0.05}, {"seed": 202, "extra_lift_m": 0.01}]}))  # fmt: skip
+    out = tmp_path / "posture.json"
+    monkeypatch.setattr("sys.argv", ["x", str(summary), "--posture", str(shared), "--out", str(out)])
+    posture.main()
+    report = json.loads(out.read_text())
+    assert report["probe"] == "start_shared_in_range" and report["excluded"] == [201]
+    assert report["subsets"]["all test tools"] == [200, 202]
+    assert report["changes"]["memory"]["all test tools"]["difference"] == pytest.approx(-0.2)
+    assert "Not evaluated (need a higher start than start_shared_in_range allows): [201]" in (
+        capsys.readouterr().out
+    )
