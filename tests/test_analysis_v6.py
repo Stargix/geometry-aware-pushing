@@ -89,3 +89,74 @@ def test_point_importance_counts_channel_winners_by_region(tmp_path):
     result = importance.tool_importance(loaded, generate(15), draws=2, seed=0)
     assert set(result) == {"head", "support", "tip", "critical_points"}
     assert 0 < result["critical_points"] <= 64
+
+
+def test_posture_probe_changes_are_paired_by_seed_and_tool():
+    posture = load("analyze_posture_probe")
+
+    def entry(seeds, s, c):
+        return {"seeds": seeds, "straight": {"success_per_seed": s},
+                "curve": {"success_per_seed": c}}  # fmt: skip
+
+    mem = "path_limit_cs0.5_lstm_ent0.002_tools256_abc"
+    px = "path_limit_cs0.5_geo_pointnet64_xyz_ent0.002_tools256_abc"
+    groups = {
+        f"{mem} model_999 on tool200": entry([1, 2], [0.8, 0.6], [0.8, 0.6]),
+        f"{mem} model_999 probe-start_shared on tool200": entry([1, 2], [0.4, 0.4], [0.4, 0.4]),
+        f"{mem} model_999 on tool201": entry([1, 2], [1.0, 1.0], [1.0, 1.0]),  # never probed
+        f"{px} model_999 on tool200": entry([1], [0.5], [0.7]),
+        f"{px} model_999 probe-start_shared on tool200": entry([1], [0.6], [0.6]),
+        f"stretch_{mem} model_999 probe-start_shared on tool200": entry([1], [0.0], [0.0]),
+        f"{mem} model_999 on held-out tools": entry([1], [0.5], [0.5]),
+    }
+    data = posture.changes(groups)
+    assert set(data) == {"memory", "pointnet64_xyz"}  # the stretched run is left out
+    assert data["memory"][200] == {1: (0.8, 0.4), 2: (0.6, 0.4)}
+    assert data["memory"][201] == {}  # no probe: nothing to pair
+    assert data["pointnet64_xyz"][200] == {1: (pytest.approx(0.6), 0.6)}
+    seeds, normal, probed = posture.subset_change(data["memory"], [200, 201, 999])
+    assert seeds == [1, 2] and normal.tolist() == [0.8, 0.6] and probed.tolist() == [0.4, 0.4]
+    assert posture.policy_of("path_limit_cs0.5_geo_lstm_pointnet64_xyz_ent0.002_tools16_x") is None
+
+
+def test_posture_probe_report_compares_with_the_control(tmp_path, monkeypatch, capsys):
+    import json
+
+    posture = load("analyze_posture_probe")
+    tools = (200, 201, 202, 203, 300, 301)
+    extra = dict(zip(tools, (0.10, 0.10, 0.08, 0.05, 0.02, 0.0)))  # m above each tool's own start
+    groups = {}
+    for frag in ("geo_lstm_pointnet64_xyz", "geo_pointnet64_xyz", "lstm"):
+        setting = f"path_limit_cs0.5_{frag}_ent0.002_tools256_abc"
+        for t in tools:
+            # The control loses a fixed 5 points; the memory arm also loses with the extra lift.
+            loss = 0.05 + (2.0 * extra[t] if frag == "lstm" else 0.0)
+            normal = [0.8, 0.7, 0.75]
+            entry = {"seeds": [1, 2, 3], "straight": {"success_per_seed": normal},
+                     "curve": {"success_per_seed": normal}}  # fmt: skip
+            probed = [v - loss for v in normal]
+            groups[f"{setting} model_999 on tool{t}"] = entry
+            groups[f"{setting} model_999 probe-start_shared on tool{t}"] = {
+                **entry, "straight": {"success_per_seed": probed},
+                "curve": {"success_per_seed": probed}}  # fmt: skip
+    summary = tmp_path / "summary.json"
+    summary.write_text(json.dumps({"groups": groups, "tool_sets": {}}))
+    shared = tmp_path / "shared.json"
+    shared.write_text(json.dumps({
+        "lift_m": 0.10, "training_max_lift_m": 0.07, "own_start_raised": [202, 203, 300, 301],
+        "tools": [{"seed": t, "extra_lift_m": e} for t, e in extra.items()]}))  # fmt: skip
+    out = tmp_path / "posture.json"
+    argv = ["x", str(summary), "--posture", str(shared), "--out", str(out)]
+    monkeypatch.setattr("sys.argv", argv)
+    posture.main()
+    report = json.loads(out.read_text())
+    assert report["subsets"]["own start standard"] == [200, 201]
+    control = report["changes"]["pointnet64_xyz"]["all test tools"]["difference"]
+    assert control == pytest.approx(-0.05)
+    beyond = report["vs_control"]["memory"]
+    assert beyond["own start standard"]["difference"] == pytest.approx(-0.20)
+    assert beyond["own start raised"]["difference"] == pytest.approx(-0.075)  # misled less
+    both = report["vs_control"]["memory_pointnet"]["all test tools"]
+    assert both["difference"] == pytest.approx(0.0)
+    assert report["extra_lift"]["memory"]["rho"] == pytest.approx(-1.0)
+    assert "training tools: at most 7.0 cm" in capsys.readouterr().out

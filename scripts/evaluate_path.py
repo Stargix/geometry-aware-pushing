@@ -40,6 +40,7 @@ from effector_geometry.probes import (
     CLOUD_PROBES,
     FIXED_CLOUD_TOOL,
     MEMORY_PROBES,
+    POSTURE_PROBES,
     PROBES,
     memory_reset_interval,
     probe_clouds,
@@ -95,6 +96,7 @@ def evaluate_family(args, tool, params):
         scenarios=params,
         geometry_obs=geometry_mode_for_policy(args.policy, args.geometry_obs),
         mesh_tools=args.mesh_parts,
+        shared_posture=args.shared_posture,
     )
     cfg.seed = args.seed
     if args.probe in CLOUD_PROBES:
@@ -233,9 +235,20 @@ def main():
         help=f"Save a recurrent policy's hidden state for the first N episodes of each path "
         f"type every {HIDDEN_EVERY} steps (<family>_hidden.npz)",
     )
+    parser.add_argument(
+        "--start-posture",
+        type=Path,
+        help="JSON from scripts/shared_start_posture.py: the shared start posture of the "
+        "start_shared probe (required by it, refused without it)",
+    )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--out", type=Path, required=True, help="Results directory")
     args = parser.parse_args()
+    if (args.probe in POSTURE_PROBES) != (args.start_posture is not None):
+        parser.error("--probe start_shared and --start-posture go together")
+    args.shared_posture = None
+    if args.start_posture is not None:
+        args.shared_posture = json.loads(args.start_posture.read_text())["joints"]
     if args.clip_actions <= 0:
         parser.error("--clip-actions must be positive")
     if args.save_hidden < 0:
@@ -276,6 +289,7 @@ def main():
         "clip_actions": args.clip_actions,
         "probe": args.probe,
         "save_hidden": args.save_hidden,
+        "start_posture": str(args.start_posture) if args.start_posture else None,
         "families": {},
     }
     for family in FAMILIES:

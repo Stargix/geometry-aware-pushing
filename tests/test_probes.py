@@ -13,6 +13,7 @@ from effector_geometry.probes import (
     NOISE_STD,
     POSE_ROTATION_DEG,
     POSE_TRANSLATION_M,
+    POSTURE_PROBES,
     PROBES,
     REGION_PROBES,
     TIP_REGION_DEPTH,
@@ -31,9 +32,10 @@ def clouds(probe, channels=6, worlds=8, count=64, tool=TOOL):
     return probe_clouds(probe, tool, worlds, count, channels, fixed_tool=FIXED)
 
 
-def test_every_probe_is_described_and_is_a_cloud_or_memory_probe():
-    assert set(PROBES) == set(CLOUD_PROBES) | set(MEMORY_PROBES)
-    assert not set(CLOUD_PROBES) & set(MEMORY_PROBES)
+def test_every_probe_is_described_and_of_exactly_one_kind():
+    kinds = (set(CLOUD_PROBES), set(MEMORY_PROBES), set(POSTURE_PROBES))
+    assert set(PROBES) == set.union(*kinds)
+    assert sum(len(k) for k in kinds) == len(PROBES)
 
 
 @pytest.mark.parametrize("probe", CLOUD_PROBES)

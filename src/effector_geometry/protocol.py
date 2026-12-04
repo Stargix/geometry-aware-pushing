@@ -29,12 +29,15 @@ Version 6 (3 December) trains nothing new and asks what the 256-tool policies us
 (``ANALYSIS_*``): how much interaction history the memory needs, which part of the
 tool the shape encoder reads, and which tool properties favour memory or shape, on
 200 new analysis tools.
+
+Version 7 (4 December) adds one probe (``POSTURE_*``): every tool starts from one
+shared arm posture, to test whether the policies recognise the tool from its start.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 6
+PROTOCOL_VERSION = 7
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -406,6 +409,31 @@ ANALYSIS_PROBES = {
     "memory": ANALYSIS_MEMORY_PROBES,
     "pointnet64_xyz": ANALYSIS_REGION_PROBES,
 }
+
+
+# Protocol v7 (4 December, fixed before any v7 run): does a policy recognise its tool
+# from the start posture? A tool too long for the standard posture starts with the
+# mount raised just enough (mjlab_scene.start_posture), and the observed mount height
+# then shows its length: in v6 the observation alone gave the tool length with R^2
+# 0.66 at the first step. The start_shared probe starts every tool from one shared
+# posture, raised so that every tool of POSTURE_PROBE_TOOLS clears the disk
+# (scripts/shared_start_posture.py). A short tool then starts where only the longest
+# probe tool normally does: a policy that reads the length from the start is misled
+# most on the tools whose own start is the standard one, and the more the higher the
+# shared start sits above a tool's own. The start is also unfamiliar to those tools:
+# pointnet64_xyz, told the length by its point cloud and without memory to carry the
+# start along, is the control (scripts/analyze_posture_probe.py).
+POSTURE_PROBE = "start_shared"
+POSTURE_ARMS = ANALYSIS_ARMS  # the three 256-tool arms, seeds 1-3
+POSTURE_PROBE_TOOLS = SCALING_TEST_TOOLS + ANALYSIS_TOOLS
+# Success under the probe on the 48 test tools (EVALUATION_PATHS_PER_TYPE paths),
+# paired by seed with v5's normal evaluation of the same checkpoints.
+POSTURE_EVAL_TOOLS = SCALING_TEST_TOOLS
+# Hidden states of memory under the probe on the analysis tools (ANALYSIS_PATHS_PER_TYPE
+# paths, ANALYSIS_HIDDEN_EPISODES saved), against v6's normal run: with every start
+# alike, the observation no longer shows the tool at the first step.
+POSTURE_HIDDEN_ARM = "memory"
+POSTURE_HIDDEN_TOOLS = ANALYSIS_TOOLS
 
 
 def scaling_starts_per_tool(tools: int) -> int:

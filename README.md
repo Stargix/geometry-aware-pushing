@@ -676,6 +676,38 @@ evaluated to ask three questions.
   `pointnet64_xyz - memory` changes sign names the tools for which each kind of
   information matters.
 
+**Protocol v7: the start posture** (4 December, fixed before any v7 run). No
+training. A tool too long for the standard start posture starts with the mount
+raised just enough to clear the disk (`mjlab_scene.start_posture`), and the
+observed mount height then shows its length: in v6 the observation alone gave the
+tool length with R² 0.66 at the first step. The `start_shared` probe starts every
+tool from one posture instead, raised by the largest lift any test or analysis
+tool needs (`scripts/shared_start_posture.py`; `POSTURE_*` in
+`effector_geometry/protocol.py`). Actions are differential-IK steps, so only the
+start changes, not what an action does.
+
+- *Does a policy read the tool from its start?* The three 256-tool arms (seeds
+  1-3) are evaluated under the probe on the 48 test tools (128 paths per type),
+  each paired by seed with v5's normal evaluation of the same checkpoints
+  (`scripts/analyze_posture_probe.py`). A short tool now starts where only the
+  longest tool normally does, so a policy reading the length from its start is
+  misled most on the tools whose own start is the standard one, and on the other
+  tools the more, the higher the shared start sits above their own. The start is
+  also unfamiliar to those tools. `pointnet64_xyz` is the control: told the
+  length by its point cloud, and without memory to carry the start along.
+- *When does the memory hold the tool, with every start alike?* `memory` saves its
+  hidden state under the probe on the 200 analysis tools, as in v6; with every
+  start alike, the observation no longer shows the tool at the first step, and
+  `analyze_hidden_state.py` shows whether the hidden state still gets the tool
+  from the interaction.
+- *Read-outs fixed now.* A recurrent arm whose change under the probe falls
+  below the control's on the standard-start tools (95 % bootstrap interval over
+  seeds excluding zero), with a negative rank correlation between a tool's extra
+  lift and its loss beyond the control, reads the tool from its start. A change
+  no larger than the control's means the start was not what told it the tool.
+  Once the tool touches the disk, the contact posture still shows the length
+  physically, so the probe removes only the start cue.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

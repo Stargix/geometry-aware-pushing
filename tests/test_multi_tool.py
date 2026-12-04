@@ -51,6 +51,24 @@ def test_start_posture_keeps_fitting_tools_and_raises_the_others():
     validate_start(panda, tool, posture)
 
 
+def test_shared_start_posture_raises_every_tool_by_the_largest_lift():
+    from effector_geometry.mjlab_scene import required_lift, shared_start_posture
+
+    panda = panda_xml()
+    tools = [mesh_parts(generate(s)) for s in (15, 1, 3)]
+    lifts = [required_lift(panda, t) for t in tools]
+    assert lifts[1] > 0  # tool 1 intersects the floor at the standard posture
+    posture, lift = shared_start_posture(panda, tools)
+    assert lift == pytest.approx(max(lifts))
+    for t in tools:
+        validate_start(panda, t, posture)  # every tool clears floor and disk
+    # The posture with the largest lift is the tool's own raised posture.
+    assert posture == pytest.approx(start_posture(panda, tools[int(np.argmax(lifts))]), abs=1e-3)
+    # Tools that need no lift keep the standard posture.
+    if lifts[0] == 0:
+        assert shared_start_posture(panda, [tools[0]]) == (PUSHING_START_JOINTS, 0.0)
+
+
 def test_multi_tool_task_gives_each_world_its_own_tool():
     pytest.importorskip("mjlab")
     import torch

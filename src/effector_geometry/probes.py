@@ -21,6 +21,10 @@ Protocol v6 adds two families (``protocol.ANALYSIS_PROBES``):
   A tool without the region (``cloud_support`` on a head mounted directly on the
   flange: held-out 200 and 203, unseen-family 305) is not evaluated under that probe,
   and the probe is compared with the normal evaluation on the remaining tools.
+
+Protocol v7 adds ``start_shared``: every tool starts from one shared arm posture
+instead of its own (a tool too long for the standard posture normally starts with
+the mount raised just enough, which shows the policy its length).
 """
 
 from __future__ import annotations
@@ -82,6 +86,14 @@ PROBES |= {
 }
 CLOUD_PROBES = ("cloud_fixed", "cloud_noise", "cloud_pose", "cloud_partial", *REGION_PROBES)
 MEMORY_PROBES = ("memory_reset", *MEMORY_WINDOW_PROBES)
+# Protocol v7: every tool starts from one shared arm posture (scripts/shared_start_posture.py
+# writes it; evaluate_path.py --start-posture reads it), so the start no longer shows
+# how long the tool is. Applies to every policy.
+POSTURE_PROBES = ("start_shared",)
+PROBES |= {
+    "start_shared": "every tool starts from one shared arm posture, raised so that every probe "
+    "tool clears the disk (normally a long tool starts raised, which shows its length)",
+}
 
 
 def memory_reset_interval(probe: str | None) -> int | None:

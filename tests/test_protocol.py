@@ -171,9 +171,9 @@ def test_confirmation_and_diagnostics_use_the_follow_up_arms():
             assert policy in ("lstm", *RECURRENT_POINTNET_POLICIES)
     # memory_pointnet gets every protocol v4 probe: the shape, the memory and each cloud
     # error (v6 added the memory windows and the tool regions).
-    from effector_geometry.probes import MEMORY_WINDOW_PROBES, REGION_PROBES
+    from effector_geometry.probes import MEMORY_WINDOW_PROBES, POSTURE_PROBES, REGION_PROBES
 
-    v4 = set(PROBES) - set(MEMORY_WINDOW_PROBES) - set(REGION_PROBES)
+    v4 = set(PROBES) - set(MEMORY_WINDOW_PROBES) - set(REGION_PROBES) - set(POSTURE_PROBES)
     assert set(DIAGNOSTIC_RUNS["memory_pointnet"]) == v4
 
 
@@ -295,3 +295,24 @@ def test_analysis_arms_probes_and_tools_are_consistent():
     assert len(ANALYSIS_TOOLS) == 200 and not set(ANALYSIS_TOOLS) & used
     with pytest.raises(ValueError):
         check_training_tools([ANALYSIS_TOOLS[0]])
+
+
+def test_posture_probe_uses_the_analysis_arms_and_every_test_and_analysis_tool():
+    from effector_geometry.probes import POSTURE_PROBES, PROBES
+    from effector_geometry.protocol import (
+        ANALYSIS_ARMS,
+        ANALYSIS_TOOLS,
+        POSTURE_ARMS,
+        POSTURE_EVAL_TOOLS,
+        POSTURE_HIDDEN_ARM,
+        POSTURE_HIDDEN_TOOLS,
+        POSTURE_PROBE,
+        POSTURE_PROBE_TOOLS,
+        SCALING_TEST_TOOLS,
+    )
+
+    assert POSTURE_PROBE in POSTURE_PROBES and POSTURE_PROBE in PROBES
+    assert POSTURE_ARMS == ANALYSIS_ARMS and POSTURE_HIDDEN_ARM in POSTURE_ARMS
+    # The shared posture clears every tool it is evaluated on.
+    assert set(POSTURE_EVAL_TOOLS) | set(POSTURE_HIDDEN_TOOLS) <= set(POSTURE_PROBE_TOOLS)
+    assert set(POSTURE_PROBE_TOOLS) == set(SCALING_TEST_TOOLS) | set(ANALYSIS_TOOLS)

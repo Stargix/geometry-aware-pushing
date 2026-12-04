@@ -43,6 +43,7 @@ from .mjlab_scene import (
     panda_entity,
     panda_variant_entity,
     start_posture,
+    validate_start,
 )
 from .model import Tool
 from .paths import (
@@ -685,8 +686,12 @@ def pushing_cfg(
     mesh_tools: bool = False,
     nan_reset: bool = False,
     point_augmentation: bool = False,
+    shared_posture: dict[str, float] | None = None,
 ):
     """Build a fixed-disk pushing task with one tool, or several tools across worlds.
+
+    ``shared_posture`` (evaluation probe ``start_shared``) starts every tool from this
+    one arm posture instead of its own (``mjlab_scene.shared_start_posture``).
 
     ``task="goal"`` pushes the disk to a point goal. ``task="path"`` pushes it along
     a reference path from its reset position (issue #10); pass ``scenarios`` (path
@@ -763,7 +768,12 @@ def pushing_cfg(
             contact_starts = tuple(str(f) for f in files)
         else:
             contact_starts = str(files[0])
-    postures = [start_posture(panda_xml, t) for t in tools]
+    if shared_posture is not None:  # evaluation probe: one start posture for every tool
+        for t in tools:
+            validate_start(panda_xml, t, shared_posture)
+        postures = [dict(shared_posture) for _ in tools]
+    else:
+        postures = [start_posture(panda_xml, t) for t in tools]
     start_joints = postures[0]
     # Per-tool tables have a leading tool axis only with several tools, so the
     # single-tool configuration is unchanged.
