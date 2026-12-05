@@ -64,7 +64,13 @@ def arm_of(report: dict) -> str:
     if m is None:
         return f"{policy_name(report)}, 16 tools"
     bank = f"stretched {m[1]}" if "stretch" in run else f"{m[1]} tools"
-    return f"{policy_name(report)}, {bank}"
+    return f"{policy_name(report)}, {bank}{step4_variant(run)}"
+
+
+def step4_variant(run: str) -> str:
+    """", critic+curriculum" etc. for protocol step 4 runs (pc_, tc_), else ""."""
+    parts = [name for tag, name in (("_pc_", "critic"), ("_tc_", "curriculum")) if tag in run]
+    return f", {'+'.join(parts)}" if parts else ""
 
 
 def shares(report: dict) -> dict[str, float]:

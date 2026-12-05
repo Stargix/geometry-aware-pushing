@@ -41,6 +41,11 @@ STARTS_COUNT="${STARTS_COUNT:-4096}"
 # Optional tag put in front of training run names (e.g. stretch for the protocol v5
 # stretched bank), so banks of the same size are told apart.
 RUN_TAG="${RUN_TAG:-}"
+# Protocol step 4 (smoke/train): 1 gives the critic privileged observations (run
+# names get pc_), and 1 tightens each world's cross-track termination from 3.5 to
+# 2.5 cm as it succeeds (limit or limit4 reward; run names get tc_).
+PRIVILEGED_CRITIC="${PRIVILEGED_CRITIC:-0}"
+TOLERANCE_CURRICULUM="${TOLERANCE_CURRICULUM:-0}"
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 # Diagnostic probe at evaluation time (effector_geometry/probes.py: cloud_fixed,
@@ -152,6 +157,8 @@ fi
 [ "$GEOMETRY_OBS" = 1 ] && tool_args+=(--geometry-obs)
 [ "$POINT_AUGMENTATION" = 1 ] && tool_args+=(--point-augmentation)
 [ -n "$RUN_TAG" ] && tool_args+=(--run-tag "$RUN_TAG")
+[ "$PRIVILEGED_CRITIC" = 1 ] && tool_args+=(--privileged-critic)
+[ "$TOLERANCE_CURRICULUM" = 1 ] && tool_args+=(--tolerance-curriculum)
 tool_args+=(--policy "$POLICY")
 start_args=()
 if [ -n "$CONTACT_STARTS" ]; then

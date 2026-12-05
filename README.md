@@ -746,6 +746,40 @@ December, after v8's results, fixed before any v9 run). No training.
   precision, which a better-informed critic and a path curriculum target; failures
   far off the path or short of a checkpoint point to the tool.
 
+**Protocol v10: a better-informed critic and a tolerance curriculum** (5
+December, after v9's results, fixed before any v10 run). v9 found that the best
+policy (`memory_pointnet`, stretched 256) fails mostly by small margins: 61 % of
+its failures stay within 3.5 cm of the path. Two training changes aim at that;
+neither changes the actor's observations, the reward weights, the success rule or
+the evaluation.
+
+- *Privileged critic* (`--privileged-critic`, run names `pc_`). Besides the actor's
+  observations, the critic sees what the success rule is decided on (signed and
+  worst cross-track error, progress, checkpoints passed, stable-finish time, the
+  success latch, the termination limit), the share of the episode left, the path
+  2-16 cm ahead, the tool's descriptors (length, lever arm, tip offset, tip
+  width, mass) and the offset from the tool to the disk (asymmetric actor-critic,
+  Pinto et al., RSS 2018). Evaluation loads only the actor.
+- *Tolerance curriculum* (`--tolerance-curriculum`, run names `tc_`). The limit
+  reward ends an episode beyond 3.5 cm. Now each world has its own limit, from
+  3.5 cm down to the 2.5 cm rule in five steps: one step tighter after a success,
+  one looser after a failure (per world, after Rudin et al., CoRL 2021). Unlike
+  `limit3`'s fixed 5 mm margin, which did not reduce cross-track failures, hard
+  tools stay at the loose limit while tools the policy masters train at the rule.
+  Training logs `Metrics/goal/tolerance_level`.
+- *Arms.* `memory_pointnet` on the stretched 256-tool bank, seeds 1-3, the v5
+  settings otherwise (limit reward, contact starts 0.5, entropy 0.002, 16,384
+  worlds, 1,000 iterations): critic, curriculum, and both. v5's stretched runs
+  are the baseline. Each final checkpoint is evaluated on all 48 test tools and
+  the 16 training tools (scenario seed 2002, 128 paths per type).
+- *Read-outs fixed now.* Primary: success on all 48 test tools, each arm minus
+  the baseline, 95 % bootstrap over seeds (`summarize_path_evals.py --compare`).
+  An arm helps if that interval excludes zero. Mechanism: the near-miss share of
+  all episodes (`scripts/failure_breakdown.py`) should fall; if success rises
+  without fewer near-misses, the gain came from elsewhere. Three seeds detect only
+  large differences (v5's seed spread was 2-4 points); a difference inside the
+  interval is not a result.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

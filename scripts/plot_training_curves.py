@@ -37,7 +37,10 @@ def arm_of(run: str) -> str:
     m = re.search(r"_tools(\d+)_", run)
     if m is None:
         return policy
-    return f"{policy}, {'stretched ' + m[1] if 'stretch' in run else m[1] + ' tools'}"
+    bank = f"stretched {m[1]}" if "stretch" in run else f"{m[1]} tools"
+    # Protocol step 4 runs: privileged critic (pc_) and tolerance curriculum (tc_).
+    parts = [name for tag, name in (("_pc_", "critic"), ("_tc_", "curriculum")) if tag in run]
+    return f"{policy}, {bank}" + (f", {'+'.join(parts)}" if parts else "")
 
 
 def read_logs(paths, metric, pattern=None):
@@ -108,21 +111,23 @@ def main():
 
         colours = {"blind": "#7f7f7f", "memory": "#1f77b4", "geometry": "#d62728",
                    "memory+geometry": "#9467bd"}
-        fig, ax = plt.subplots(figsize=(6.4, 3.8))
+        fig, ax = plt.subplots(figsize=(9.6, 3.8))
         kernel = np.ones(args.smooth) / args.smooth
         for policy, members in by_policy.items():
             table = np.array([[c.get(i, np.nan) for i in range(last)] for c in members])
             mean, std = np.nanmean(table, axis=0), np.nanstd(table, axis=0)
             mean, std = (np.convolve(x, kernel, mode="valid") for x in (mean, std))
             x = np.arange(len(mean)) + args.smooth - 1
-            colour = colours.get(policy, f"C{list(by_policy).index(policy) % 10}")
+            # tab20 for the per-bank arms: ten default colours repeat beyond ten arms.
+            colour = colours.get(policy, plt.cm.tab20(list(by_policy).index(policy) % 20))
             ax.plot(x, mean * 100, color=colour, label=f"{policy} ({len(members)} seeds)")
             ax.fill_between(x, (mean - std) * 100, (mean + std) * 100, color=colour, alpha=0.2)
         ax.set_xlabel("PPO iteration")
         ax.set_ylabel("training success (%)")
         ax.set_title("Training success, mean ± sd over seeds", fontsize=10)
         ax.grid(alpha=0.3)
-        ax.legend(fontsize=8, loc="lower right")
+        # Beside the axes, so the legend does not cover the curves.
+        ax.legend(fontsize=7, loc="upper left", bbox_to_anchor=(1.02, 1.0))
         fig.tight_layout()
         args.plot.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(args.plot, dpi=150)

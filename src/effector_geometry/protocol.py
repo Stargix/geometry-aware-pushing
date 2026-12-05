@@ -39,12 +39,17 @@ starts seen in training (``POSTURE_IN_RANGE_PROBE``).
 Version 9 (5 December) moves each tool's own start by fixed offsets (``OFFSET_*``):
 raised, or moved back at the same height, to separate reading the tool from the
 start height from a general sensitivity to an unfamiliar start.
+
+Version 10 (5 December) trains ``memory_pointnet`` on the stretched 256-tool bank
+with a privileged critic, a per-world tolerance curriculum, and both
+(``pushing_task.pushing_cfg``), aimed at the near-misses v9 found to dominate its
+failures. The tools, paths, success rule and evaluation are unchanged.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 9
+PROTOCOL_VERSION = 10
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).

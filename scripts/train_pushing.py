@@ -71,6 +71,20 @@ def main():
         help="Draw the observed points anew every episode (with --geometry-obs; the "
         "PointNet policies always do); run names get aug_",
     )
+    parser.add_argument(
+        "--privileged-critic",
+        action="store_true",
+        help="Give the critic the tracking state, time left, a longer path lookahead, tool "
+        "descriptors and the tool-to-disk offset (path task; the actor is unchanged); run "
+        "names get pc_",
+    )
+    parser.add_argument(
+        "--tolerance-curriculum",
+        action="store_true",
+        help="End each world's episodes beyond its own cross-track limit, tightened from "
+        "3.5 to 2.5 cm after successes and loosened after failures (limit or limit4 "
+        "reward); run names get tc_",
+    )
     parser.add_argument("--num-envs", type=int, default=128)
     parser.add_argument("--iterations", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
@@ -92,6 +106,10 @@ def main():
         parser.error("--path-reward applies to --task path only")
     if args.contact_starts and args.task != "path":
         parser.error("--contact-starts applies to --task path only")
+    if args.privileged_critic and args.task != "path":
+        parser.error("--privileged-critic applies to --task path only")
+    if args.tolerance_curriculum and args.path_reward not in ("limit", "limit4"):
+        parser.error("--tolerance-curriculum needs --path-reward limit or limit4")
     if args.contact_starts and not 0.0 < args.contact_start_probability <= 1.0:
         parser.error("--contact-start-probability must be in (0, 1]")
     if args.tool_seeds is not None:
@@ -160,6 +178,8 @@ def main():
         # the canonical cloud (pushing_cfg's default). --point-augmentation does the
         # same for the geometry MLP.
         point_augmentation=geometry_obs in POINT_CLOUD_LAYOUTS or args.point_augmentation,
+        privileged_critic=args.privileged_critic,
+        tolerance_curriculum=args.tolerance_curriculum,
     )
     agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"
@@ -176,6 +196,10 @@ def main():
         prefix += f"{args.path_reward}_"
     if args.contact_starts:
         prefix += f"cs{args.contact_start_probability:g}_"
+    if args.privileged_critic:
+        prefix += "pc_"
+    if args.tolerance_curriculum:
+        prefix += "tc_"
     if args.geometry_obs:
         prefix += "geo_"
     if args.point_augmentation:
