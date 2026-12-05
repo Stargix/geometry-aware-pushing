@@ -1616,6 +1616,9 @@ categories as in v9)
   lie near zero (+1.1, +0.8), and with the tools resampled too their intervals
   include it; only both together stay clear of zero either way (+7.3 points,
   89.4 %, the best result so far). Three seeds per arm: the sizes are rough.
+  Read the critic and the curriculum alone as likely small gains, not
+  established ones, and the combination as the one result that holds under
+  both intervals; more seeds would be needed to rank the two changes.
 - **The near-miss share fell, but so did every other failure.** Near-misses drop
   from 6.5 to 5.3, 4.8 and 3.9 % of episodes, which meets the mechanism check.
   But they remain about 37 % of the failures in every arm: the arms shrink all
