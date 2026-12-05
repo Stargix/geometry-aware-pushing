@@ -1571,6 +1571,65 @@ failures in that band; short: within 2.5 cm but a checkpoint missed)
   training range (22.5 %; `memory` 37.1 %). On the stretched bank they are 4.6 and
   4.5 %.
 
+### Study results (protocol v10)
+
+Training jobs 22a-22c on full B200s and evaluation jobs 23a-23c on 1/7 MIG
+slices on 5 December at `7802bf3`, then the analysis (job 24, 6 December):
+`memory_pointnet` on the stretched 256-tool bank, seeds 1-3 per arm, against
+v5's stretched runs (82.1 % on all 48 test tools; between `9db56fe` and `7802bf3`
+the training setup changed only by the two new options). The jobs used about
+9 GPU-hours, almost all of it training. The comparisons average both path types
+per seed over each set's tools, as in v5, with `summarize_path_evals.py`'s
+bootstrap.
+
+**Success on the test tools** (mean ± sd over seeds, both path types; sets as in
+v5's table)
+
+| Arm | All 48 | Held-out | Unseen families | Conf. held-out | Conf. hammers/hooks | Conf. forks | Out of range | Training 100-115 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline (v5, stretched 256) | 82.1 ± 3.8 % | 87.0 % | 76.7 % | 80.3 % | 85.6 % | 82.7 % | 73.3 % | 81.9 % |
+| privileged critic | 86.2 ± 1.0 % | 92.5 % | 86.0 % | 84.6 % | 78.8 % | 90.4 % | 77.4 % | 90.4 % |
+| tolerance curriculum | 87.0 ± 2.8 % | 94.0 % | 84.3 % | 87.1 % | 79.9 % | 89.8 % | 80.2 % | 90.4 % |
+| both | **89.4 ± 1.7 %** | 94.4 % | 89.8 % | 88.1 % | 83.2 % | 92.7 % | 81.6 % | 92.3 % |
+
+**Each arm minus the baseline** (points; planned: 95 % bootstrap over seeds;
+sensitivity: resampling seeds and tools)
+
+| Arm | All 48 (planned) | All 48, seeds and tools | Held-out | Unseen families | Conf. hammers/hooks | Out of range | Training 100-115 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| privileged critic | **+4.1 [+1.1, +8.3]** | [−1.2, +8.9] | +5.5 [+3.0, +8.1] | +9.3 [+4.3, +14.3] | −6.8 [−10.3, −3.4] | +4.1 [−3.1, +11.5] | +8.5 [+4.3, +12.6] |
+| tolerance curriculum | **+4.9 [+0.8, +9.2]** | [−0.1, +10.3] | +7.0 [+4.7, +9.3] | +7.6 [−0.1, +14.6] | −5.7 [−11.5, −0.5] | +6.9 [+1.5, +14.1] | +8.5 [+4.2, +12.8] |
+| both | **+7.3 [+3.8, +11.2]** | [+2.3, +12.2] | +7.4 [+5.7, +9.4] | +13.1 [+8.2, +16.1] | −2.4 [−9.1, +5.8] | +8.3 [+1.4, +15.8] | +10.4 [+7.1, +13.2] |
+
+**Where the episodes fail** (all 48 test tools, shares of all episodes, %;
+categories as in v9)
+
+| Arm | Success | Near-miss | 2.5-3.5 cm | > 3.5 cm | Short | No stable finish | Near-misses of failures |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline (v5) | 82.1 | 6.5 | 4.4 | 2.9 | 2.8 | 1.3 | 36 % |
+| privileged critic | 86.2 | 5.3 | 3.1 | 2.4 | 2.2 | 0.8 | 38 % |
+| tolerance curriculum | 87.0 | 4.8 | 2.8 | 2.2 | 2.1 | 1.1 | 37 % |
+| both | 89.4 | 3.9 | 2.4 | 1.9 | 1.8 | 0.6 | 37 % |
+
+- **All three arms help by the fixed read-out.** Each arm's interval on all 48
+  test tools excludes zero. For the critic and the curriculum alone the lower ends
+  lie near zero (+1.1, +0.8), and with the tools resampled too their intervals
+  include it; only both together stay clear of zero either way (+7.3 points,
+  89.4 %, the best result so far). Three seeds per arm: the sizes are rough.
+- **The near-miss share fell, but so did every other failure.** Near-misses drop
+  from 6.5 to 5.3, 4.8 and 3.9 % of episodes, which meets the mechanism check.
+  But they remain about 37 % of the failures in every arm: the arms shrink all
+  failure categories in proportion rather than turning near-misses into
+  successes in particular.
+- **The gain is general, not specific to the test tools.** Success on the 16
+  training tools rises as much (+8.5 to +10.4), and training success over the last
+  100 iterations is 90-91 % against 85.2 %. The curriculum's worlds end training
+  near the 2.5 cm rule (mean level 3.85 of 4 over the last 100 iterations).
+- **The confirmation hammers and hooks are the exception.** There the baseline was
+  unusually strong (85.6 %), and the critic and curriculum arms lose 6.8 and 5.7
+  points (intervals exclude zero); both together lose 2.4 (interval includes
+  zero). These 8 tools are the only set where no arm improves.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
