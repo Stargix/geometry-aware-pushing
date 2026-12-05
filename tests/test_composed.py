@@ -149,3 +149,27 @@ def test_unseen_families_have_disjoint_parts_and_open_concavity(shape):
     pts, normals, _ = sample_surface(tool, 256, seed=101)
     assert pts.shape == (256, 3)
     assert normals.shape == (256, 3)
+
+
+def test_forks_have_two_to_four_disjoint_prongs_with_open_gaps():
+    from scipy.spatial import ConvexHull
+
+    from effector_geometry.geometry import world_mesh
+
+    counts = set()
+    for seed in range(12):
+        tool = generate(seed, GeneratorConfig(heads=("fork",)))
+        parts = [p for p in tool.parts if p.role == "head:fork"]
+        counts.add(len(parts) - 1)  # the crossbar and its prongs
+        vertices = np.vstack([world_mesh(p).vertices for p in parts])
+        rng = np.random.default_rng(17)
+        points = rng.uniform(vertices.min(0), vertices.max(0), (10000, 3))
+        hull = ConvexHull(vertices)
+        in_hull = (points @ hull.equations[:, :3].T + hull.equations[:, 3] <= 0).all(1)
+        memberships = [inside(p, points) for p in parts]
+        for i in range(len(parts)):
+            for j in range(i + 1, len(parts)):
+                assert not np.any(memberships[i] & memberships[j])
+        # The gaps between prongs are open space inside the head's hull.
+        assert (in_hull & ~np.logical_or.reduce(memberships)).sum() > 100
+    assert counts == {2, 3, 4}

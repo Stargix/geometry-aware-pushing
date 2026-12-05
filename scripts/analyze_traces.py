@@ -237,6 +237,8 @@ def main():
     for folder in folders:
         if not (folder / "results.json").is_file() or not (folder / "curve_traces.npz").is_file():
             continue
+        if json.loads((folder / "results.json").read_text()).get("probe"):
+            continue  # Diagnostic probes (protocol v4) are not the policy's normal behaviour.
         row = checkpoint_measures(folder)
         if row["scenarios"] == args.scenarios:
             rows.append(row)

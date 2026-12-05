@@ -12,12 +12,44 @@ policies (blind, memory, and raw-point geometry). Version 3 adds:
 - ``UNSEEN_FAMILY_TOOLS`` (seeds 300-307): 8 out-of-distribution held-out tools
   generated from ``UNSEEN_SHAPES`` (``hammer`` and ``hook``), testing true unseen-
   family generalization alongside ``HELD_OUT_TOOLS`` (seeds 200-207).
+
+Version 4 (2 December) keeps every earlier setting and adds a confirmation: the
+held-out and unseen-family tools have guided two design decisions (the ablation's
+choice of ``pointnet64_xyz`` and the follow-up's ``memory_pointnet``), so the final
+claims are checked on new tools that no decision has seen (``CONFIRMATION_TOOL_SETS``,
+including a new family, ``CONFIRMATION_SHAPES``). It also fixes diagnostic probes of
+what ``memory_pointnet`` relies on (``DIAGNOSTIC_RUNS``, ``effector_geometry.probes``).
+
+Version 5 (2 December) keeps every earlier setting and asks whether more training
+tools, or training tools that cover longer tools, improve generalization
+(``SCALING_ARMS``): nested banks of 64, 256 and 1,024 generator tools against the
+16 training tools, and a 256-tool bank stretched towards long tools.
+
+Version 6 (3 December) trains nothing new and asks what the 256-tool policies use
+(``ANALYSIS_*``): how much interaction history the memory needs, which part of the
+tool the shape encoder reads, and which tool properties favour memory or shape, on
+200 new analysis tools.
+
+Version 7 (4 December) adds one probe (``POSTURE_*``): every tool starts from one
+shared arm posture, to test whether the policies recognise the tool from its start.
+
+Version 8 (4 December) repeats that probe with the shared start kept within the
+starts seen in training (``POSTURE_IN_RANGE_PROBE``).
+
+Version 9 (5 December) moves each tool's own start by fixed offsets (``OFFSET_*``):
+raised, or moved back at the same height, to separate reading the tool from the
+start height from a general sensitivity to an unfamiliar start.
+
+Version 10 (5 December) trains ``memory_pointnet`` on the stretched 256-tool bank
+with a privileged critic, a per-world tolerance curriculum, and both
+(``pushing_task.pushing_cfg``), aimed at the near-misses v9 found to dominate its
+failures. The tools, paths, success rule and evaluation are unchanged.
 """
 
 from .generator import generate
-from .model import UNSEEN_SHAPES, GeneratorConfig, Tool
+from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 10
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -118,6 +150,341 @@ FOLLOW_UP_COMPARISONS = (
     ("rma_xyz", "memory"),  # supervised adaptation vs end-to-end RL, same LSTM
 )
 
+# Protocol v4 confirmation, fixed before any result on these tools. New generator
+# seeds for each kind of test tool: the training distribution (16 tools, twice the
+# earlier held-out set), new instances of the hammer and hook families, and the new
+# fork family. Evaluated once, with the existing final checkpoints of the arms below
+# (no retraining), the same scenarios (EVALUATION_PATH_SEED) and seeds 1-10.
+CONFIRMATION_HELD_OUT_TOOLS = tuple(range(400, 416))
+CONFIRMATION_UNSEEN_TOOLS = tuple(range(500, 508))
+CONFIRMATION_NEW_FAMILY_TOOLS = tuple(range(600, 608))
+# Four hammers (500-503) and four hooks (504-507): a free draw over both families
+# gave seven hammers and one hook, too few hooks to test that family.
+CONFIRMATION_UNSEEN_HEADS = {
+    seed: (UNSEEN_SHAPES[0],) if seed < 504 else (UNSEEN_SHAPES[1],)
+    for seed in CONFIRMATION_UNSEEN_TOOLS
+}
+CONFIRMATION_TOOL_SETS = {
+    "confirmation held-out tools": CONFIRMATION_HELD_OUT_TOOLS,
+    "confirmation unseen-family tools": CONFIRMATION_UNSEEN_TOOLS,
+    "confirmation new-family tools": CONFIRMATION_NEW_FAMILY_TOOLS,
+}
+CONFIRMATION_ARMS = ("memory_pointnet", "memory", "pointnet64_xyz")
+# The follow-up's two claims for memory_pointnet, checked on each confirmation set.
+CONFIRMATION_COMPARISONS = (
+    ("memory_pointnet", "pointnet64_xyz"),
+    ("memory_pointnet", "memory"),
+)
+
+# Diagnostic probes (``effector_geometry.probes``) of the follow-up arms: which
+# probes each arm is evaluated under, on HELD_OUT_TOOLS and UNSEEN_FAMILY_TOOLS. Each
+# probe is compared with the same checkpoints' unprobed evaluation, paired by seed.
+# Shape: does the policy use the observed shape? Memory: does it use the history?
+# The cloud probes: how much does it lose when the observed cloud is imperfect?
+DIAGNOSTIC_RUNS = {
+    "memory_pointnet": (
+        "cloud_fixed",
+        "memory_reset",
+        "cloud_noise",
+        "cloud_pose",
+        "cloud_partial",
+    ),
+    "pointnet64_xyz": ("cloud_fixed", "cloud_noise", "cloud_pose", "cloud_partial"),
+    "memory": ("memory_reset",),
+}
+
+# Protocol v5 (fixed before any v5 run): does generalization to new tools grow with
+# the number of training tools, and does covering longer tools fix the failures on
+# tools longer than any of the 16 training tools? Only the training tools change;
+# policy, reward, contact-start share, environments, iterations and evaluation stay
+# as in POLICY_ARMS.
+#
+# Nested banks: a K-tool arm trains on the first K seeds of SCALING_BANK, all from
+# the default generator. K = 16 is TRAINING_TOOLS, so the existing memory_pointnet
+# runs (seeds 1-10) are the 16-tool arm and are not retrained.
+SCALING_BANK = TRAINING_TOOLS + tuple(range(1000, 2008))
+SCALING_SIZES = (16, 64, 256, 1024)
+# Length and lever arm of the longest of the 16 training tools (m): the range the
+# stretched bank covers beyond.
+SCALING_RANGE_LENGTH = 0.253
+SCALING_RANGE_LEVER = 0.114
+# The stretched bank has the natural 256-tool bank's size: its first 128 tools,
+# plus the first 128 generator seeds from 3000 up whose length or lever arm exceeds
+# the 16 training tools' (listed by scripts/tool_bank.py --stretch).
+SCALING_STRETCH_SEEDS = (
+    3003,
+    3004,
+    3005,
+    3006,
+    3012,
+    3013,
+    3016,
+    3026,
+    3027,
+    3038,
+    3041,
+    3051,
+    3054,
+    3057,
+    3063,
+    3069,
+    3070,
+    3072,
+    3078,
+    3087,
+    3089,
+    3098,
+    3108,
+    3123,
+    3127,
+    3129,
+    3130,
+    3136,
+    3149,
+    3150,
+    3155,
+    3183,
+    3184,
+    3190,
+    3191,
+    3192,
+    3196,
+    3201,
+    3204,
+    3205,
+    3217,
+    3218,
+    3223,
+    3234,
+    3244,
+    3248,
+    3251,
+    3260,
+    3261,
+    3264,
+    3265,
+    3269,
+    3275,
+    3276,
+    3290,
+    3291,
+    3293,
+    3296,
+    3301,
+    3303,
+    3308,
+    3309,
+    3311,
+    3320,
+    3333,
+    3352,
+    3353,
+    3354,
+    3381,
+    3382,
+    3384,
+    3388,
+    3414,
+    3419,
+    3420,
+    3422,
+    3423,
+    3426,
+    3437,
+    3441,
+    3452,
+    3459,
+    3461,
+    3466,
+    3475,
+    3480,
+    3489,
+    3492,
+    3494,
+    3497,
+    3500,
+    3501,
+    3503,
+    3505,
+    3518,
+    3522,
+    3526,
+    3535,
+    3540,
+    3542,
+    3546,
+    3553,
+    3564,
+    3570,
+    3571,
+    3575,
+    3576,
+    3581,
+    3583,
+    3584,
+    3589,
+    3600,
+    3602,
+    3604,
+    3607,
+    3610,
+    3620,
+    3623,
+    3624,
+    3628,
+    3630,
+    3635,
+    3653,
+    3654,
+    3658,
+    3659,
+    3665,
+    3678,
+)
+SCALING_STRETCH_BANK = SCALING_BANK[:128] + SCALING_STRETCH_SEEDS
+SCALING_ARMS = {
+    "tools16": SCALING_BANK[:16],
+    "tools64": SCALING_BANK[:64],
+    "tools256": SCALING_BANK[:256],
+    "tools1024": SCALING_BANK[:1024],
+    "stretch256": SCALING_STRETCH_BANK,
+}
+SCALING_POLICY = "memory_pointnet"
+SCALING_SEEDS = (1, 2, 3)
+# Contact starts per tool: the 16-tool runs' total (16 x 4,096) split evenly, so
+# every arm draws from the same number of recorded starts.
+SCALING_STARTS_TOTAL = 16 * 4096
+# Test tools: every held-out, unseen-family and confirmation tool. Out of range:
+# those longer, or with a longer lever arm, than any of the 16 training tools
+# (named before any v5 result; a test checks the list).
+SCALING_TEST_TOOLS = (
+    HELD_OUT_TOOLS
+    + UNSEEN_FAMILY_TOOLS
+    + CONFIRMATION_HELD_OUT_TOOLS
+    + CONFIRMATION_UNSEEN_TOOLS
+    + CONFIRMATION_NEW_FAMILY_TOOLS
+)
+SCALING_OUT_OF_RANGE_TOOLS = (202, 204, 206, 301, 303, 304, 306, 402, 405, 411, 500, 501, 603, 607)
+# Planned comparisons, each with a 95 % bootstrap interval over seeds: success on all
+# 48 test tools (and per test set) for the size arms against the 16-tool arm, and on
+# the out-of-range tools for the stretched bank against the natural 256-tool bank.
+SCALING_COMPARISONS = (
+    ("tools1024", "tools16"),
+    ("tools256", "tools16"),
+    ("tools64", "tools16"),
+    ("stretch256", "tools256"),
+)
+# Does the ranking change with more tools? These policies (FOLLOW_UP_ARMS) are also
+# trained on the natural 256-tool bank, seeds 1-3; their 16-tool arms are the
+# existing runs. Planned comparisons: each policy's 256-tool arm against its
+# 16-tool arm, and the three pairwise differences at 256 tools against the same
+# differences at 16 tools, on all 48 test tools.
+SCALING_RANKING_POLICIES = ("pointnet64_xyz", "memory")
+SCALING_RANKING_BANK = "tools256"
+SCALING_RANKING_PAIRS = (
+    ("memory_pointnet", "pointnet64_xyz"),
+    ("memory_pointnet", "memory"),
+    ("pointnet64_xyz", "memory"),
+)
+# Probes re-run at every size, as in DIAGNOSTIC_RUNS: does the balance between the
+# given shape and the history shift as the training tools grow?
+SCALING_PROBES = ("cloud_fixed", "memory_reset")
+
+
+# Protocol v6 (3 December, fixed before any v6 run): what the policies use, on the
+# 256-tool arms of all three follow-up policies (SCALING_RANKING_BANK, seeds 1-3;
+# trained in v5). Evaluation and analysis only, no training.
+ANALYSIS_BANK = SCALING_RANKING_BANK
+ANALYSIS_ARMS = (SCALING_POLICY, *SCALING_RANKING_POLICIES)
+ANALYSIS_SEEDS = SCALING_SEEDS
+# Which tool properties favour which policy: 200 new tools from the default
+# generator (the training distribution, so no tool is an extrapolation), never
+# trained on; 32 paths per type each (scripts/analyze_tool_features.py). The
+# recurrent arms also save their hidden states there (evaluate_path.py
+# --save-hidden; scripts/analyze_hidden_state.py: when does the memory hold the tool's
+# shape, beyond what the current observation shows?).
+ANALYSIS_TOOLS = tuple(range(6000, 6200))
+ANALYSIS_PATHS_PER_TYPE = 32
+ANALYSIS_HIDDEN_EPISODES = 16
+# Probes on HELD_OUT_TOOLS and UNSEEN_FAMILY_TOOLS (EVALUATION_PATHS_PER_TYPE paths),
+# each compared with the same checkpoints' unprobed evaluation, paired by seed. How
+# much history does the memory use (memory windows; memory_reset is the one-step
+# window), and which part of the tool does the shape encoder use (regions, against
+# cloud_resample)? scripts/point_importance.py adds PointNet's critical points per
+# region for the PointNet arms.
+ANALYSIS_MEMORY_PROBES = ("memory_window5", "memory_window10", "memory_window25",
+                          "memory_window50", "memory_window100")  # fmt: skip
+ANALYSIS_REGION_PROBES = ("cloud_resample", "cloud_head", "cloud_support", "cloud_tip",
+                          "cloud_no_tip")  # fmt: skip
+ANALYSIS_PROBES = {
+    "memory_pointnet": ANALYSIS_MEMORY_PROBES + ANALYSIS_REGION_PROBES,
+    "memory": ANALYSIS_MEMORY_PROBES,
+    "pointnet64_xyz": ANALYSIS_REGION_PROBES,
+}
+
+
+# Protocol v7 (4 December, fixed before any v7 run): does a policy recognise its tool
+# from the start posture? A tool too long for the standard posture starts with the
+# mount raised just enough (mjlab_scene.start_posture), and the observed mount height
+# then shows its length: in v6 the observation alone gave the tool length with R^2
+# 0.66 at the first step. The start_shared probe starts every tool from one shared
+# posture, raised so that every tool of POSTURE_PROBE_TOOLS clears the disk
+# (scripts/shared_start_posture.py). A short tool then starts where only the longest
+# probe tool normally does: a policy that reads the length from the start is misled
+# most on the tools whose own start is the standard one, and the more the higher the
+# shared start sits above a tool's own. The start is also unfamiliar to those tools:
+# pointnet64_xyz, told the length by its point cloud and without memory to carry the
+# start along, is the control (scripts/analyze_posture_probe.py).
+POSTURE_PROBE = "start_shared"
+POSTURE_ARMS = ANALYSIS_ARMS  # the three 256-tool arms, seeds 1-3
+POSTURE_PROBE_TOOLS = SCALING_TEST_TOOLS + ANALYSIS_TOOLS
+# Success under the probe on the 48 test tools (EVALUATION_PATHS_PER_TYPE paths),
+# paired by seed with v5's normal evaluation of the same checkpoints.
+POSTURE_EVAL_TOOLS = SCALING_TEST_TOOLS
+# Hidden states of memory under the probe on the analysis tools (ANALYSIS_PATHS_PER_TYPE
+# paths, ANALYSIS_HIDDEN_EPISODES saved), against v6's normal run: with every start
+# alike, the observation no longer shows the tool at the first step.
+POSTURE_HIDDEN_ARM = "memory"
+POSTURE_HIDDEN_TOOLS = ANALYSIS_TOOLS
+
+# Protocol v8 (4 December, after v7's results): v7's shared start sat 15.9 cm above the
+# standard posture, beyond every training start (at most 13.1 cm), and the control
+# lost about as much as the memory policy, so the unfamiliar start, not the misread
+# length, drove the losses. The start_shared_in_range probe raises the shared start no
+# higher than any training tool starts (scripts/shared_start_posture.py
+# --within-training): only the probe tools whose own lift is within that range set
+# it, and the others are not evaluated. Same arms, tools, paths and analyses as v7.
+POSTURE_IN_RANGE_PROBE = "start_shared_in_range"
+
+# Protocol v9 (5 December, after v8's results, fixed before any v9 run): under the
+# in-range shared start, memory lost 16.6 points beyond the control [-28.8, -5.7], but
+# about as much on tools whose own start is raised as on the others (rank correlation
+# with the extra lift -0.23, p = 0.12), so v8 cannot tell reading the length from the
+# start height apart from a general sensitivity to any unfamiliar start. Each tool
+# whose own start is the standard posture now starts with the mount raised by 3, 6 or
+# 9 cm (start_raise<k>), or moved back by as much at the same height (start_back<k>),
+# orientation kept. The two directions are as far from the usual start, but only the
+# height went with the tool in training (a longer tool starts higher). Every raised
+# start stays below the highest training start (13.1 cm). Same three 256-tool arms
+# and seeds, protocol paths, paired by seed with v5's normal evaluation; the control
+# is pointnet64_xyz (scripts/analyze_offset_probe.py).
+OFFSET_PROBES = tuple(f"start_{d}{k}" for d in ("raise", "back") for k in (3, 6, 9))
+OFFSET_ARMS = ANALYSIS_ARMS
+# The test tools whose own start is the standard posture (validate_start passes; 30 of
+# POSTURE_EVAL_TOOLS, as in v8's shared-start JSON; checked by tests/test_multi_tool.py).
+OFFSET_EVAL_TOOLS = (
+    200, 201, 203, 206, 207, 300, 302, 303, 304, 305, 306, 307, 404, 406, 407, 410, 413,
+    414, 415, 501, 502, 503, 504, 505, 506, 507, 600, 603, 604, 606,
+)
+
+
+def scaling_starts_per_tool(tools: int) -> int:
+    """Contact starts recorded per tool for a bank of ``tools`` tools."""
+    if SCALING_STARTS_TOTAL % tools:
+        raise ValueError(f"{tools} tools do not split {SCALING_STARTS_TOTAL} starts evenly")
+    return SCALING_STARTS_TOTAL // tools
+
+
 # Go/no-go check before the full study: blind and geometry, these seeds, on the
 # training tools.
 GO_SEEDS = (1, 2, 3)
@@ -126,15 +493,26 @@ GO_MAX_STALLED = 1
 
 
 def protocol_tool(seed: int) -> Tool:
-    """Build a protocol tool by seed, using ``UNSEEN_SHAPES`` for OOD seeds 300-307."""
+    """Build a protocol tool by seed.
+
+    Unseen-family seeds 300-307 use ``UNSEEN_SHAPES``, the confirmation's 500-507
+    hammers or hooks (``CONFIRMATION_UNSEEN_HEADS``), its new family (600-607)
+    ``CONFIRMATION_SHAPES``, every other seed the default generator.
+    """
     if seed in UNSEEN_FAMILY_TOOLS:
         return generate(seed, GeneratorConfig(heads=UNSEEN_SHAPES))
+    if seed in CONFIRMATION_UNSEEN_HEADS:
+        return generate(seed, GeneratorConfig(heads=CONFIRMATION_UNSEEN_HEADS[seed]))
+    if seed in CONFIRMATION_NEW_FAMILY_TOOLS:
+        return generate(seed, GeneratorConfig(heads=CONFIRMATION_SHAPES))
     return generate(seed)
 
 
 def check_training_tools(seeds) -> None:
-    """Refuse held-out or unseen-family tools anywhere training data is made."""
-    reserved = set(HELD_OUT_TOOLS) | set(UNSEEN_FAMILY_TOOLS)
+    """Refuse held-out, unseen-family, confirmation or analysis tools in any training data."""
+    reserved = set(HELD_OUT_TOOLS) | set(UNSEEN_FAMILY_TOOLS) | set(ANALYSIS_TOOLS)
+    for members in CONFIRMATION_TOOL_SETS.values():
+        reserved |= set(members)
     leaked = sorted(set(seeds) & reserved)
     if leaked:
         raise ValueError(

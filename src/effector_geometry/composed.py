@@ -13,7 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .geometry import bounds, inside, quaternion
-from .model import UNSEEN_SHAPES, GeneratorConfig, Part, Tool
+from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Part, Tool
 from .shaped import ShapeBuilder, bezier
 
 
@@ -197,6 +197,38 @@ class AssemblyBuilder(ShapeBuilder):
                 )
             )
             return self.convex(bill_vertices, bend, role, pos=center, rotation=rotation)
+        if shape == "fork":
+            # A crossbar with two to four parallel prongs on +Y, separated by open
+            # gaps; the prongs touch the bar's +Y face, so all convex pieces have
+            # disjoint interiors.
+            prongs = int(rng.integers(2, 5))
+            bar_x = float(rng.uniform(0.8, 1.3)) * dimensions[0]
+            bar_y = float(rng.uniform(0.25, 0.40)) * r
+            t = float(rng.uniform(0.30, 0.50)) * r
+            bar = self.primitive("box", (bar_x, bar_y, t), center, rotation, parent, role)
+            # Prong half-width: together the prongs cover 40-60 % of the bar.
+            prong_w = bar_x / (prongs * float(rng.uniform(1.6, 2.6)))
+            length = float(rng.uniform(1.2, 2.2)) * r
+            taper = float(rng.uniform(0.4, 1.0))
+            last = bar
+            for x in np.linspace(-bar_x + prong_w, bar_x - prong_w, prongs):
+                tip = bar_y + length * float(rng.uniform(0.85, 1.15))
+                xy = np.array(
+                    [
+                        [x - prong_w, bar_y],
+                        [x + prong_w, bar_y],
+                        [x + prong_w * taper, tip],
+                        [x - prong_w * taper, tip],
+                    ]
+                )
+                vertices = np.vstack(
+                    (
+                        np.column_stack((xy, np.full(len(xy), -t))),
+                        np.column_stack((xy, np.full(len(xy), t))),
+                    )
+                )
+                last = self.convex(vertices, bar, role, pos=center, rotation=rotation)
+            return last
         if shape == "diamond":
             symmetric = rng.random() < 0.2
             positive = np.ones(3) if symmetric else rng.uniform(0.7, 1.3, 3)
@@ -274,7 +306,10 @@ class AssemblyBuilder(ShapeBuilder):
         if shape == "scoop":
             # The existing shell's attachment is already on its rim.
             return
-        heads = self.parts[start : start + 1] if shape in UNSEEN_SHAPES else self.parts[start:]
+        # Multi-piece heads of the held-out families attach by their first piece
+        # (hub, shank or crossbar), which holds the port.
+        first_only = shape in UNSEEN_SHAPES + CONFIRMATION_SHAPES
+        heads = self.parts[start : start + 1] if first_only else self.parts[start:]
         direction = basis[:, 2]
 
         def contained(distance):

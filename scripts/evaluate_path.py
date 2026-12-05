@@ -3,6 +3,14 @@
 Every scenario runs once per family, all failed episodes included. Run this
 once per training seed with the same scenario file, then compare the JSON
 results. Without --checkpoint, random actions are evaluated as a reference.
+--probe evaluates under a diagnostic probe (effector_geometry/probes.py): the
+observed point cloud is altered, or a recurrent policy's memory is cleared every
+step (or every k steps), or the arm starts from another posture (a shared one, or
+the tool's own moved by a start offset); compare with the same checkpoint's normal
+evaluation.
+--save-hidden N also saves a recurrent policy's hidden state and observed state
+for the first N episodes of each path type every HIDDEN_EVERY steps
+(<family>_hidden.npz), for scripts/analyze_hidden_state.py.
 """
 
 import argparse
@@ -23,11 +31,33 @@ from effector_geometry.geometry_encoder import (
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
 from effector_geometry.paths import FAMILIES, load_scenarios
-from effector_geometry.policies import POLICIES, RMA_POLICIES, geometry_mode_for_policy, runner_cfg
+from effector_geometry.policies import (
+    POLICIES,
+    RECURRENT_POINTNET_POLICIES,
+    RMA_POLICIES,
+    geometry_mode_for_policy,
+    runner_cfg,
+)
+from effector_geometry.probes import (
+    CLOUD_PROBES,
+    FIXED_CLOUD_TOOL,
+    MEMORY_PROBES,
+    POSTURE_PROBES,
+    PROBES,
+    memory_reset_interval,
+    probe_clouds,
+    region_is_empty,
+    start_offset,
+)
 from effector_geometry.protocol import protocol_tool
-from effector_geometry.pushing_task import pushing_cfg
+from effector_geometry.pushing_task import pushing_cfg, replace_tool_clouds
+
+# Policies whose recurrent state memory_reset clears (the RMA students keep their own
+# history buffers and are not probed).
+MEMORY_POLICIES = ("lstm", *RECURRENT_POINTNET_POLICIES)
 
 STEPS = 500
+HIDDEN_EVERY = 10  # steps between saved hidden states (0.2 s)
 
 
 def _raw_actor(runner):
@@ -69,8 +99,18 @@ def evaluate_family(args, tool, params):
         scenarios=params,
         geometry_obs=geometry_mode_for_policy(args.policy, args.geometry_obs),
         mesh_tools=args.mesh_parts,
+        shared_posture=args.shared_posture,
     )
     cfg.seed = args.seed
+    if args.probe in CLOUD_PROBES:
+        count, channels = POINT_CLOUD_LAYOUTS[geometry_mode_for_policy(args.policy, True)]
+        fixed = None
+        if args.probe == "cloud_fixed":
+            fixed = protocol_tool(FIXED_CLOUD_TOOL)
+            fixed = mesh_parts(fixed) if args.mesh_parts else fixed
+        replace_tool_clouds(
+            cfg, probe_clouds(args.probe, sim_tool, len(params), count, channels, fixed)
+        )
     # Longer than STEPS so no environment resets during evaluation.
     cfg.episode_length_s = 11.0
     raw = ManagerBasedRlEnv(cfg, device=args.device)
@@ -98,10 +138,29 @@ def evaluate_family(args, tool, params):
     origins = raw.scene.env_origins[:, :2]
     trace = []
     latent_errors = []
+    interval = memory_reset_interval(args.probe)
+    if interval is not None and not hasattr(actor_mod, "reset"):
+        raise ValueError(f"{args.probe} needs a recurrent policy with reset()")
+    saved = min(args.save_hidden, len(params))
+    if saved and not hasattr(actor_mod, "get_hidden_state"):
+        raise ValueError("--save-hidden needs a recurrent policy")
+    # The observed state without a PointNet policy's trailing cloud.
+    state_dim = getattr(actor_mod, "state_dim", None)
+    hidden_snaps, state_snaps = [], []
     observations = env.get_observations()
     with torch.inference_mode():
-        for _ in range(STEPS):
-            observations, _, _, _ = env.step(policy(observations))
+        for step in range(STEPS):
+            if interval is not None and step % interval == 0:
+                actor_mod.reset()  # The next step starts from a zero state.
+            actions = policy(observations)
+            if saved and step % HIDDEN_EVERY == 0:
+                # The state after reading this step's observation (LSTM output h).
+                hidden = actor_mod.get_hidden_state()
+                hidden = hidden[0] if isinstance(hidden, tuple) else hidden
+                state = observations["actor"][:saved]
+                hidden_snaps.append(hidden[-1, :saved].half().cpu().clone())
+                state_snaps.append(state[:, :state_dim].half().cpu().clone())
+            observations, _, _, _ = env.step(actions)
             trace.append((disk.root_link_pos_w[:, :2] - origins).cpu().clone())
             if (
                 z_target is not None
@@ -129,7 +188,15 @@ def evaluate_family(args, tool, params):
         lat_arr = None
     paths = (command.points - origins[:, None, :]).cpu().numpy()
     env.close()
-    return result, torch.stack(trace).numpy(), paths, lat_arr
+    hidden = None
+    if hidden_snaps:
+        hidden = {
+            "hidden": torch.stack(hidden_snaps).numpy(),  # (snapshots, episodes, units)
+            "state": torch.stack(state_snaps).numpy(),  # (snapshots, episodes, state)
+            "steps": np.arange(0, STEPS, HIDDEN_EVERY),
+            "success": np.asarray(result["success"][:saved]),
+        }
+    return result, torch.stack(trace).numpy(), paths, lat_arr, hidden
 
 
 def main():
@@ -158,19 +225,82 @@ def main():
     )
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--clip-actions", type=float, default=1.0)
+    parser.add_argument(
+        "--probe",
+        choices=PROBES,
+        help="Diagnostic probe: " + "; ".join(f"{name}: {text}" for name, text in PROBES.items()),
+    )
+    parser.add_argument(
+        "--save-hidden",
+        type=int,
+        default=0,
+        metavar="N",
+        help=f"Save a recurrent policy's hidden state for the first N episodes of each path "
+        f"type every {HIDDEN_EVERY} steps (<family>_hidden.npz)",
+    )
+    parser.add_argument(
+        "--start-posture",
+        type=Path,
+        help="JSON from scripts/shared_start_posture.py: the shared start posture of the "
+        "start_shared probes (required by them, refused without them; the JSON names its probe)",
+    )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--out", type=Path, required=True, help="Results directory")
     args = parser.parse_args()
+    if (args.probe in POSTURE_PROBES) != (args.start_posture is not None):
+        parser.error(f"--probe {'/'.join(POSTURE_PROBES)} and --start-posture go together")
+    args.shared_posture = None
+    excluded = ()
+    if args.start_posture is not None:
+        shared = json.loads(args.start_posture.read_text())
+        if shared.get("probe", "start_shared") != args.probe:  # v7 JSONs name no probe
+            parser.error(f"{args.start_posture} is for --probe {shared.get('probe')}")
+        args.shared_posture = shared["joints"]
+        excluded = shared.get("excluded", ())
     if args.clip_actions <= 0:
         parser.error("--clip-actions must be positive")
+    if args.save_hidden < 0:
+        parser.error("--save-hidden must be non-negative")
+    if args.save_hidden and (not args.checkpoint or args.policy not in MEMORY_POLICIES):
+        parser.error(f"--save-hidden needs a checkpoint of a recurrent policy: {MEMORY_POLICIES}")
     try:
-        geometry_mode_for_policy(args.policy, args.geometry_obs)
+        mode = geometry_mode_for_policy(args.policy, args.geometry_obs)
     except ValueError as error:
         parser.error(str(error))
+    if args.probe and not args.checkpoint:
+        parser.error("--probe needs --checkpoint")
+    if args.probe in CLOUD_PROBES and mode not in POINT_CLOUD_LAYOUTS:
+        parser.error(f"--probe {args.probe} needs a PointNet policy with --geometry-obs")
+    if args.probe in MEMORY_PROBES and args.policy not in MEMORY_POLICIES:
+        parser.error(f"--probe {args.probe} needs a recurrent policy: {MEMORY_POLICIES}")
     if args.out.exists():
         parser.error(f"Refusing to overwrite results: {args.out}")
 
     tool = Tool.load(args.design) if args.design else None
+    shown = tool if tool is not None else protocol_tool(args.tool_seed)
+    if region_is_empty(args.probe, mesh_parts(shown) if args.mesh_parts else shown):
+        # Nothing to show under this probe (e.g. cloud_support on a head mounted
+        # directly on the flange): no evaluation, and the next tool goes on.
+        print(f"Tool {shown.seed} has no surface for {args.probe}: not evaluated")
+        return
+    if shown.seed in excluded:
+        # Needs a higher start than start_shared_in_range allows: no evaluation.
+        print(f"Tool {shown.seed} cannot start from {args.start_posture}: not evaluated")
+        return
+    offset = start_offset(args.probe)
+    if offset is not None:
+        from effector_geometry.mjlab_scene import offset_posture, validate_start
+        from effector_geometry.panda import PUSHING_START_JOINTS
+
+        sim_tool = mesh_parts(shown) if args.mesh_parts else shown
+        try:
+            validate_start(args.panda_xml, sim_tool, PUSHING_START_JOINTS)
+        except ValueError:
+            # Its own start is raised: the offset probes start only from the standard one.
+            print(f"Tool {shown.seed} does not start in the standard posture: not evaluated "
+                  f"under {args.probe}")  # fmt: skip
+            return
+        args.shared_posture = offset_posture(args.panda_xml, sim_tool, offset)
     scenarios = load_scenarios(args.scenarios)
     args.out.mkdir(parents=True)
     report = {
@@ -183,15 +313,23 @@ def main():
         "mesh_parts": args.mesh_parts,
         "seed": args.seed,
         "clip_actions": args.clip_actions,
+        "probe": args.probe,
+        "save_hidden": args.save_hidden,
+        "start_posture": str(args.start_posture) if args.start_posture else None,
+        "start_offset_m": list(offset) if offset is not None else None,
         "families": {},
     }
     for family in FAMILIES:
-        result, trace, paths, lat_arr = evaluate_family(args, tool, scenarios["families"][family])
+        result, trace, paths, lat_arr, hidden = evaluate_family(
+            args, tool, scenarios["families"][family]
+        )
         report["families"][family] = result
         npz_payload = {"trace": trace, "path": paths}
         if lat_arr is not None:
             npz_payload["latent_error"] = lat_arr
         np.savez(args.out / f"{family}_traces.npz", **npz_payload)
+        if hidden is not None:
+            np.savez(args.out / f"{family}_hidden.npz", **hidden)
         cross_track = np.array(result["max_cross_track_m"])
         print(
             f"{family}: success {np.mean(result['success']):.1%}, "

@@ -36,9 +36,32 @@ PATH_REWARD="${PATH_REWARD:-base}"
 # is recorded (stage "starts", or automatically before training) with STARTS_SEED.
 CONTACT_STARTS="${CONTACT_STARTS:-}"
 STARTS_SEED="${STARTS_SEED:-3003}"
+# Starts tried per tool (protocol v5 banks: 65,536 / number of tools).
 STARTS_COUNT="${STARTS_COUNT:-4096}"
+# Optional tag put in front of training run names (e.g. stretch for the protocol v5
+# stretched bank), so banks of the same size are told apart.
+RUN_TAG="${RUN_TAG:-}"
+# Protocol step 4 (smoke/train): 1 gives the critic privileged observations (run
+# names get pc_), and 1 tightens each world's cross-track termination from 3.5 to
+# 2.5 cm as it succeeds (limit or limit4 reward; run names get tc_).
+PRIVILEGED_CRITIC="${PRIVILEGED_CRITIC:-0}"
+TOLERANCE_CURRICULUM="${TOLERANCE_CURRICULUM:-0}"
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"
+# Diagnostic probe at evaluation time (effector_geometry/probes.py: cloud_fixed,
+# cloud_noise, cloud_pose, cloud_partial and the region probes cloud_resample,
+# cloud_head, cloud_support, cloud_tip, cloud_no_tip for PointNet policies;
+# memory_reset and memory_window<k> for recurrent ones; start_shared and
+# start_shared_in_range, with START_POSTURE, and the start offsets start_raise<k> and
+# start_back<k>, for any policy); empty evaluates normally.
+# Result folders get _probe-<name>.
+PROBE="${PROBE:-}"
+# Recurrent policies: save the hidden state of this many episodes per path type
+# (evaluate_path.py --save-hidden, for scripts/analyze_hidden_state.py); empty saves none.
+SAVE_HIDDEN="${SAVE_HIDDEN:-}"
+# The start_shared probes' posture (JSON from scripts/shared_start_posture.py, which
+# names its probe); set it together with PROBE=start_shared or start_shared_in_range.
+START_POSTURE="${START_POSTURE:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
 STARTS_FILE="${STARTS_FILE:-outputs/contact_starts/tool${TOOL_SEED}_seed${STARTS_SEED}_n${STARTS_COUNT}.pt}"
@@ -108,12 +131,19 @@ tool_starts_file() {
 }
 make_starts() {
     if [ -n "$TRAIN_TOOLS" ]; then
+        # Record every missing tool in one call: many tools per simulation, one file
+        # per tool (the name tool_starts_file expects).
+        missing=()
         for tool in $TRAIN_TOOLS; do
-            file="$(tool_starts_file "$tool")"
-            [ -f "$file" ] || python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" \
-                --tool-seed "$tool" --mesh-parts --count "$STARTS_COUNT" --seed "$STARTS_SEED" \
-                --out "$file"
+            [ -f "$(tool_starts_file "$tool")" ] || missing+=("$tool")
         done
+        if [ "${#missing[@]}" -gt 0 ]; then
+            # 1,024 worlds per simulation and blocking launches: at 4,096 worlds the
+            # recording hit CUDA error 700 unless launches blocked (v5 diagnostic job).
+            CUDA_LAUNCH_BLOCKING=1 python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" \
+                --tool-seeds "${missing[@]}" --count "$STARTS_COUNT" --seed "$STARTS_SEED" \
+                --max-worlds 1024 --out-dir outputs/contact_starts
+        fi
     elif [ ! -f "$STARTS_FILE" ]; then
         python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" --tool-seed "$TOOL_SEED" \
             --count "$STARTS_COUNT" --seed "$STARTS_SEED" --out "$STARTS_FILE"
@@ -126,6 +156,9 @@ if [ -n "$TRAIN_TOOLS" ]; then
 fi
 [ "$GEOMETRY_OBS" = 1 ] && tool_args+=(--geometry-obs)
 [ "$POINT_AUGMENTATION" = 1 ] && tool_args+=(--point-augmentation)
+[ -n "$RUN_TAG" ] && tool_args+=(--run-tag "$RUN_TAG")
+[ "$PRIVILEGED_CRITIC" = 1 ] && tool_args+=(--privileged-critic)
+[ "$TOLERANCE_CURRICULUM" = 1 ] && tool_args+=(--tolerance-curriculum)
 tool_args+=(--policy "$POLICY")
 start_args=()
 if [ -n "$CONTACT_STARTS" ]; then
@@ -189,6 +222,7 @@ case "$stage" in
         [ $# -ge 2 ] || { echo "evaluate needs one or more checkpoint paths" >&2; exit 2; }
         make_scenarios
         set_name="$(basename "$SCENARIOS" .json)${CLIP_ACTIONS:+_clip$CLIP_ACTIONS}"
+        set_name+="${PROBE:+_probe-$PROBE}"
         for checkpoint in "${@:2}"; do
             run="$(basename "$(dirname "$checkpoint")")"
             name="${run}_$(basename "$checkpoint" .pt)"
@@ -215,7 +249,9 @@ case "$stage" in
                         python scripts/evaluate_path.py --panda-xml "$PANDA_XML" \
                             --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
                             --tool-seed "$tool" --mesh-parts ${geometry[@]+"${geometry[@]}"} \
-                            ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} \
+                            ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} ${PROBE:+--probe "$PROBE"} \
+                            ${SAVE_HIDDEN:+--save-hidden "$SAVE_HIDDEN"} \
+                            ${START_POSTURE:+--start-posture "$START_POSTURE"} \
                             --out "outputs/eval/${name}_tool${tool}_${set_name}_$stamp"
                     done
                     ;;
@@ -223,7 +259,9 @@ case "$stage" in
                     python scripts/evaluate_path.py --panda-xml "$PANDA_XML" \
                         --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
                         --tool-seed "$TOOL_SEED" ${geometry[@]+"${geometry[@]}"} \
-                        ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} \
+                        ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} ${PROBE:+--probe "$PROBE"} \
+                        ${SAVE_HIDDEN:+--save-hidden "$SAVE_HIDDEN"} \
+                        ${START_POSTURE:+--start-posture "$START_POSTURE"} \
                         --out "outputs/eval/${name}_${set_name}_$stamp"
                     ;;
             esac

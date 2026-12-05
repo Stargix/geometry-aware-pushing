@@ -71,6 +71,20 @@ def main():
         help="Draw the observed points anew every episode (with --geometry-obs; the "
         "PointNet policies always do); run names get aug_",
     )
+    parser.add_argument(
+        "--privileged-critic",
+        action="store_true",
+        help="Give the critic the tracking state, time left, a longer path lookahead, tool "
+        "descriptors and the tool-to-disk offset (path task; the actor is unchanged); run "
+        "names get pc_",
+    )
+    parser.add_argument(
+        "--tolerance-curriculum",
+        action="store_true",
+        help="End each world's episodes beyond its own cross-track limit, tightened from "
+        "3.5 to 2.5 cm after successes and loosened after failures (limit or limit4 "
+        "reward); run names get tc_",
+    )
     parser.add_argument("--num-envs", type=int, default=128)
     parser.add_argument("--iterations", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
@@ -80,11 +94,22 @@ def main():
         help="PPO entropy bonus (runner default 0.005); lower it if the action std keeps growing",
     )
     parser.add_argument("--resume", type=Path, help="Checkpoint under outputs/runs/panda_pushing")
+    parser.add_argument(
+        "--run-tag",
+        help="Lowercase tag put first in the run name (e.g. stretch), to tell training "
+        "banks of the same size apart",
+    )
     args = parser.parse_args()
+    if args.run_tag is not None and not re.fullmatch(r"[a-z][a-z0-9]{0,15}", args.run_tag):
+        parser.error("--run-tag must be 1-16 lowercase letters or digits, starting with a letter")
     if args.path_reward != "base" and args.task != "path":
         parser.error("--path-reward applies to --task path only")
     if args.contact_starts and args.task != "path":
         parser.error("--contact-starts applies to --task path only")
+    if args.privileged_critic and args.task != "path":
+        parser.error("--privileged-critic applies to --task path only")
+    if args.tolerance_curriculum and args.path_reward not in ("limit", "limit4"):
+        parser.error("--tolerance-curriculum needs --path-reward limit or limit4")
     if args.contact_starts and not 0.0 < args.contact_start_probability <= 1.0:
         parser.error("--contact-start-probability must be in (0, 1]")
     if args.tool_seeds is not None:
@@ -153,6 +178,8 @@ def main():
         # the canonical cloud (pushing_cfg's default). --point-augmentation does the
         # same for the geometry MLP.
         point_augmentation=geometry_obs in POINT_CLOUD_LAYOUTS or args.point_augmentation,
+        privileged_critic=args.privileged_critic,
+        tolerance_curriculum=args.tolerance_curriculum,
     )
     agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"
@@ -163,10 +190,16 @@ def main():
             parser.error("--entropy-coef must be non-negative")
         agent.algorithm.entropy_coef = args.entropy_coef
     prefix = "" if args.task == "goal" else f"{args.task}_"
+    if args.run_tag:
+        prefix = f"{args.run_tag}_{prefix}"
     if args.path_reward != "base":
         prefix += f"{args.path_reward}_"
     if args.contact_starts:
         prefix += f"cs{args.contact_start_probability:g}_"
+    if args.privileged_critic:
+        prefix += "pc_"
+    if args.tolerance_curriculum:
+        prefix += "tc_"
     if args.geometry_obs:
         prefix += "geo_"
     if args.point_augmentation:

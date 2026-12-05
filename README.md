@@ -515,6 +515,271 @@ adds three policies, fixed before their runs, with the comparisons
   (`_rma_pointnet64_xyz_`). As in protocol v3, each student takes its teacher's
   seed.
 
+**Protocol v4: confirmation on new tools, and diagnostic probes** (2 December,
+fixed before any result on these tools or probes). The held-out and
+unseen-family tools have now guided two design decisions: the ablation picked
+`pointnet64_xyz` and the follow-up `memory_pointnet` by their results there.
+Version 4 changes nothing that was already fixed. It checks the follow-up's
+claims on tools no decision has seen, and asks what `memory_pointnet` relies on.
+
+*Confirmation tools* (`CONFIRMATION_TOOL_SETS`; refused for training like the
+other test tools). New generator seeds, evaluated once:
+
+- 400-415: 16 tools from the training distribution, twice the earlier held-out
+  set. Ten of them lie outside the training tools' range on some descriptor
+  (the training tools have no prism or plate heads, and 402 is 31 cm long); they
+  are not singled out.
+- 500-507: new hammers (500-503) and hooks (504-507). A free draw over both
+  families gave seven hammers and one hook, so the family is fixed per seed.
+- 600-607: a new family, `fork` (`CONFIRMATION_SHAPES`): a crossbar with two to
+  four prongs and open gaps between them. It was added to the generator only now,
+  so no policy, design decision or check has seen one.
+
+The existing final checkpoints of `memory_pointnet`, `memory` and
+`pointnet64_xyz` (seeds 1-10, no retraining) are evaluated on these 32 tools with
+the frozen path set. The two follow-up claims (`CONFIRMATION_COMPARISONS`:
+`memory_pointnet` minus `pointnet64_xyz`, and minus `memory`) are tested on each
+set separately with a 95 % bootstrap interval over seeds. A claim is confirmed on
+a set if its interval excludes zero in the same direction as before; the sets are
+not pooled.
+
+*Diagnostic probes* (`effector_geometry/probes.py`, `DIAGNOSTIC_RUNS`;
+`evaluate_path.py --probe`, `PROBE=<name>` in `run.sh`). Each probe changes one
+input of an existing checkpoint; the tool, paths and physics are unchanged.
+
+| Probe | What changes | Question |
+| --- | --- | --- |
+| `cloud_fixed` | every tool is observed as training tool 100's cloud | does the policy use the observed shape? |
+| `memory_reset` | the LSTM state is cleared before every step | does it use the history of the interaction? |
+| `cloud_noise` | 5 mm noise on every point (training: 2 mm) | how robust is it to a noisy cloud? |
+| `cloud_pose` | cloud rotated 5° about a random axis and shifted 5 mm | ... to a mount calibration error? |
+| `cloud_partial` | only the side of the surface facing a random horizontal view | ... to one camera's view of the tool? |
+
+`memory_pointnet` is evaluated under all five, `pointnet64_xyz` under the four
+cloud probes, and `memory` under `memory_reset`, on the held-out and
+unseen-family tools (200-207, 300-307). Each probe is compared with the same
+checkpoints' normal evaluation, paired by seed (`summarize_path_evals.py --compare
+... --paired`: a 95 % bootstrap interval over the per-seed differences). How the
+results are read, fixed now:
+
+- If `cloud_fixed` lowers `memory_pointnet` to about `memory`'s level, its gain
+  over `memory` comes from the shape. If `memory_reset` lowers it to about
+  `pointnet64_xyz`'s level, its gain over `pointnet64_xyz` comes from the history.
+- Under the cloud errors, a policy that can also infer the tool from the
+  interaction should lose less than one that relies on the cloud alone; the two
+  policies' paired losses are compared descriptively.
+
+**Protocol v5: more training tools, and longer ones** (2 December, fixed before
+any v5 run). Every study so far trained on the same 16 tools, while prior work on
+unseen tools trains on hundreds to thousands, and every scaling study found
+(see `reports/Methods for unseen tool generalization.md`) still improves well
+past 16. Two questions follow: does generalization grow with the number of
+training tools, and do the failures on tools longer than any training tool come
+from missing coverage? `SCALING_ARMS` in `effector_geometry/protocol.py` changes
+only the training tools; the policy (`memory_pointnet`), reward, contact-start
+share, 16,384 environments, 1,000 iterations and the evaluation are unchanged.
+
+- *Nested banks.* A K-tool arm trains on the first K seeds of `SCALING_BANK`
+  (training tools 100-115, then generator seeds 1000-2007), for K = 64, 256 and
+  1,024. K = 16 is the existing training set: the existing `memory_pointnet`
+  runs (seeds 1-10) are the 16-tool arm.
+- *Stretched bank.* 256 tools: the natural 256-tool bank's first 128, plus the
+  first 128 generator seeds from 3000 up whose length or lever arm exceeds the
+  16 training tools' (25.3 and 11.4 cm; `SCALING_STRETCH_SEEDS`, listed by
+  `scripts/tool_bank.py --stretch`). It differs from the natural 256-tool bank
+  only in covering longer tools.
+- *Ranking check.* `pointnet64_xyz` and `memory` are also trained on the natural
+  256-tool bank (seeds 1-3; `SCALING_RANKING_POLICIES`). Each policy's 256-tool
+  arm is compared with its existing 16-tool arm, and the three pairwise
+  differences at 256 tools with the same differences at 16 tools: does the
+  ranking hold with more tools, or does a shape-only policy catch up?
+- *Contact starts.* The 16-tool runs drew on 16 × 4,096 recorded starts; every
+  bank gets the same total, split evenly (64 tools: 1,024 each, 256: 256, 1,024:
+  64). `make_contact_starts.py --tool-seeds` records many tools per simulation,
+  at most 1,024 worlds each with blocking CUDA launches, each simulation in its
+  own process and retried if it crashes: the pilot's 4,096 worlds per simulation
+  crashed with Warp's CUDA error 700, a diagnostic job (2 Dec) ran cleanly at
+  1,024 worlds or with `CUDA_LAUNCH_BLOCKING=1`, and the next pilot ran 25
+  simulations in one process before the 26th crashed on creation. Rule fixed
+  before the runs: a tool whose scripted close-in keeps fewer than 25 % valid
+  starts stays in its bank and trains from the fixed arm pose only (an empty
+  starts file), as long as that is at most 20 % of the tools recorded together
+  (at least one); more stops the recording as a systematic failure. In the pilot,
+  17 of the first 400 tools of the 1,024-tool bank fell below 25 %, 5 of them with
+  no valid start (among them tool 1008, a short-neck scoop).
+- *Seeds and evaluation.* Seeds 1-3 per new arm. Every checkpoint is evaluated
+  on all 48 test tools (held-out 200-207, unseen-family 300-307 and the 32
+  confirmation tools) and on the 16 original training tools, with the frozen
+  path set, and under the probes `cloud_fixed` and `memory_reset` on 200-207 and
+  300-307.
+- *Planned comparisons* (`SCALING_COMPARISONS`, 95 % bootstrap interval over
+  seeds): success on all 48 test tools, and per test set, for 1,024, 256 and 64
+  tools against 16; and for the stretched bank against the natural 256-tool bank,
+  on the test tools beyond the 16 training tools' range
+  (`SCALING_OUT_OF_RANGE_TOOLS`: 202, 204, 206, 301, 303, 304, 306, 402, 405, 411,
+  500, 501, 603 and 607). In the natural banks about a fifth of the tools already
+  lie beyond that range (21 % of the 1,008 new bank seeds); in the stretched
+  bank, half.
+- *Read-outs fixed now.* If success keeps rising from 256 to 1,024 tools,
+  the 16-tool results understate what this policy can do, and later method
+  comparisons should use the larger bank. If the stretched bank helps on the
+  out-of-range tools but not elsewhere, the long-tool failures were missing
+  coverage. If it does not help, they are a limit of the controller or the
+  physics, which no representation change will fix. The probes show whether the
+  policy leans more on the shape or on the history as the bank grows.
+
+**Protocol v6: what the policies use** (3 December, fixed before any v6 run).
+No training: the three 256-tool arms of v5 (`memory_pointnet`, `pointnet64_xyz`,
+`memory`; seeds 1-3; `ANALYSIS_*` in `effector_geometry/protocol.py`) are
+evaluated to ask three questions.
+
+- *How much history does the memory use?* Memory-window probes
+  (`memory_window5`, `10`, `25`, `50`, `100`) clear the recurrent state every k
+  steps (0.1-2 s), so the policy remembers at most its last k steps;
+  `memory_reset` is k = 1 and the unprobed evaluation k = ∞. Run for `memory` and
+  `memory_pointnet` on 200-207 and 300-307 (128 paths per type), each paired by
+  seed with the same checkpoints' unprobed evaluation. Where success levels off
+  is the history the policy needs. Clearing the state mid-episode is new to the
+  policy, so short windows may understate what a policy trained with them could do.
+- *When does the memory hold the tool?* On the analysis tools (below), the
+  recurrent arms save their LSTM hidden state every 0.2 s for 16 episodes per
+  path type (`evaluate_path.py --save-hidden`). `scripts/analyze_hidden_state.py`
+  fits a ridge regression from the hidden state to each shape descriptor,
+  cross-validated across tools, and compares it with the same regression from
+  the observed state alone: the rise of R² over the episode shows when the
+  memory has inferred the tool beyond what the current observation shows.
+- *Which part of the tool does the shape encoder use?* Region probes show the
+  PointNet arms a cloud drawn only from the head, only the support (neck and
+  segments), only the tip (within 2 cm of it), or all but the tip, against
+  `cloud_resample` (a draw from the whole surface, the control); on 200-207 and
+  300-307, paired by seed. `scripts/point_importance.py` adds PointNet's critical
+  points (Qi et al., 2017): the share of the max-pooled channels each region wins,
+  against its share of the points. Max-pooling favours extreme points even
+  untrained (the tip lies at the largest z: an untrained encoder already gives
+  the tip about twice its share), so randomly initialized encoders are the
+  reference; what training changed is the difference.
+- *Which tool properties favour memory or the shape?* All three arms are
+  evaluated on 200 new tools from the default generator (`ANALYSIS_TOOLS`,
+  6000-6199, never trained on; 32 paths per type).
+  `scripts/analyze_tool_features.py` sets per-tool success, and each pairwise
+  difference, against the shape descriptors: rank correlations, a multiple
+  regression on standardized descriptors with bootstrap intervals over tools, a
+  depth-2 regression tree (leaves of at least 20 tools) as readable rules,
+  k-means clusters of similar tools, and success per head type. The v2 analysis
+  found memory ahead on tools whose tip sits on the mount axis and geometry ahead
+  on tools whose tip sits far to the side (24 tools); 200 tools test that with
+  far more power.
+- *Read-outs fixed now.* All v6 results are descriptive: no planned confirmatory
+  comparison. A memory window that already matches the unprobed policy means the
+  memory needs only that much history. A region whose removal costs most is the
+  part of the tool the shape input is read from. A tree split or cluster where
+  `pointnet64_xyz - memory` changes sign names the tools for which each kind of
+  information matters.
+
+**Protocol v7: the start posture** (4 December, fixed before any v7 run). No
+training. A tool too long for the standard start posture starts with the mount
+raised just enough to clear the disk (`mjlab_scene.start_posture`), and the
+observed mount height then shows its length: in v6 the observation alone gave the
+tool length with R² 0.66 at the first step. The `start_shared` probe starts every
+tool from one posture instead, raised by the largest lift any test or analysis
+tool needs (`scripts/shared_start_posture.py`; `POSTURE_*` in
+`effector_geometry/protocol.py`). Actions are differential-IK steps, so only the
+start changes, not what an action does.
+
+- *Does a policy read the tool from its start?* The three 256-tool arms (seeds
+  1-3) are evaluated under the probe on the 48 test tools (128 paths per type),
+  each paired by seed with v5's normal evaluation of the same checkpoints
+  (`scripts/analyze_posture_probe.py`). A short tool now starts where only the
+  longest tool normally does, so a policy reading the length from its start is
+  misled most on the tools whose own start is the standard one, and on the other
+  tools the more, the higher the shared start sits above their own. The start is
+  also unfamiliar to those tools. `pointnet64_xyz` is the control: told the
+  length by its point cloud, and without memory to carry the start along.
+- *When does the memory hold the tool, with every start alike?* `memory` saves its
+  hidden state under the probe on the 200 analysis tools, as in v6; with every
+  start alike, the observation no longer shows the tool at the first step, and
+  `analyze_hidden_state.py` shows whether the hidden state still gets the tool
+  from the interaction.
+- *Read-outs fixed now.* A recurrent arm whose change under the probe falls
+  below the control's on the standard-start tools (95 % bootstrap interval over
+  seeds excluding zero), with a negative rank correlation between a tool's extra
+  lift and its loss beyond the control, reads the tool from its start. A change
+  no larger than the control's means the start was not what told it the tool.
+  Once the tool touches the disk, the contact posture still shows the length
+  physically, so the probe removes only the start cue.
+
+**Protocol v8: the start posture within the training range** (4 December, after
+v7's results). v7's shared start sat 15.9 cm above the standard posture, beyond
+every training start (at most 13.1 cm). All three arms lost 30-49 points, the
+control as much as `memory` (−47.6 against −49.2), so the losses came from the
+unfamiliar start, and the v7 read-out could not separate a misread length from
+it. The `start_shared_in_range` probe (`scripts/shared_start_posture.py
+--within-training`) raises the shared start only as far as the tallest probe
+tool whose own lift is within the training range needs; tools that need more are
+listed as `excluded` and not evaluated. Arms, tools, paths, the hidden-state run
+and the read-outs are those of v7.
+
+**Protocol v9: start offsets, and where the best policies still fail** (5
+December, after v8's results, fixed before any v9 run). No training.
+
+- *Height or any unfamiliar start?* Under v8's in-range shared start, `memory`
+  lost 16.6 points beyond the control, but about as much on tools whose own start
+  is raised as on the others. Each of the 30 test tools whose own start is the
+  standard posture (`OFFSET_EVAL_TOOLS`) now starts with the mount raised by 3, 6
+  or 9 cm (`start_raise<k>`), or moved back towards the robot base by as much at
+  the same height (`start_back<k>`; `mjlab_scene.offset_posture`, orientation
+  kept). Both moves are equally far from the usual start, but only the height went
+  with the tool in training. Every raised start stays below the highest training
+  start (13.1 cm). Same three 256-tool arms and seeds and protocol paths, paired
+  by seed with v5's normal evaluation (`scripts/analyze_offset_probe.py`).
+- *Read-outs fixed now.* The height-specific change is the raise's change minus
+  the move back's of the same length. A recurrent arm reads the tool from its
+  start height if its height-specific change beyond the control's
+  (`pointnet64_xyz`), averaged over the offsets, is negative with a 95 %
+  bootstrap interval over seeds excluding zero, and larger at 9 cm than at 3 cm.
+  If the raise costs no more than the move back, v8's loss was a general
+  sensitivity to an unfamiliar start.
+- *Descriptive, from existing runs.* Whether the v5 runs were still improving at
+  1,000 iterations (`plot_training_curves.py --by-bank`), and why the best
+  policies' episodes fail, per arm and tool set (`scripts/failure_breakdown.py`,
+  the v4 categories). Failures dominated by near-misses point to tracking
+  precision, which a better-informed critic and a path curriculum target; failures
+  far off the path or short of a checkpoint point to the tool.
+
+**Protocol v10: a better-informed critic and a tolerance curriculum** (5
+December, after v9's results, fixed before any v10 run). v9 found that the best
+policy (`memory_pointnet`, stretched 256) fails mostly by small margins: 61 % of
+its failures stay within 3.5 cm of the path. Two training changes aim at that;
+neither changes the actor's observations, the reward weights, the success rule or
+the evaluation.
+
+- *Privileged critic* (`--privileged-critic`, run names `pc_`). Besides the actor's
+  observations, the critic sees what the success rule is decided on (signed and
+  worst cross-track error, progress, checkpoints passed, stable-finish time, the
+  success latch, the termination limit), the share of the episode left, the path
+  2-16 cm ahead, the tool's descriptors (length, lever arm, tip offset, tip
+  width, mass) and the offset from the tool to the disk (asymmetric actor-critic,
+  Pinto et al., RSS 2018). Evaluation loads only the actor.
+- *Tolerance curriculum* (`--tolerance-curriculum`, run names `tc_`). The limit
+  reward ends an episode beyond 3.5 cm. Now each world has its own limit, from
+  3.5 cm down to the 2.5 cm rule in five steps: one step tighter after a success,
+  one looser after a failure (per world, after Rudin et al., CoRL 2021). Unlike
+  `limit3`'s fixed 5 mm margin, which did not reduce cross-track failures, hard
+  tools stay at the loose limit while tools the policy masters train at the rule.
+  Training logs `Metrics/goal/tolerance_level`.
+- *Arms.* `memory_pointnet` on the stretched 256-tool bank, seeds 1-3, the v5
+  settings otherwise (limit reward, contact starts 0.5, entropy 0.002, 16,384
+  worlds, 1,000 iterations): critic, curriculum, and both. v5's stretched runs
+  are the baseline. Each final checkpoint is evaluated on all 48 test tools and
+  the 16 training tools (scenario seed 2002, 128 paths per type).
+- *Read-outs fixed now.* Primary: success on all 48 test tools, each arm minus
+  the baseline, 95 % bootstrap over seeds (`summarize_path_evals.py --compare`).
+  An arm helps if that interval excludes zero. Mechanism: the near-miss share of
+  all episodes (`scripts/failure_breakdown.py`) should fall; if success rises
+  without fewer near-misses, the gain came from elsewhere. Three seeds detect only
+  large differences (v5's seed spread was 2-4 points); a difference inside the
+  interval is not a result.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and
@@ -874,8 +1139,9 @@ the runs reported above.
   41 % (46 and 6 %). Tool 202 stays hard (19 %; memory 26 %), and 301 is the
   hardest for every policy (14 %).
 - **It rarely loses the disk.** Episodes that reach no checkpoint fall to 2.5 %
-  of held-out episodes (other policies 11-23 %); most of its remaining
-  failures exceed the 2.5 cm cross-track limit by a few millimetres.
+  of held-out episodes (other policies 11-23 %). Its remaining failures are
+  mostly larger departures from the path, not near-misses: see the failure
+  breakdown in the protocol v4 results.
 - **The better teacher helps the RMA students only on the training tools.** On
   held-out and unseen-family tools the gains are under 5 points, and every
   interval includes zero. Both students stay 7-12 points below their teacher on
@@ -886,6 +1152,486 @@ the runs reported above.
 These comparisons reuse the runs of v3 and the ablation for the baselines; the
 training setup, seeds and evaluation paths are identical, but the runs come
 from different jobs.
+
+### Study results (protocol v4)
+
+Two batch jobs on 2 December, at commit `bb5aa52`, after a pilot that ran the
+tests and every probe once: 960 confirmation and 1,600 probe evaluations. They
+use the existing final checkpoints of `memory`, `pointnet64_xyz` and
+`memory_pointnet` (seeds 1-10, no retraining) and the frozen path set. Every
+analysis below follows the rules fixed in the protocol v4 section above.
+
+**Confirmation** (success, mean ± sd over 10 seeds, both path types; the two
+planned comparisons per set, differences in points with a 95 % bootstrap
+interval over seeds):
+
+| Set | memory | pointnet64_xyz | memory_pointnet | memory_pointnet − pointnet64_xyz | memory_pointnet − memory |
+| --- | --- | --- | --- | --- | --- |
+| 16 held-out tools (400-415) | 37.6 ± 9.8 % | 43.1 ± 6.7 % | **57.9 ± 5.1 %** | **+14.8 [+9.7, +19.6]** | **+20.3 [+13.9, +27.0]** |
+| 4 hammers + 4 hooks (500-507) | 34.9 ± 17.7 % | 31.4 ± 10.8 % | **50.4 ± 11.1 %** | **+19.0 [+9.9, +28.1]** | **+15.6 [+2.8, +27.3]** |
+| 8 forks, new family (600-607) | 45.8 ± 12.5 % | 36.4 ± 6.5 % | **59.0 ± 7.8 %** | **+22.7 [+16.7, +28.6]** | **+13.2 [+4.8, +22.1]** |
+
+- **Both follow-up claims are confirmed on all three sets.** Every interval
+  excludes zero, in the same direction as on the original test tools.
+- **The new held-out set is harder than the old one.** `memory_pointnet` reaches
+  58 % here against 72 % on tools 200-207. Ten of the 16 new tools lie outside
+  the training range on some descriptor, and tools 402 (31 cm long) and 405
+  (lever 12.9 cm) fail for every policy.
+- **Resampling the tools as well widens the intervals.** This sensitivity check
+  (`bootstrap_difference_tools`) is not part of the planned analysis. The lead
+  over `pointnet64_xyz` stays above zero on every set (+14.8 [+5.7, +24.0],
+  +19.0 [+7.8, +31.6], +22.7 [+9.1, +36.9]). The lead over `memory` stays above
+  zero on the held-out set (+20.3 [+9.9, +31.7]) but includes zero on the
+  hammers and hooks (+15.6 [−1.5, +32.3]) and on the forks (+13.2 [−1.7,
+  +26.7]), with only eight tools in each.
+- **Hammers and hooks differ.** Among the four hammers, `memory_pointnet` and
+  `memory` are level (31.5 ± 14.4 % against 27.2 ± 17.1 %; +4.3 [−8.9, +17.4]).
+  On the hooks, `memory_pointnet` leads clearly (69.4 ± 14.3 % against
+  42.5 ± 20.3 %).
+- **It rarely loses the disk on the new held-out tools and forks.** Episodes
+  that reach no checkpoint: 5.7 % and 6.2 % for `memory_pointnet`, 9.2 % and
+  13.8 % for `pointnet64_xyz`, 23.1 % and 21.3 % for `memory`. On the hammers
+  and hooks all three lose the disk often (26-39 %).
+
+**Probes** (held-out tools 200-207 and unseen-family tools 300-307; success
+under the probe, and the change from the same checkpoints' normal evaluation,
+paired by seed, with a 95 % bootstrap interval over the per-seed differences):
+
+| Policy | Probe | Held-out tools | Change | Unseen-family tools | Change |
+| --- | --- | --- | --- | --- | --- |
+| memory_pointnet | none (normal) | 72.3 % | | 56.4 % | |
+| | `cloud_fixed` (wrong shape) | 9.5 % | −62.9 [−67.1, −58.8] | 12.5 % | −43.9 [−48.5, −39.3] |
+| | `memory_reset` | 15.2 % | −57.1 [−64.9, −47.9] | 10.1 % | −46.3 [−52.2, −39.4] |
+| | `cloud_noise` | 71.6 % | −0.7 [−1.5, +0.0] | 55.8 % | −0.6 [−1.5, +0.3] |
+| | `cloud_pose` | 70.8 % | −1.5 [−2.2, −1.0] | 55.3 % | −1.1 [−2.0, −0.2] |
+| | `cloud_partial` | 70.7 % | −1.6 [−2.4, −0.8] | 57.3 % | +0.9 [−0.2, +2.2] |
+| pointnet64_xyz | none (normal) | 51.8 % | | 42.1 % | |
+| | `cloud_fixed` (wrong shape) | 1.5 % | −50.3 [−55.1, −45.3] | 6.4 % | −35.7 [−41.4, −29.8] |
+| | `cloud_noise` | 49.7 % | −2.1 [−3.0, −1.3] | 41.2 % | −0.9 [−1.8, −0.1] |
+| | `cloud_pose` | 51.0 % | −0.7 [−2.2, +0.7] | 41.2 % | −0.9 [−1.7, −0.1] |
+| | `cloud_partial` | 49.5 % | −2.3 [−3.1, −1.5] | 43.8 % | +1.7 [+0.8, +2.6] |
+| memory | none (normal) | 54.3 % | | 39.9 % | |
+| | `memory_reset` | 2.8 % | −51.4 [−57.9, −46.1] | 2.9 % | −37.0 [−44.9, −29.0] |
+
+- **The shape.** Shown training tool 100's cloud, `memory_pointnet` falls not
+  to about `memory`'s level, as the rule anticipated, but far below it (−44.8
+  [−51.6, −38.5] points on held-out tools, −27.4 [−36.4, −18.2] on the unseen
+  families). It relies on the shape it is told, and a wrong shape misleads it
+  more than the interaction can correct.
+- **The memory.** With its state cleared every step, `memory_pointnet` falls not
+  to about `pointnet64_xyz`'s level but far below it (−36.5 [−45.3, −26.1] and
+  −32.0 [−38.9, −23.6] points). It does not fall back to a shape-only policy:
+  the history is essential to it.
+- **Both together.** Its gain over each parent comes from using the shape and
+  the history together, not from either alone.
+- **Robust to realistic cloud errors.** 5 mm noise, a 5° and 5 mm mount error,
+  or only the side of the tool one camera sees change either shape policy's
+  success by at most 2.3 points. Compared descriptively, `memory_pointnet` loses
+  no more than `pointnet64_xyz`, except under the wrong shape, where it loses
+  12.6 [6.2, 19.2] points more on held-out tools from its higher start.
+- **The limit of the shape probe.** `cloud_fixed` shows a wrong but real shape,
+  so it cannot tell "needs the shape" from "is misled by a wrong one". A probe
+  with no shape information would separate the two; it is not part of protocol
+  v4.
+
+The contact check of the 32 confirmation tools (pilot, native MuJoCo against
+MuJoCo Warp) gave a median final disk-position difference of 0.11 cm over 96
+pushes, 84 of them within 1 cm. Tools 401, 404, 406, 407, 413, 501, 505, 507
+and 605 had at least one push differing by more than 1 cm, most of all 406
+(10.9 cm) and 407 (9.3 cm); per-tool results for these are read with that in
+mind.
+
+**Failure breakdown** (descriptive, after the protocol v4 runs). Each failed
+episode of `memory_pointnet` is classified by its maximum cross-track error
+and the checkpoints it reached. A near-miss reaches all four checkpoints and
+leaves the path by at most 3.0 cm, just past the 2.5 cm limit. Shares of all
+episodes:
+
+| Set | Success | Near-miss (≤ 3.0 cm) | 3.0-3.5 cm | Off the path > 3.5 cm | Disk lost or checkpoints missed | No stable finish |
+| --- | --- | --- | --- | --- | --- | --- |
+| Training tools | 88.1 % | 4.1 % | 1.1 % | 5.1 % | 0.9 % | 0.7 % |
+| Held-out tools (200-207) | 72.3 % | 5.7 % | 1.6 % | 14.7 % | 4.6 % | 1.1 % |
+| Unseen-family tools (300-307) | 56.4 % | 7.2 % | 3.5 % | 24.6 % | 5.9 % | 2.4 % |
+| Confirmation held-out (400-415) | 57.9 % | 6.9 % | 2.7 % | 22.8 % | 8.4 % | 1.3 % |
+| Confirmation hammers and hooks (500-507) | 50.4 % | 2.9 % | 0.7 % | 5.9 % | 38.1 % | 2.0 % |
+| Confirmation forks (600-607) | 59.0 % | 7.6 % | 3.4 % | 16.9 % | 11.2 % | 1.9 % |
+
+- **Near-misses are a minority of the failures:** 16-21 % on new tools, about a
+  third on the training tools, 6 % on the hammers and hooks. The main failure
+  on new tools is leaving the path by more than 3.5 cm; on the hammers and
+  hooks it is losing the disk.
+- **They depend on the tool, not on chance.** The 16 of 64 tools with the most
+  near-misses hold 45 % of them (16 of 64 is 25 %), and a tool's near-miss rate
+  agrees between seeds 1-5 and 6-10 (Spearman 0.86). The rate does not follow
+  length or lever arm (|ρ| ≤ 0.10); it is highest for flat or wide heads
+  (prism, plate and fork, 8-9 % of episodes) and lowest for sphere and box
+  heads (3-4 %), which points to the contact geometry.
+
+### Study results (protocol v5)
+
+Six batch jobs on 3 December at commit `9db56fe` (17a-17f), after a pilot that
+built the 1,024-tool bank, recorded its contact starts and ran short training
+runs. Each new arm has seeds 1-3; the 16-tool arms are the existing runs (seeds
+1-10). In the contact-start recording, 28 of the 578 newly recorded tools (4.8 %)
+kept fewer than 25 % valid starts and train from the fixed pose only, and 10 of
+the 256 tools recorded for the natural 256-tool bank (3.9 %).
+
+**Success on the test tools** (mean ± sd over seeds, both path types; all 48 =
+held-out 200-207, unseen families 300-307 and the 32 confirmation tools; out of
+range = the 14 test tools longer, or with a longer lever arm, than any of the 16
+training tools):
+
+| Arm | Seeds | All 48 | Held-out | Unseen families | Conf. held-out | Conf. hammers/hooks | Conf. forks | Out of range | Training 100-115 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| memory_pointnet, 16 tools | 10 | 59.0 ± 3.8 % | 72.3 % | 56.4 % | 57.9 % | 50.4 % | 59.0 % | 30.8 % | 88.1 % |
+| memory_pointnet, 64 tools | 3 | 78.0 ± 7.7 % | 90.9 % | 70.8 % | 75.8 % | 72.8 % | 81.6 % | 62.8 % | 86.0 % |
+| memory_pointnet, 256 tools | 3 | 76.0 ± 4.2 % | 88.0 % | 66.6 % | 71.7 % | 76.8 % | 81.4 % | 58.6 % | 86.0 % |
+| memory_pointnet, 1,024 tools | 3 | 78.7 ± 8.0 % | 89.6 % | 72.8 % | 81.2 % | 64.8 % | 82.8 % | 72.0 % | 85.1 % |
+| memory_pointnet, stretched 256 | 3 | **82.1 ± 3.8 %** | 87.0 % | 76.7 % | 80.3 % | 85.6 % | 82.7 % | **73.3 %** | 81.9 % |
+| pointnet64_xyz, 16 tools | 10 | 41.3 ± 2.5 % | 51.8 % | 42.1 % | 43.1 % | 31.4 % | 36.4 % | 13.7 % | 82.1 % |
+| pointnet64_xyz, 256 tools | 3 | 75.8 ± 5.8 % | 88.3 % | 69.4 % | 77.3 % | 56.1 % | 86.2 % | 56.8 % | 89.1 % |
+| memory, 16 tools | 10 | 41.7 ± 11.4 % | 54.3 % | 39.9 % | 37.6 % | 34.9 % | 45.8 % | 16.0 % | 71.7 % |
+| memory, 256 tools | 3 | 61.0 ± 9.1 % | 76.4 % | 49.4 % | 53.3 % | 69.3 % | 64.1 % | 37.5 % | 64.1 % |
+
+**Planned comparisons** (`SCALING_COMPARISONS`, differences in points, 95 %
+bootstrap interval over seeds):
+
+| Comparison | Tools | Difference |
+| --- | --- | --- |
+| memory_pointnet 1,024 − 16 | all 48 | **+19.7 [+10.9, +26.0]** |
+| memory_pointnet 256 − 16 | all 48 | **+17.0 [+12.4, +21.3]** |
+| memory_pointnet 64 − 16 | all 48 | **+19.0 [+11.4, +25.9]** |
+| memory_pointnet stretched − natural 256 | out of range (14) | **+14.7 [+5.6, +23.8]** |
+| memory_pointnet stretched − natural 256 | all 48 | **+6.1 [+1.0, +11.2]** |
+| pointnet64_xyz 256 − 16 | all 48 | **+34.5 [+28.2, +39.0]** |
+| memory 256 − 16 | all 48 | **+19.3 [+9.3, +30.2]** |
+
+Each size arm's lead over 16 tools also excludes zero on every one of the five
+test sets separately (+10 to +26 points). The ranking check, on all 48 test tools:
+
+| Pair | At 16 tools | At 256 tools | Change |
+| --- | --- | --- | --- |
+| memory_pointnet − pointnet64_xyz | +17.7 | +0.3 | **−17.4 [−24.4, −10.3]** |
+| memory_pointnet − memory | +17.3 | +15.1 | −2.3 [−14.3, +8.8] |
+| pointnet64_xyz − memory | −0.3 | +14.8 | **+15.2 [+2.6, +26.6]** |
+
+- **More training tools help a lot, and the gain is reached by 64 tools.** From
+  16 to 64 tools, success on all test tools rises by 19 points (held-out tools
+  to about 90 %, the forks from 59 to 82 %); 256 and 1,024 tools are no better
+  than 64 within the intervals. By the read-outs fixed in advance, later method
+  comparisons should use a bank of at least 64 tools.
+- **The long-tool failures were missing coverage.** The stretched bank lifts the
+  out-of-range tools by 15 points at the same bank size and is the best arm on
+  all 48 test tools; this is a gap in the training tools, not a limit of the
+  controller or the physics.
+- **The ranking changes.** With 256 tools, being told the shape alone
+  (`pointnet64_xyz`) is as good as `memory_pointnet`, and memory alone falls
+  15 points behind both. With 16 tools, the memory mostly made up for a shape
+  encoder that could not yet generalize. `memory_pointnet` keeps a clear lead
+  only on the confirmation hammers and hooks (76.8 against 56.1 %).
+- **The 16 training tools lose little.** `memory_pointnet` scores 86 % on them
+  with 64 or 256 tools against 88 % when they were the whole bank; memory alone
+  drops from 72 to 64 %.
+- **Three seeds per new arm.** A bootstrap over three seeds understates the
+  spread, so the smallest effects (for example the unseen families at 64 tools,
+  +14.4 [+0.6, +26.8]) are weak; the large ones stand.
+
+### Study results (protocol v6)
+
+Three batch jobs on 3 December at commits `cb017e8` (18a, 18b) and `daa2832`
+(18c), on the three 256-tool arms of v5, seeds 1-3. 18b stopped at the
+`cloud_support` probe: three of the 16 probe tools (200, 203, 305) have their
+head mounted directly on the flange and no support to show. The fix (`daa2832`)
+leaves such a tool out of that probe and compares the probe with the normal
+evaluation on the 13 remaining tools; 18c ran it, the critical points and the
+summary on a 1/7 MIG slice of a B200 (MuJoCo Warp runs there unchanged).
+
+**How much history the memory uses** (change in success from the same
+checkpoints' normal evaluation when the recurrent state is cleared every k
+steps, paired by seed; held-out / unseen-family tools, points):
+
+| Memory kept | memory_pointnet | memory |
+| --- | --- | --- |
+| 1 step (`memory_reset`) | −80.0 / −58.2 | −76.0 / −48.1 |
+| 5 steps (0.1 s) | −36.8 / −34.0 | −55.3 / −39.0 |
+| 10 steps (0.2 s) | −11.4 / −13.3 | −34.1 / −25.2 |
+| 25 steps (0.5 s) | −2.9 / −2.4 | −11.5 / −9.0 |
+| 50 steps (1 s) | −1.0 / −1.1 | −4.2 / −2.7 |
+| 100 steps (2 s) | −0.6 / −0.6 | −1.5 / −0.8 |
+
+- **Told the shape, the memory needs about half a second of history; inferring
+  it, one to two seconds.** Beyond 2 s nothing in the 10 s episode matters.
+- **Both still depend on the memory.** Cleared every step, `memory_pointnet`
+  falls from 88 % to 8 % on the held-out tools (16 tools: from 72 to 15 %).
+
+**Which part of the tool the shape input is read from** (change in success
+under each region probe; held-out / unseen-family tools, points):
+
+| Points shown | memory_pointnet | pointnet64_xyz |
+| --- | --- | --- |
+| whole surface, new draw (`cloud_resample`, control) | −0.7 / +1.2 | +0.1 / +3.1 |
+| head only | −0.5 / +2.3 | −10.6 / +1.5 |
+| tip only (last 2 cm) | −3.4 / +1.9 | −14.3 / +3.9 |
+| all but the tip | −1.7 / +1.0 | −0.9 / +0.2 |
+| support only (13 tools with a support) | **−18.3 / −26.1** | **−37.3 / −40.0** |
+| wrong tool's shape (`cloud_fixed`) | −75.4 / −51.5 | −83.9 / −56.1 |
+
+- **The head is the part that matters.** Shown only the support, the shape-only
+  policy loses about 40 points; shown only the head or the tip, it keeps most of
+  its success (the held-out tools lose 11-14 points). `memory_pointnet` loses
+  about half as much without the head: the interaction makes up part of it.
+- **Critical points are not importance.** PointNet's max-pooled channels (`point_importance.py`,
+  48 test tools, 32 clouds each) are won by support points about twice as often
+  as their share of the points (enrichment 1.86-2.00, against 1.26-1.31 for
+  untrained encoders) and by head points less often (0.71-0.80 against
+  1.05-1.08). Training moved much of the shape code onto the support, but the
+  actions depend on the head: the region probes, not the critical points, say
+  what the policy uses.
+
+**Which tool properties favour memory or the shape** (200 new tools 6000-6199,
+32 paths per type; `analyze_tool_features.py`). Success: `pointnet64_xyz`
+84.5 %, `memory_pointnet` 81.2 %, `memory` 65.3 %.
+
+- **Reaching far to the side is hard for every policy, most for memory.**
+  Success falls with tip offset (Spearman −0.68 for memory, −0.52 and −0.41 for
+  the shape policies), lever arm and the number of parts.
+- **Where memory and the shape split** (regression tree, leaves of at least 20
+  tools): on simple tools (at most 6 parts, lever arm up to 3 cm) memory is as
+  good as the shape (88-92 %); on tools with more than 6 parts the shape leads
+  by 34 points (up to 18.8 cm long, 81 tools) and 17 points (longer, 53 tools).
+  Memory falls to 40 % on multi-part tools whose tip is more than 8.2 cm off the
+  axis.
+- **No tool property separates the two shape policies** (rank correlations near
+  zero, regression R² 0.09); `memory_pointnet` leads only on the heaviest tools
+  (over 215 g, +4 points, 22 tools).
+- **Groups of similar tools** (k-means, 4 clusters): compact tools (7.9 cm long,
+  tip 1 cm off the axis, 71 tools) 87-91 % for all three; large heavy tools
+  (21 cm, lever arm 14 cm, 28 tools) 73-75 % for the shape policies and 49 % for
+  memory; scoops 85 % shape only against 52 % memory. Plates and crosses are
+  the hardest heads for every policy.
+
+**When the memory holds the tool** (ridge regression from the LSTM hidden state
+to each descriptor, cross-validated across the 200 tools, against the same
+regression from the observed state alone; `analyze_hidden_state.py`):
+
+| Time (s) | 0 | 0.2 | 0.6 | 1 | 2 | 9.8 |
+| --- | --- | --- | --- | --- | --- | --- |
+| memory: length R², hidden (observed) | 0.67 (0.66) | 0.86 (0.06) | 0.92 (0.95) | 0.92 (0.97) | 0.87 (0.96) | 0.72 (0.70) |
+| memory: tip offset R², hidden (observed) | 0.27 (0.27) | 0.36 (0.37) | 0.52 (0.50) | 0.55 (0.55) | 0.54 (0.57) | 0.43 (0.38) |
+| memory_pointnet: tip offset R², hidden (observed) | 0.92 (0.27) | 0.69 (0.44) | 0.58 (0.51) | 0.53 (0.50) | 0.48 (0.45) | 0.45 (0.33) |
+
+- **The observed state already gives much of the tool away.** Its length is
+  read from the current observation alone with R² 0.66 at the first step and
+  0.95 after 0.6 s, the lever arm and tip offset with about 0.5; the start
+  posture is chosen per tool, and the arm's state shows it. Memory's hidden
+  state holds no more than that: this probe finds no shape information built up
+  from the interaction beyond what the policy currently observes.
+- **`memory_pointnet` starts with the told shape in its memory** (tip offset R²
+  0.92), but it fades towards the observed-state level within a second.
+- **Tip width is read from neither** (R² below zero).
+- **Open question.** Memory may recognise the tool partly from its start
+  posture, not only from the pushing; clearing its state still drops it to
+  about 1 %, so the history matters to it. Training and evaluating from one
+  start posture for every tool would separate the two.
+
+The v6 jobs used about 5.8 B200 GPU-hours: 18a 3.75 (full GPU), 18b 1.9 (full
+GPU, until the failure), 18c 0.15 (MIG slice). Evaluating one tool per process
+spends most of each run on building the scene, so the GPU sat mostly idle;
+later evaluations run on a MIG slice.
+
+### Study results (protocols v7 and v8)
+
+Batch jobs on 1/7 MIG slices of a B200: v7 (19a, 19b) on 4 December at
+`6a88877`, v8 (20a, 20b) on 5 December at `b45afd0`; the three 256-tool arms of
+v5, seeds 1-3. v7's shared start sat 15.9 cm above the standard posture, v8's
+12.5 cm (set by tool 6082; the training tools start at most 13.1 cm up). v8
+leaves out the three tools that need more (202, 402, 6063), so it evaluates 46
+test tools (16 of them normally start raised) and 199 analysis tools. The v8
+jobs used about 0.36 GPU-hours.
+
+**Does a policy read the tool from its start?** (success over all test tools,
+normal → shared start, change and change beyond the control's, points, 95 %
+bootstrap over seeds)
+
+| Arm | v7 (15.9 cm) | v7 beyond control | v8 (12.5 cm) | v8 beyond control |
+| --- | --- | --- | --- | --- |
+| pointnet64_xyz (control) | 75.8 → 28.1 %, −47.6 | | 77.6 → 52.0 %, −25.7 [−33.2, −13.3] | |
+| memory_pointnet | 76.0 → 46.5 %, −29.5 | +18.1 [+7.8, +28.5] | 77.4 → 56.3 %, −21.1 [−29.9, −13.1] | +4.6 [−7.8, +15.9] |
+| memory | 61.0 → 11.8 %, −49.2 | −1.5 [−12.1, +9.0] | 62.3 → 20.0 %, −42.2 [−46.5, −33.7] | **−16.6 [−28.8, −5.7]** |
+
+- **Most of v7's loss was the unfamiliar height.** Within the training range
+  the control loses half as much (−25.7 against −47.6), and `memory_pointnet`'s
+  advantage over it shrinks to an interval that includes zero.
+- **Within the range, `memory` loses beyond the control.** On the tools that
+  normally start in the standard posture it falls from 65.0 to 14.2 %, 17.4
+  points beyond the control [−32.9, −4.9]; on the tools whose own start is
+  raised, from 57.1 to 31.0 %, 14.9 beyond [−25.1, −1.3].
+- **The fixed read-out is met only in part.** The first condition holds (a loss
+  beyond the control on the standard-start tools, interval excluding zero), the
+  second does not: a tool's loss beyond the control barely depends on how far
+  the shared start sits above its own (Spearman rho −0.23, p = 0.12, 46 tools;
+  `memory_pointnet` +0.09, p = 0.56). `memory` depends on its start, but the
+  data do not show it being misled in proportion to the lift.
+
+**When the memory holds the tool, with every start alike** (`memory`, v8,
+out-of-fold R², hidden state (observed state alone)):
+
+| Time (s) | 0 | 0.6 | 1 | 2 | 4 | 9.8 |
+| --- | --- | --- | --- | --- | --- | --- |
+| length | −0.02 (−0.02) | 0.29 (0.51) | 0.71 (0.72) | 0.76 (0.75) | 0.81 (0.83) | 0.66 (0.61) |
+| lever arm | −0.01 (−0.01) | −0.06 (0.21) | 0.28 (0.33) | 0.32 (0.34) | 0.37 (0.38) | 0.28 (0.24) |
+| tip offset | −0.01 (−0.01) | −0.01 (0.22) | 0.29 (0.32) | 0.33 (0.34) | 0.38 (0.38) | 0.29 (0.24) |
+| mass | −0.02 (−0.02) | −0.37 (0.13) | 0.02 (0.18) | 0.10 (0.16) | 0.14 (0.19) | 0.11 (0.12) |
+
+- **With one start for all, nothing tells the tools apart at first** (length
+  R² −0.02, against 0.66 from the observation alone with each tool's own start
+  in v6). From the pushing, the length becomes readable after about a second
+  (v7: 0.60 at 1 s, 0.70 at 2 s).
+- **The hidden state never holds more than the observed state shows**; at
+  0.6 s it holds less. Tip width is read from neither (R² below zero). The
+  0.2 s fit breaks down for the hidden and the observed state alike (R² −11 to
+  −31) and is left out.
+- **Reading.** The start posture is `memory`'s only early cue to the tool; the
+  shared start removes it, and until about a second of contact the policy has
+  nothing to go on, whereas the shape arms are told the tool from the first
+  step. This R² cannot show a wrong length held alike for every tool under the
+  shared start; it measures only whether the tools are told apart.
+
+### Study results (protocol v9)
+
+Batch jobs 21a-21c on 1/7 MIG slices of a B200 on 5 December at `2856e6d`; the
+three 256-tool arms of v5, seeds 1-3, on the 30 test tools whose own start is the
+standard posture (normal success: `memory_pointnet` 78.2 %, `pointnet64_xyz`
+77.9 %, `memory` 65.0 %). The jobs used about 0.55 GPU-hours.
+
+**Height or any unfamiliar start?** (change from the normal start, points, 95 %
+bootstrap over seeds)
+
+| Arm | raise 3 cm | raise 6 cm | raise 9 cm | back 3 cm | back 6 cm | back 9 cm |
+| --- | --- | --- | --- | --- | --- | --- |
+| pointnet64_xyz (control) | +0.0 [−1.5, +1.0] | −6.6 [−12.7, −1.4] | −26.0 [−38.4, −15.2] | −0.6 [−1.8, +0.3] | −3.8 [−9.7, +1.5] | −12.6 [−21.9, −7.2] |
+| memory_pointnet | −2.0 [−5.5, +2.3] | −6.8 [−13.7, −0.6] | −16.2 [−27.4, −10.4] | −0.4 [−0.7, +0.1] | −4.7 [−10.1, −1.6] | −10.5 [−17.4, +1.9] |
+| memory | −21.6 [−51.6, +1.7] | −21.8 [−27.3, −12.3] | −37.9 [−47.9, −30.0] | −1.7 [−5.0, +1.0] | −10.4 [−17.2, −5.4] | −15.8 [−18.3, −12.8] |
+
+Height-specific change (raise minus move back) beyond the control's:
+
+| Arm | 3 cm | 6 cm | 9 cm | mean |
+| --- | --- | --- | --- | --- |
+| memory_pointnet | −2.3 [−6.1, +2.0] | +0.8 [−11.8, +13.1] | +7.7 [−7.4, +25.5] | +2.1 [−7.0, +11.8] |
+| memory | −20.6 [−52.7, +5.4] | −8.6 [−25.0, +7.8] | −8.6 [−24.7, +9.1] | −12.6 [−29.7, +4.5] |
+
+- **The fixed read-out is not met.** `memory`'s mean height-specific change
+  beyond the control has an interval that includes zero, and it is no larger at
+  9 cm than at 3 cm. By the rule fixed before the runs, v8's loss reads as a
+  general sensitivity to an unfamiliar start.
+- **The point estimates lean towards the height, but three seeds cannot show
+  it.** Beyond the control, `memory`'s raises cost 21.7, 15.2 and 11.8 points, its
+  moves back 1.1, 6.6 and 3.2; only the 6 cm raise has an interval excluding
+  zero. At 3 cm the seeds disagree (interval −52 to +2; with three seeds its ends
+  lie near the worst and the best seed).
+- **Every arm is sensitive to an unfamiliar start.** 3 cm costs the shape arms
+  nothing, 9 cm costs 10-26 points, and at 9 cm the raise costs even the control
+  more than the move back (height-specific −13.4 [−31.2, −2.5]).
+  `memory_pointnet` shows no height effect beyond the control.
+
+**Were the runs still improving at 1,000 iterations?** (training success on
+each bank's training episodes, %, mean over seeds; gain from iterations 700-799
+to 900-999; seeds gaining more than 3 points)
+
+| Arm | 700-799 | 900-999 | Gain | Still rising |
+| --- | --- | --- | --- | --- |
+| memory_pointnet, 256 tools | 83.9 | 86.8 | +2.9 | 1/3 |
+| memory_pointnet, stretched 256 | 81.3 | 85.2 | +3.9 | 1/3 |
+| pointnet64_xyz, 256 tools | 83.4 | 89.2 | +5.8 | 2/3 |
+| memory, 256 tools | 74.2 | 77.7 | +3.4 | 1/3 |
+
+- The curves flatten after about 800 iterations; 5 of the 12 seeds still gain
+  more than 3 points over the last 200. This is success on the training tools
+  and says nothing direct about the test tools.
+
+**Where the episodes fail** (all 48 test tools, shares of all episodes, %, mean
+over seeds of per-seed means over tools; near-miss: failed with a maximum
+cross-track of 2.5-3.0 cm and every checkpoint reached; 2.5-3.5 cm: the other
+failures in that band; short: within 2.5 cm but a checkpoint missed)
+
+| Arm | Success | Near-miss | 2.5-3.5 cm | > 3.5 cm | Short | No stable finish |
+| --- | --- | --- | --- | --- | --- | --- |
+| memory_pointnet, stretched 256 | 82.1 | 6.5 | 4.4 | 2.9 | 2.8 | 1.3 |
+| memory_pointnet, 256 tools | 76.0 | 6.2 | 5.0 | 5.9 | 5.9 | 1.0 |
+| pointnet64_xyz, 256 tools | 75.8 | 3.6 | 3.1 | 3.3 | 12.8 | 1.5 |
+| memory, 256 tools | 61.0 | 5.9 | 6.4 | 6.0 | 19.6 | 1.1 |
+
+- **The best policy fails by small margins.** Of the stretched bank's 17.9 %
+  failed episodes, 10.9 points stay within 3.5 cm of the path (near-misses alone
+  are 36 % of its failures); short and far off the path are 2.8 and 2.9 points.
+  What remains is tracking precision, not the tool.
+- **The other arms stall on unfamiliar tools.** For `pointnet64_xyz` and `memory`,
+  short episodes are about half of the failures, most of them on the confirmation
+  unseen-family tools (`pointnet64_xyz` 33.8 %) and the 14 tools outside the
+  training range (22.5 %; `memory` 37.1 %). On the stretched bank they are 4.6 and
+  4.5 %.
+
+### Study results (protocol v10)
+
+Training jobs 22a-22c on full B200s and evaluation jobs 23a-23c on 1/7 MIG
+slices on 5 December at `7802bf3`, then the analysis (job 24, 6 December):
+`memory_pointnet` on the stretched 256-tool bank, seeds 1-3 per arm, against
+v5's stretched runs (82.1 % on all 48 test tools; between `9db56fe` and `7802bf3`
+the training setup changed only by the two new options). The jobs used about
+9 GPU-hours, almost all of it training. The comparisons average both path types
+per seed over each set's tools, as in v5, with `summarize_path_evals.py`'s
+bootstrap.
+
+**Success on the test tools** (mean ± sd over seeds, both path types; sets as in
+v5's table)
+
+| Arm | All 48 | Held-out | Unseen families | Conf. held-out | Conf. hammers/hooks | Conf. forks | Out of range | Training 100-115 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline (v5, stretched 256) | 82.1 ± 3.8 % | 87.0 % | 76.7 % | 80.3 % | 85.6 % | 82.7 % | 73.3 % | 81.9 % |
+| privileged critic | 86.2 ± 1.0 % | 92.5 % | 86.0 % | 84.6 % | 78.8 % | 90.4 % | 77.4 % | 90.4 % |
+| tolerance curriculum | 87.0 ± 2.8 % | 94.0 % | 84.3 % | 87.1 % | 79.9 % | 89.8 % | 80.2 % | 90.4 % |
+| both | **89.4 ± 1.7 %** | 94.4 % | 89.8 % | 88.1 % | 83.2 % | 92.7 % | 81.6 % | 92.3 % |
+
+**Each arm minus the baseline** (points; planned: 95 % bootstrap over seeds;
+sensitivity: resampling seeds and tools)
+
+| Arm | All 48 (planned) | All 48, seeds and tools | Held-out | Unseen families | Conf. hammers/hooks | Out of range | Training 100-115 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| privileged critic | **+4.1 [+1.1, +8.3]** | [−1.2, +8.9] | +5.5 [+3.0, +8.1] | +9.3 [+4.3, +14.3] | −6.8 [−10.3, −3.4] | +4.1 [−3.1, +11.5] | +8.5 [+4.3, +12.6] |
+| tolerance curriculum | **+4.9 [+0.8, +9.2]** | [−0.1, +10.3] | +7.0 [+4.7, +9.3] | +7.6 [−0.1, +14.6] | −5.7 [−11.5, −0.5] | +6.9 [+1.5, +14.1] | +8.5 [+4.2, +12.8] |
+| both | **+7.3 [+3.8, +11.2]** | [+2.3, +12.2] | +7.4 [+5.7, +9.4] | +13.1 [+8.2, +16.1] | −2.4 [−9.1, +5.8] | +8.3 [+1.4, +15.8] | +10.4 [+7.1, +13.2] |
+
+**Where the episodes fail** (all 48 test tools, shares of all episodes, %;
+categories as in v9)
+
+| Arm | Success | Near-miss | 2.5-3.5 cm | > 3.5 cm | Short | No stable finish | Near-misses of failures |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline (v5) | 82.1 | 6.5 | 4.4 | 2.9 | 2.8 | 1.3 | 36 % |
+| privileged critic | 86.2 | 5.3 | 3.1 | 2.4 | 2.2 | 0.8 | 38 % |
+| tolerance curriculum | 87.0 | 4.8 | 2.8 | 2.2 | 2.1 | 1.1 | 37 % |
+| both | 89.4 | 3.9 | 2.4 | 1.9 | 1.8 | 0.6 | 37 % |
+
+- **All three arms help by the fixed read-out.** Each arm's interval on all 48
+  test tools excludes zero. For the critic and the curriculum alone the lower ends
+  lie near zero (+1.1, +0.8), and with the tools resampled too their intervals
+  include it; only both together stay clear of zero either way (+7.3 points,
+  89.4 %, the best result so far). Three seeds per arm: the sizes are rough.
+  Read the critic and the curriculum alone as likely small gains, not
+  established ones, and the combination as the one result that holds under
+  both intervals; more seeds would be needed to rank the two changes.
+- **The near-miss share fell, but so did every other failure.** Near-misses drop
+  from 6.5 to 5.3, 4.8 and 3.9 % of episodes, which meets the mechanism check.
+  But they remain about 37 % of the failures in every arm: the arms shrink all
+  failure categories in proportion rather than turning near-misses into
+  successes in particular.
+- **The gain is general, not specific to the test tools.** Success on the 16
+  training tools rises as much (+8.5 to +10.4), and training success over the last
+  100 iterations is 90-91 % against 85.2 %. The curriculum's worlds end training
+  near the 2.5 cm rule (mean level 3.85 of 4 over the last 100 iterations).
+- **The confirmation hammers and hooks are the exception.** There the baseline was
+  unusually strong (85.6 %), and the critic and curriculum arms lose 6.8 and 5.7
+  points (intervals exclude zero); both together lose 2.4 (interval includes
+  zero). These 8 tools are the only set where no arm improves.
 
 ### Running on UCloud
 
@@ -928,8 +1674,8 @@ results. `run.sh` takes its settings from environment variables (`NUM_ENVS`,
 default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
 `CONTACT_STARTS`, the share of contact-start episodes, recorded with `run.sh starts`
 or automatically before training;
-`CLIP_ACTIONS` for evaluation; `EVAL_SEED`, default
-1001; `EVAL_COUNT`, paths per type, default 32) and writes a
+`CLIP_ACTIONS` and `PROBE` (a diagnostic probe, protocol v4) for evaluation;
+`EVAL_SEED`, default 1001; `EVAL_COUNT`, paths per type, default 32) and writes a
 log of each stage to `outputs/ucloud_logs`. For an unattended job, write the
 commands, one per line, to a plan file `plan.txt` next to the repository on
 `/work` and select `deploy/ucloud/batch.sh` as the batch script: it runs
@@ -938,7 +1684,9 @@ writes `outputs/ucloud_logs/pipeline_latest.status` (`DONE` or `FAILED <step>`)
 and ends the job, so no GPU idles after a failure. Without a plan, `batch.sh` runs
 the single `STAGE` (and `CHECKPOINT`, space-separated, for `evaluate`) set at its
 top. Batch jobs stop at their time limit; continue an interrupted run with
-`--resume`.
+`--resume`. One evaluation (128 worlds) leaves most of a B200 idle, so a plan line
+can run several evaluate stages at once with `deploy/ucloud/parallel.sh 'COMMAND'
+'COMMAND' ...`, which fails if any of them fails.
 
 ## Working together
 

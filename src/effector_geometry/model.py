@@ -13,7 +13,10 @@ SHAPES = ("sphere", "ellipsoid", "box", "pyramid", "frustum", "polyhedron", "pri
 COMPOSED_SHAPES = SHAPES + ("cross", "diamond", "cylinder", "plate", "scoop")
 TRAIN_SHAPES = COMPOSED_SHAPES
 UNSEEN_SHAPES = ("hammer", "hook")
-ALL_SHAPES = COMPOSED_SHAPES + UNSEEN_SHAPES
+# Protocol v4's confirmation family: added after every design decision so far, and
+# used only for the final confirmation evaluation (never trained on or tuned with).
+CONFIRMATION_SHAPES = ("fork",)
+ALL_SHAPES = COMPOSED_SHAPES + UNSEEN_SHAPES + CONFIRMATION_SHAPES
 
 
 @dataclass(frozen=True)

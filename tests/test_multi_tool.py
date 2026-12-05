@@ -51,6 +51,62 @@ def test_start_posture_keeps_fitting_tools_and_raises_the_others():
     validate_start(panda, tool, posture)
 
 
+def test_shared_start_posture_raises_every_tool_by_the_largest_lift():
+    from effector_geometry.mjlab_scene import required_lift, shared_start_posture
+
+    panda = panda_xml()
+    tools = [mesh_parts(generate(s)) for s in (15, 1, 3)]
+    lifts = [required_lift(panda, t) for t in tools]
+    assert lifts[1] > 0  # tool 1 intersects the floor at the standard posture
+    posture, lift = shared_start_posture(panda, tools)
+    assert lift == pytest.approx(max(lifts))
+    for t in tools:
+        validate_start(panda, t, posture)  # every tool clears floor and disk
+    # The posture with the largest lift is the tool's own raised posture.
+    assert posture == pytest.approx(start_posture(panda, tools[int(np.argmax(lifts))]), abs=1e-3)
+    # Tools that need no lift keep the standard posture.
+    if lifts[0] == 0:
+        assert shared_start_posture(panda, [tools[0]]) == (PUSHING_START_JOINTS, 0.0)
+
+
+def test_offset_posture_moves_the_mount_and_keeps_its_orientation():
+    from effector_geometry.mjlab_scene import _standard_mount, offset_posture, raised_posture
+
+    panda = panda_xml()
+    tool = mesh_parts(generate(15))
+    model, data, addresses, site, position, orientation = _standard_mount(panda, tool)
+    names = list(PUSHING_START_JOINTS)
+    for offset in ((0.0, 0.0, 0.09), (-0.09, 0.0, 0.0)):
+        posture = offset_posture(panda, tool, offset)
+        data.qpos[addresses] = [posture[n] for n in names]
+        mujoco.mj_kinematics(model, data)
+        assert data.site_xpos[site] == pytest.approx(position + np.array(offset), abs=1e-3)
+        assert data.site_xmat[site].reshape(3, 3) == pytest.approx(orientation, abs=1e-2)
+    assert offset_posture(panda, tool, (0.0, 0.0, 0.0)) == PUSHING_START_JOINTS
+    assert raised_posture(panda, tool, 0.05) == offset_posture(panda, tool, (0.0, 0.0, 0.05))
+
+
+def test_offset_eval_tools_are_the_test_tools_that_start_in_the_standard_posture():
+    from effector_geometry.mjlab_scene import offset_posture
+    from effector_geometry.probes import OFFSET_PROBES, start_offset
+    from effector_geometry.protocol import OFFSET_EVAL_TOOLS, POSTURE_EVAL_TOOLS, protocol_tool
+
+    panda = panda_xml()
+    standard = []
+    for seed in POSTURE_EVAL_TOOLS:
+        try:
+            validate_start(panda, mesh_parts(protocol_tool(seed)), PUSHING_START_JOINTS)
+            standard.append(seed)
+        except ValueError:
+            pass
+    assert tuple(standard) == OFFSET_EVAL_TOOLS
+    # The largest offsets reach a valid start (clear of floor and disk) for every one.
+    largest = [p for p in OFFSET_PROBES if p.endswith("9")]
+    for seed in OFFSET_EVAL_TOOLS:
+        for probe in largest:
+            offset_posture(panda, mesh_parts(protocol_tool(seed)), start_offset(probe))
+
+
 def test_multi_tool_task_gives_each_world_its_own_tool():
     pytest.importorskip("mjlab")
     import torch
@@ -157,6 +213,33 @@ def test_ablation_clouds_have_their_layout_in_training_and_evaluation(mode):
         # The geometry MLP sees its points sorted by height, resampled or not.
         for cloud in (trained, fixed):
             assert (cloud[..., 2].diff(dim=1) >= 0).all()
+
+
+def test_probe_clouds_replace_the_observed_cloud_in_place():
+    pytest.importorskip("mjlab")
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+
+    from effector_geometry.probes import probe_clouds
+    from effector_geometry.pushing_task import pushing_cfg, replace_tool_clouds
+
+    # As evaluate_path.py does for a multi-tool checkpoint: one tool, mesh parts.
+    cfg = pushing_cfg(panda_xml(), num_envs=4, task="path", tool=generate(15),
+                      geometry_obs="pointnet64_xyz", mesh_tools=True)
+    order = {name: list(group.terms) for name, group in cfg.observations.items()}
+    clouds = probe_clouds("cloud_pose", mesh_parts(generate(15)), 4, 64, 3)
+    replace_tool_clouds(cfg, clouds)
+    assert {name: list(group.terms) for name, group in cfg.observations.items()} == order
+    env = ManagerBasedRlEnv(cfg, device="cpu")
+    obs, _ = env.reset()
+    size = 64 * 3
+    assert obs["actor"].shape[1] == 44 + size
+    # The probe's clouds are the trailing block, world by world, for actor and critic.
+    assert torch.allclose(obs["actor"][:, -size:], torch.as_tensor(clouds).reshape(4, -1))
+    assert torch.equal(obs["actor"][:, -size:], obs["critic"][:, -size:])
+    env.close()
+    with pytest.raises(ValueError):
+        replace_tool_clouds(cfg, clouds[:2])  # one cloud per world
 
 
 def test_nan_reset_resets_a_diverged_world():

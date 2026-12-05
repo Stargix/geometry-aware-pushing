@@ -47,8 +47,27 @@ def start_posture(panda_xml: Path, tool: Tool) -> dict[str, float]:
         return dict(PUSHING_START_JOINTS)
     except ValueError:
         pass
-    from scipy.optimize import least_squares
+    lift = required_lift(panda_xml, tool)
+    if lift <= 0.0:  # raising would not help: report why the standard posture fails
+        validate_start(panda_xml, tool, PUSHING_START_JOINTS)
+    return raised_posture(panda_xml, tool, lift)  # validated there
 
+
+def shared_start_posture(panda_xml: Path, tools: list[Tool]) -> tuple[dict[str, float], float]:
+    """One start posture for every tool in ``tools`` (the ``start_shared`` probe).
+
+    The mount rises from the standard posture by the largest lift any of the
+    tools needs (``required_lift``), so each clears the floor and the disk reset
+    region with at least ``START_CLEARANCE``; every tool then starts the same way.
+    Returns the posture and the lift in metres.
+    """
+    mount = _standard_mount(panda_xml, tools[0])[4:]
+    lift = max(required_lift(panda_xml, t, mount) for t in tools)
+    return raised_posture(panda_xml, tools[0], lift), lift
+
+
+def _standard_mount(panda_xml: Path, tool: Tool):
+    """Model, data, joint addresses and the mount's pose in the standard posture."""
     model = panda_model(panda_xml, tool)
     data = mujoco.MjData(model)
     names = list(PUSHING_START_JOINTS)
@@ -56,16 +75,57 @@ def start_posture(panda_xml: Path, tool: Tool) -> dict[str, float]:
         model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)]
         for name in names
     ]
-    joint_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name) for name in names]
-    start = np.array([PUSHING_START_JOINTS[name] for name in names])
-    data.qpos[addresses] = start
+    data.qpos[addresses] = [PUSHING_START_JOINTS[name] for name in names]
     mujoco.mj_forward(model, data)
     site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "tool_mount")
     position = data.site_xpos[site].copy()
     orientation = data.site_xmat[site].reshape(3, 3).copy()
+    return model, data, addresses, site, position, orientation
+
+
+def lowest_point(tool: Tool, position: np.ndarray, orientation: np.ndarray) -> float:
+    """Height of the tool's lowest point with the mount at ``position``, ``orientation``."""
     vertices = np.concatenate([world_mesh(p).vertices for p in tool.parts if p.role != "mount"])
-    lowest = (vertices @ orientation.T + position)[:, 2].min()
-    target = position + np.array([0.0, 0.0, max(0.0, START_CLEARANCE - lowest)])
+    return float((vertices @ orientation.T + position)[:, 2].min())
+
+
+def required_lift(panda_xml: Path, tool: Tool, mount=None) -> float:
+    """How far the mount must rise from the standard posture for the tool's lowest
+    point to sit ``START_CLEARANCE`` above the floor (0 if it already does).
+
+    ``mount`` = (position, orientation) of the mount in the standard posture, to
+    reuse across many tools (the arm's kinematics do not depend on the tool).
+    """
+    if mount is None:
+        mount = _standard_mount(panda_xml, tool)[4:]
+    return max(0.0, START_CLEARANCE - lowest_point(tool, *mount))
+
+
+def raised_posture(panda_xml: Path, tool: Tool, lift: float) -> dict[str, float]:
+    """The standard posture with the mount raised by ``lift`` metres, orientation kept
+    (inverse kinematics); the standard posture itself for ``lift`` = 0."""
+    if lift <= 0.0:
+        return dict(PUSHING_START_JOINTS)
+    return offset_posture(panda_xml, tool, (0.0, 0.0, lift))
+
+
+def offset_posture(panda_xml: Path, tool: Tool, offset) -> dict[str, float]:
+    """The standard posture with the mount moved by ``offset`` (x, y, z metres, world
+    frame), orientation kept (inverse kinematics); checked with ``validate_start``.
+
+    Protocol v9's start-offset probes: raised (+z) or moved back towards the robot
+    base (-x; the disk lies ahead, at larger x).
+    """
+    offset = np.asarray(offset, dtype=float)
+    if not offset.any():
+        return dict(PUSHING_START_JOINTS)
+    from scipy.optimize import least_squares
+
+    model, data, addresses, site, position, orientation = _standard_mount(panda_xml, tool)
+    names = list(PUSHING_START_JOINTS)
+    joint_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name) for name in names]
+    start = np.array([PUSHING_START_JOINTS[name] for name in names])
+    target = position + offset
 
     def error(q):
         data.qpos[addresses] = q

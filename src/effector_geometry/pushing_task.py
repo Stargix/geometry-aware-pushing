@@ -28,6 +28,7 @@ from mjlab.utils.lab_api.math import quat_apply
 
 from . import generate  # noqa: F401
 from .contact_starts import choose_contact_starts, choose_tool_starts, load_contact_starts
+from .descriptors import tool_descriptors
 from .geometry import sample_surface
 from .geometry_encoder import (
     AUGMENT_BANK_POINTS,
@@ -43,6 +44,7 @@ from .mjlab_scene import (
     panda_entity,
     panda_variant_entity,
     start_posture,
+    validate_start,
 )
 from .model import Tool
 from .paths import (
@@ -52,12 +54,21 @@ from .paths import (
     arc_lengths,
     lookahead_points,
     path_points,
+    point_at,
     project,
     sample_paths,
 )
 from .protocol import protocol_tool
 
 DISK_HEIGHT = 0.015
+# Protocol step 4. The termination limit of each world's tolerance level: one level
+# tighter after a success, one looser after a failure (per-world, after Rudin et al.,
+# CoRL 2021). Level 0 is the limit reward's 3.5 cm; the top level is the 2.5 cm rule.
+TOLERANCE_LEVELS = (0.035, 0.0325, 0.030, 0.0275, 0.025)
+# Path points ahead of the disk that only the privileged critic sees (2-16 cm).
+CRITIC_LOOKAHEAD = tuple(round(0.02 * k, 2) for k in range(1, 9))
+# Tool descriptors the privileged critic sees (descriptors.tool_descriptors).
+CRITIC_DESCRIPTORS = ("length", "lever_arm", "tip_offset", "tip_width", "mass")
 
 
 def limit_orientation(reference, desired, max_angle):
@@ -165,6 +176,30 @@ def tool_points_local(env, points):
 def tool_geometry(env, points):
     """Observation: each world's tool surface points in the mount frame, flattened."""
     return tool_points_local(env, points).reshape(env.num_envs, -1)
+
+
+def world_tool_geometry(env, clouds):
+    """Observation: one fixed cloud per world, (B, P, C) flattened (evaluation probes)."""
+    table = per_world(env, clouds)
+    if table.ndim != 3 or table.shape[0] != env.num_envs:
+        raise ValueError(f"Expected one cloud per world ({env.num_envs}), got {tuple(table.shape)}")
+    return table.reshape(env.num_envs, -1)
+
+
+def replace_tool_clouds(cfg, clouds):
+    """Observe ``clouds`` (one per world) instead of the tool's own cloud (evaluation probes).
+
+    The term keeps its place in every observation group, so PointNet models still
+    find the cloud in the trailing entries.
+    """
+    clouds = np.asarray(clouds, dtype=np.float32)
+    if clouds.ndim != 3 or clouds.shape[0] != cfg.scene.num_envs:
+        raise ValueError(f"Expected one cloud per world ({cfg.scene.num_envs}), got {clouds.shape}")
+    term = ObservationTermCfg(func=world_tool_geometry, params={"clouds": clouds.tolist()})
+    for group in cfg.observations.values():
+        if "tool_geometry" not in group.terms:
+            raise ValueError("The task has no tool geometry observation to replace")
+        group.terms["tool_geometry"] = term
 
 
 class AugmentedToolCloud:
@@ -367,9 +402,16 @@ class PathCommand(PushingGoalCommand):
             if cfg.scenarios
             else None
         )
-        names = ("cross_track", "max_cross_track", "checkpoints", "path_success", "contact_start")
+        names = ("cross_track", "max_cross_track", "checkpoints", "path_success", "contact_start",
+                 "tolerance_level")  # fmt: skip
         for name in names:
             self.metrics[name] = torch.zeros(self.num_envs, device=self.device)
+        # Tolerance curriculum (training only): each world's level indexes the limits.
+        self.curriculum = cfg.tolerance_levels is not None and self.scenarios is None
+        self.tolerance_limits = torch.tensor(
+            cfg.tolerance_levels or TOLERANCE_LEVELS[:1], device=self.device
+        )
+        self.tolerance_level = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self.starts = None
         if cfg.contact_starts is not None and self.scenarios is None:
             files, digests = cfg.contact_starts, cfg.contact_starts_digest
@@ -382,11 +424,28 @@ class PathCommand(PushingGoalCommand):
                 for key in ("params", "joint_pos", "joint_vel")
             }
             counts = torch.tensor([len(s["params"]) for s in loaded], device=self.device)
+            if int(counts.sum()) == 0:
+                raise ValueError("The contact start files hold no starts")
             self.start_counts = counts
             self.start_offsets = torch.cumsum(counts, 0) - counts
 
+    @property
+    def breach_limit(self):
+        """Each world's current termination limit for the cross-track error (m)."""
+        return self.tolerance_limits[self.tolerance_level]
+
+    def update_tolerance_levels(self, env_ids):
+        """One level tighter for each world whose episode just succeeded, one looser
+        otherwise. Called on reset, before the tracker forgets the episode."""
+        if not self.curriculum:
+            return
+        step = self.tracker.succeeded[env_ids].long() * 2 - 1
+        top = len(self.tolerance_limits) - 1
+        self.tolerance_level[env_ids] = (self.tolerance_level[env_ids] + step).clamp(0, top)
+
     def _resample_command(self, env_ids):
         n = len(env_ids)
+        self.update_tolerance_levels(env_ids)
         self.episode_success[env_ids] = 0.0
         use_start = None
         if self.scenarios is not None:
@@ -472,6 +531,7 @@ class PathCommand(PushingGoalCommand):
             self.tracker.next_checkpoint.float() / self.tracker.num_checkpoints
         )
         self.metrics["path_success"] = self.episode_success.clone()
+        self.metrics["tolerance_level"] = self.tolerance_level.float()
 
     def compute_success(self):
         return self.tracker.succeeded
@@ -487,6 +547,9 @@ class PathCommandCfg(PushingGoalCfg):
     with ``scenarios``)."""
     contact_starts_digest: str | tuple[str, ...] | None = None
     contact_start_probability: float = 0.0
+    tolerance_levels: tuple[float, ...] | None = None
+    """Termination limits of the tolerance curriculum (training only; ignored with
+    ``scenarios``); None keeps one fixed limit."""
 
     def build(self, env):
         return PathCommand(self, env)
@@ -618,6 +681,70 @@ def cross_track_breach(env, limit: float = 0.035):
     return cross_track > limit
 
 
+def cross_track_breach_curriculum(env):
+    """Terminate beyond each world's tolerance-curriculum limit (3.5 down to 2.5 cm)."""
+    command, _, _, cross_track, _ = _path_state(env)
+    return cross_track > command.breach_limit
+
+
+def path_tracking_state(env):
+    """Privileged critic: the state the success rule is decided on.
+
+    Signed cross-track error and the episode's worst one (in units of the 2.5 cm
+    tolerance), progress and best progress as shares of the path, the share of
+    checkpoints passed, the stable-finish time as a share of the hold time, the
+    success latch, and the world's termination limit (tolerance units).
+    """
+    command, planar, progress, cross_track, tangent = _path_state(env)
+    tracker = command.tracker
+    tolerance = tracker.cfg.max_cross_track
+    closest = point_at(command.points, command.lengths, progress[:, None])[:, 0]
+    away = planar - closest
+    side = torch.sign(tangent[:, 0] * away[:, 1] - tangent[:, 1] * away[:, 0])
+    total = command.lengths[:, -1].clamp_min(1e-6)
+    return torch.stack(
+        (
+            side * cross_track / tolerance,
+            tracker.max_cross_track / tolerance,
+            progress / total,
+            tracker.best_progress / total,
+            tracker.next_checkpoint.float() / tracker.num_checkpoints,
+            tracker.stable_time / tracker.cfg.hold_time,
+            tracker.succeeded.float(),
+            command.breach_limit / tolerance,
+        ),
+        dim=-1,
+    )
+
+
+def episode_time_left(env):
+    """Privileged critic: the share of the episode still to run."""
+    elapsed = env.episode_length_buf.float() / env.max_episode_length
+    return (1.0 - elapsed).unsqueeze(-1)
+
+
+def critic_path_lookahead(env, distances: tuple[float, ...] = CRITIC_LOOKAHEAD):
+    """Privileged critic: path points 2-16 cm ahead of the disk's projection."""
+    command, planar, progress, _, _ = _path_state(env)
+    ahead = lookahead_points(planar, command.points, command.lengths, progress, distances)
+    return ahead.reshape(env.num_envs, -1)
+
+
+def tool_descriptor_obs(env, table):
+    """Privileged critic: each world's tool descriptors (``CRITIC_DESCRIPTORS``)."""
+    values = per_world(env, table)
+    if values.ndim == 2:
+        return values[tool_index(env)]
+    return values.unsqueeze(0).expand(env.num_envs, -1)
+
+
+def tool_disk_offset(env, points):
+    """Privileged critic: offset from the closest tool surface point to the disk, and
+    its length."""
+    offset, distance = _tool_to_disk(env, points)
+    return torch.cat((offset, distance[:, None]), dim=-1)
+
+
 TASKS = ("goal", "path")
 PATH_REWARDS = ("base", "limit", "limit3", "limit4")
 # limit4 trains on bends of 0-4.5 cm (evaluation: 3.5-4.5 cm) with more curves, so
@@ -659,8 +786,24 @@ def pushing_cfg(
     mesh_tools: bool = False,
     nan_reset: bool = False,
     point_augmentation: bool = False,
+    shared_posture: dict[str, float] | None = None,
+    privileged_critic: bool = False,
+    tolerance_curriculum: bool = False,
 ):
     """Build a fixed-disk pushing task with one tool, or several tools across worlds.
+
+    Protocol step 4 (training only; the actor's observations are unchanged, so
+    evaluation needs neither): ``privileged_critic`` gives the critic, besides the
+    actor's observations, the tracking state the success rule is decided on
+    (``path_tracking_state``), the share of the episode left, the path 2-16 cm
+    ahead, the tool's descriptors (``CRITIC_DESCRIPTORS``) and the offset from the
+    tool to the disk. ``tolerance_curriculum`` (limit and limit4 rewards) ends each
+    world's episodes beyond its own cross-track limit, from 3.5 cm down to the
+    2.5 cm rule (``TOLERANCE_LEVELS``): one level tighter after a success, one
+    looser after a failure.
+
+    ``shared_posture`` (evaluation probe ``start_shared``) starts every tool from this
+    one arm posture instead of its own (``mjlab_scene.shared_start_posture``).
 
     ``task="goal"`` pushes the disk to a point goal. ``task="path"`` pushes it along
     a reference path from its reset position (issue #10); pass ``scenarios`` (path
@@ -714,6 +857,10 @@ def pushing_cfg(
         raise ValueError(f"Unknown geometry_obs {geometry_obs!r}; expected {GEOMETRY_OBS_MODES}")
     if point_augmentation and geometry_obs is False:
         raise ValueError("point_augmentation needs a geometry observation")
+    if privileged_critic and task != "path":
+        raise ValueError("privileged_critic applies to the path task only")
+    if tolerance_curriculum and (path_reward not in ("limit", "limit4") or scenarios is not None):
+        raise ValueError("tolerance_curriculum needs path training with the limit or limit4 reward")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     if tools is None:
         tools = [tool if tool is not None else protocol_tool(tool_seed)]
@@ -737,7 +884,12 @@ def pushing_cfg(
             contact_starts = tuple(str(f) for f in files)
         else:
             contact_starts = str(files[0])
-    postures = [start_posture(panda_xml, t) for t in tools]
+    if shared_posture is not None:  # evaluation probe: one start posture for every tool
+        for t in tools:
+            validate_start(panda_xml, t, shared_posture)
+        postures = [dict(shared_posture) for _ in tools]
+    else:
+        postures = [start_posture(panda_xml, t) for t in tools]
     start_joints = postures[0]
     # Per-tool tables have a leading tool axis only with several tools, so the
     # single-tool configuration is unchanged.
@@ -812,6 +964,7 @@ def pushing_cfg(
             contact_starts=contact_starts,
             contact_starts_digest=tuple(t.digest for t in tools) if multi else tool.digest,
             contact_start_probability=contact_start_probability if contact_starts else 0.0,
+            tolerance_levels=TOLERANCE_LEVELS if tolerance_curriculum else None,
         )
         observations["path_lookahead"] = ObservationTermCfg(func=path_lookahead)
         rewards = {
@@ -867,7 +1020,9 @@ def pushing_cfg(
             ),
             "success_bonus": RewardTermCfg(func=path_success_bonus, weight=5.0),
         }
-        terminations["cross_track_breach"] = TerminationTermCfg(func=cross_track_breach)
+        terminations["cross_track_breach"] = TerminationTermCfg(
+            func=cross_track_breach_curriculum if tolerance_curriculum else cross_track_breach
+        )
     if path_reward in ("limit3", "limit4"):
         rewards["finish_distance"] = RewardTermCfg(func=path_finish_distance, weight=2.0)
     if path_reward == "limit3":
@@ -896,6 +1051,23 @@ def pushing_cfg(
         events["tool_start_postures"] = EventTermCfg(
             func=set_start_postures, mode="startup", params={"postures": postures}
         )
+    critic = dict(observations)
+    if privileged_critic:
+        # The PointNet models read the cloud from the trailing entries, so it stays last.
+        cloud = critic.pop("tool_geometry", None)
+        descriptors = [[tool_descriptors(t)[k] for k in CRITIC_DESCRIPTORS] for t in tools]
+        critic |= {
+            "path_tracking": ObservationTermCfg(func=path_tracking_state),
+            "time_left": ObservationTermCfg(func=episode_time_left),
+            "path_ahead": ObservationTermCfg(func=critic_path_lookahead),
+            "tool_descriptors": ObservationTermCfg(
+                func=tool_descriptor_obs,
+                params={"table": descriptors if multi else descriptors[0]},
+            ),
+            "tool_to_disk": ObservationTermCfg(func=tool_disk_offset, params={"points": points}),
+        }
+        if cloud is not None:
+            critic["tool_geometry"] = cloud
     return ManagerBasedRlEnvCfg(
         scene=SceneCfg(
             num_envs=num_envs,
@@ -912,7 +1084,7 @@ def pushing_cfg(
         ),
         observations={
             "actor": ObservationGroupCfg(terms=observations),
-            "critic": ObservationGroupCfg(terms=observations),
+            "critic": ObservationGroupCfg(terms=critic),
         },
         actions={
             "pose": LimitedOrientationIKCfg(
