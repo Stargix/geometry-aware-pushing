@@ -780,6 +780,40 @@ the evaluation.
   large differences (v5's seed spread was 2-4 points); a difference inside the
   interval is not a result.
 
+**Protocol v11: pushing other objects** (6 December, after v10's results, fixed
+before any v11 run). Every policy was trained on one disk (3 cm radius, 3 cm tall,
+100 g) and observes only its centre: the distance from the mount and to the goal,
+and its velocity. It never sees the object's shape, size or mass, so a different
+object can be noticed only through how it moves. v11 trains nothing new: existing
+checkpoints push other objects (`evaluate_path.py --probe object_<name>`,
+`PROTOCOL_VERSION = 11`).
+
+- *Objects* (`probes.OBJECTS`; one property changed each, all 3 cm tall and resting
+  flat, so the success rule's height and upright checks mean the same):
+  - size: disks of 2 and 4 cm radius;
+  - physics: 50 g and 300 g; friction 0.4 and 1.5, applied to the object's
+    contacts with the floor and the tool. Training's contacts take the larger of
+    the two surfaces' values: 1.0 with the floor, 0.7 with the tool;
+  - shape: a square box, a 2:1 rectangular box and a hexagonal prism, each with
+    the disk's footprint area (28.3 cm²). Unlike a disk, they turn when pushed
+    off-centre.
+- *Arms.* The three 256-tool policies of v5 (`memory_pointnet`, `pointnet64_xyz`,
+  `memory`) and v10's best (critic + curriculum, stretched bank), seeds 1-3, final
+  checkpoints, on all 48 test tools with the protocol paths. The normal
+  evaluations are the existing ones. A tool whose start would touch a larger object
+  (the start check grows with the object's footprint) is not evaluated under that
+  probe: 304, 306, 404 and 600 for the 4 cm disk, 304 and 600 for the rectangle,
+  600 for the hexagon.
+- *Read-outs fixed now* (`scripts/analyze_object_probe.py`). Per arm and object, the
+  change in success from the same checkpoints' normal evaluation on the tools
+  evaluated under it, paired by seed, with a 95 % bootstrap interval. An object
+  change hurts an arm if the interval lies below zero. Memory question:
+  `memory_pointnet`'s change minus `pointnet64_xyz`'s (same bank, no memory),
+  resampling each policy's seeds. The memory helps with an unannounced object if
+  that difference is positive with the interval excluding zero. The shape group is
+  the primary test; size and physics are reported alongside. v10's arm against v5's
+  `memory_pointnet` is descriptive only (another bank and training).
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

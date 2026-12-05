@@ -53,7 +53,8 @@ CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 # cloud_head, cloud_support, cloud_tip, cloud_no_tip for PointNet policies;
 # memory_reset and memory_window<k> for recurrent ones; start_shared and
 # start_shared_in_range, with START_POSTURE, and the start offsets start_raise<k> and
-# start_back<k>, for any policy); empty evaluates normally.
+# start_back<k>, for any policy; the object probes object_<name> of protocol v11, which
+# push another object than the training disk, for any policy); empty evaluates normally.
 # Result folders get _probe-<name>.
 PROBE="${PROBE:-}"
 # Recurrent policies: save the hidden state of this many episodes per path type

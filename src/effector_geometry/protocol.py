@@ -44,12 +44,17 @@ Version 10 (5 December) trains ``memory_pointnet`` on the stretched 256-tool ban
 with a privileged critic, a per-world tolerance curriculum, and both
 (``pushing_task.pushing_cfg``), aimed at the near-misses v9 found to dominate its
 failures. The tools, paths, success rule and evaluation are unchanged.
+
+Version 11 (6 December) trains nothing new: existing checkpoints push other objects
+than the training disk (``OBJECT_*``; size, mass, friction or shape changed), which
+the policies never observe, to test how far pushing transfers and whether the
+memory helps with an unannounced object.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 10
+PROTOCOL_VERSION = 11
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -476,6 +481,37 @@ OFFSET_EVAL_TOOLS = (
     200, 201, 203, 206, 207, 300, 302, 303, 304, 305, 306, 307, 404, 406, 407, 410, 413,
     414, 415, 501, 502, 503, 504, 505, 506, 507, 600, 603, 604, 606,
 )
+
+
+# Protocol v11 (6 December, after v10's results, fixed before any v11 run): push other
+# objects. Every policy observes only the object's centre (distance from the mount and to
+# the goal, velocity), so a different object can be noticed only through how it moves.
+# Nine object probes (probes.OBJECTS; one property changed each, all 3 cm tall and
+# resting flat), in three groups: size (disk radius 2 and 4 cm), physics (50 g, 300 g,
+# friction 0.4 and 1.5 against floor and tool) and shape (square, 2:1 rectangle and
+# hexagonal prism of the disk's footprint area). Arms: the three 256-tool policies of
+# v5/v6 and v10's best (critic + curriculum on the stretched bank), seeds 1-3, final
+# checkpoints, on all 48 test tools with the protocol paths; the normal evaluations
+# are the existing ones (v5, v10). Tools whose start would touch a larger object are
+# not evaluated under that probe (scripts/analyze_object_probe.py compares on the
+# tools evaluated under it).
+OBJECT_PROBE_NAMES = (
+    "object_disk_small", "object_disk_large", "object_light", "object_heavy",
+    "object_slippery", "object_grippy", "object_square", "object_rectangle", "object_hexagon",
+)  # fmt: skip
+# Arm label: run-name setting without date, hash and seed.
+OBJECT_ARMS = {
+    "memory_pointnet": "path_limit_cs0.5_geo_lstm_pointnet64_xyz_ent0.002_tools256",
+    "pointnet64_xyz": "path_limit_cs0.5_geo_pointnet64_xyz_ent0.002_tools256",
+    "memory": "path_limit_cs0.5_lstm_ent0.002_tools256",
+    "memory_pointnet, stretched, critic+curriculum": (
+        "stretch_path_limit_cs0.5_pc_tc_geo_lstm_pointnet64_xyz_ent0.002_tools256"
+    ),
+}
+OBJECT_SEEDS = SCALING_SEEDS
+OBJECT_EVAL_TOOLS = SCALING_TEST_TOOLS
+# The memory question: memory_pointnet's change minus the shape-only control's.
+OBJECT_MEMORY_PAIR = ("memory_pointnet", "pointnet64_xyz")
 
 
 def scaling_starts_per_tool(tools: int) -> int:

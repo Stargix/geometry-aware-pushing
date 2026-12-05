@@ -1,6 +1,6 @@
 """Panda and disk entities for mjlab, using the existing generated tool."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -232,28 +232,86 @@ def panda_spec(panda_xml: Path, tool: Tool) -> mujoco.MjSpec:
     return mujoco.MjSpec.from_string(ET.tostring(root, encoding="unicode"))
 
 
-def disk_spec() -> mujoco.MjSpec:
-    """Build a free disk with the dimensions and physics of the Panda scene."""
+@dataclass(frozen=True)
+class PushedObject:
+    """The pushed object: the training disk, or another object for the object probes.
+
+    Every object is 3 cm tall and rests on a flat face, so the success rule's height
+    and upright checks mean the same for all. ``shape``: "cylinder" (``size`` =
+    radius), "box" (half-lengths along x and y) or "hexagon" (a hexagonal prism,
+    circumradius, a vertex on the x axis). The object starts unrotated.
+
+    ``friction`` None keeps the disk's 0.6, which MuJoCo combines with the other
+    surface by taking the larger value (floor 1.0, tool 0.7): the floor and the tool
+    decide. A value gives the object contact priority, so that friction applies to
+    every contact of the object, with the floor and with the tool.
+    """
+
+    shape: str = "cylinder"
+    size: tuple[float, ...] = (0.03,)
+    mass: float = 0.1
+    friction: float | None = None
+
+    def extent(self) -> tuple[float, float]:
+        """Half-extents of the unrotated footprint along x and y (metres)."""
+        if self.shape == "cylinder":
+            return self.size[0], self.size[0]
+        if self.shape == "box":
+            return self.size[0], self.size[1]
+        if self.shape == "hexagon":
+            return self.size[0], self.size[0] * np.sqrt(3) / 2
+        raise ValueError(f"Unknown object shape: {self.shape!r}")
+
+
+DISK = PushedObject()
+OBJECT_HALF_HEIGHT = 0.015  # every object; pushing_task.DISK_HEIGHT
+
+
+def disk_spec(obj: PushedObject | None = None) -> mujoco.MjSpec:
+    """Build the free pushed object (by default the disk of the Panda scene).
+
+    The entity keeps the name "disk" whatever the object, so every task term applies.
+    """
+    obj = obj or DISK
     spec = mujoco.MjSpec()
     disk = spec.worldbody.add_body(name="disk")
     disk.add_freejoint(name="disk_free")
-    disk.add_geom(
-        name="disk_geom",
-        type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-        size=(0.03, 0.015, 0),
-        mass=0.1,
-        friction=(0.6, 0.005, 0.0001),
-        rgba=(0.95, 0.38, 0.08, 1),
-    )
+    h = OBJECT_HALF_HEIGHT
+    common = dict(name="disk_geom", mass=obj.mass, rgba=(0.95, 0.38, 0.08, 1))
+    if obj.shape == "cylinder":
+        geom = disk.add_geom(
+            type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=(obj.size[0], h, 0), **common
+        )
+    elif obj.shape == "box":
+        geom = disk.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=(*obj.size[:2], h), **common)
+    elif obj.shape == "hexagon":
+        angles = np.arange(6) * np.pi / 3
+        ring = np.stack([obj.size[0] * np.cos(angles), obj.size[0] * np.sin(angles)], axis=1)
+        vertices = [(x, y, z) for z in (-h, h) for x, y in ring]
+        spec.add_mesh(name="disk_mesh", uservert=np.ravel(vertices).tolist())
+        geom = disk.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname="disk_mesh", **common)
+    else:
+        raise ValueError(f"Unknown object shape: {obj.shape!r}")
+    geom.friction = (0.6 if obj.friction is None else obj.friction, 0.005, 0.0001)
+    if obj.friction is not None:
+        geom.priority = 1
     return spec
 
 
-def validate_start(panda_xml: Path, tool: Tool, joint_positions: dict[str, float]) -> None:
+def validate_start(
+    panda_xml: Path,
+    tool: Tool,
+    joint_positions: dict[str, float],
+    obj: PushedObject | None = None,
+) -> None:
     """Reject tools intersecting the floor or the disk's entire reset region.
 
     The box encloses every possible disk position, so the test can conservatively
     reject some feasible tools. It does not check reachability during an episode.
+    With ``obj`` (the object probes), the region grows by however far the object's
+    footprint reaches beyond the disk's along x and y.
     """
+    grow_x, grow_y = (max(0.0, e - DISK.size[0]) for e in (obj or DISK).extent())
     root = ET.fromstring(panda_scene_xml(panda_xml, tool))
     world = root.find("worldbody")
     assert world is not None
@@ -261,7 +319,12 @@ def validate_start(panda_xml: Path, tool: Tool, joint_positions: dict[str, float
     assert disk is not None
     world.remove(disk)
     ET.SubElement(
-        world, "geom", name="disk_reset_region", type="box", pos=".52 0 .0152", size=".05 .07 .0152"
+        world,
+        "geom",
+        name="disk_reset_region",
+        type="box",
+        pos=".52 0 .0152",
+        size=f"{0.05 + grow_x:g} {0.07 + grow_y:g} .0152",
     )
     model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
     data = mujoco.MjData(model)

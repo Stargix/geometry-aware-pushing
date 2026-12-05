@@ -30,6 +30,11 @@ Protocol v9 adds start-offset probes (``OFFSET_PROBES``): a tool whose own start
 the standard posture starts raised by 3, 6 or 9 cm, or moved back by as much at the
 same height, to separate reading the length from the start height from a general
 sensitivity to an unfamiliar start.
+
+Protocol v11 adds object probes (``OBJECT_PROBES``): the policy pushes another
+object than the training disk (other size, mass, friction or shape). Unlike the
+other probes these change the physical task, not an input: the policy's
+observations have the same layout, but nothing in them says the object changed.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ from .geometry_encoder import (
     SURFACE_SEED_OFFSET,
     tool_point_cloud_features,
 )
+from .mjlab_scene import DISK, PushedObject
 from .model import Tool
 
 PROBE_SEED = 4004
@@ -122,6 +128,53 @@ PROBES |= {
     "at its own (standard) start height; tools whose own start is raised are not evaluated"
     for k in START_OFFSETS_CM
 }
+
+
+# Protocol v11: push another object than the training disk (3 cm radius, 3 cm tall,
+# 100 g). The policy observes only the object's centre (distance from the mount and to
+# the goal, velocity), never its shape, size or mass, so it can notice a different
+# object only through how it moves. One property changes per probe; the shapes keep
+# the disk's footprint area (28.3 cm²) and height, so shape is the only change.
+_AREA = np.pi * DISK.size[0] ** 2
+OBJECTS = {
+    "object_disk_small": PushedObject(size=(0.02,)),
+    "object_disk_large": PushedObject(size=(0.04,)),
+    "object_light": PushedObject(mass=0.05),
+    "object_heavy": PushedObject(mass=0.3),
+    "object_slippery": PushedObject(friction=0.4),
+    "object_grippy": PushedObject(friction=1.5),
+    "object_square": PushedObject("box", (np.sqrt(_AREA) / 2,) * 2),
+    "object_rectangle": PushedObject("box", (np.sqrt(2 * _AREA) / 2, np.sqrt(_AREA / 2) / 2)),
+    "object_hexagon": PushedObject("hexagon", (np.sqrt(2 * _AREA / (3 * np.sqrt(3))),)),
+}
+OBJECT_PROBES = tuple(OBJECTS)
+OBJECT_GROUPS = {
+    "size": ("object_disk_small", "object_disk_large"),
+    "physics": ("object_light", "object_heavy", "object_slippery", "object_grippy"),
+    "shape": ("object_square", "object_rectangle", "object_hexagon"),
+}
+PROBES |= {
+    "object_disk_small": "push a disk of 2 cm radius (training: 3 cm)",
+    "object_disk_large": "push a disk of 4 cm radius (training: 3 cm); tools whose start "
+    "would touch it are not evaluated",
+    "object_light": "push a 50 g disk (training: 100 g)",
+    "object_heavy": "push a 300 g disk (training: 100 g)",
+    "object_slippery": "the disk's friction is 0.4 against the floor and the tool (training: "
+    "1.0 and 0.7)",
+    "object_grippy": "the disk's friction is 1.5 against the floor and the tool (training: "
+    "1.0 and 0.7)",
+    "object_square": "push a square box of the disk's footprint area and height (5.3 cm side)",
+    "object_rectangle": "push a 2:1 rectangular box of the disk's footprint area and height "
+    "(7.5 x 3.8 cm, long side along x at the start); tools whose start would touch it are "
+    "not evaluated",
+    "object_hexagon": "push a hexagonal prism of the disk's footprint area and height "
+    "(3.3 cm circumradius)",
+}
+
+
+def probe_object(probe: str | None) -> PushedObject | None:
+    """The pushed object of an object probe, else None (the training disk)."""
+    return OBJECTS.get(probe)
 
 
 def start_offset(probe: str | None) -> tuple[float, float, float] | None:
