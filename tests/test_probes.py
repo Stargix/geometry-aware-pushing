@@ -11,16 +11,19 @@ from effector_geometry.probes import (
     MEMORY_WINDOW_PROBES,
     MEMORY_WINDOWS,
     NOISE_STD,
+    OFFSET_PROBES,
     POSE_ROTATION_DEG,
     POSE_TRANSLATION_M,
     POSTURE_PROBES,
     PROBES,
     REGION_PROBES,
+    START_OFFSETS_CM,
     TIP_REGION_DEPTH,
     memory_reset_interval,
     probe_clouds,
     region_is_empty,
     region_mask,
+    start_offset,
     surface_regions,
 )
 
@@ -33,9 +36,20 @@ def clouds(probe, channels=6, worlds=8, count=64, tool=TOOL):
 
 
 def test_every_probe_is_described_and_of_exactly_one_kind():
-    kinds = (set(CLOUD_PROBES), set(MEMORY_PROBES), set(POSTURE_PROBES))
+    kinds = (set(CLOUD_PROBES), set(MEMORY_PROBES), set(POSTURE_PROBES), set(OFFSET_PROBES))
     assert set(PROBES) == set.union(*kinds)
     assert sum(len(k) for k in kinds) == len(PROBES)
+
+
+def test_start_offsets_raise_or_move_back_by_their_centimetres():
+    assert start_offset("start_raise3") == pytest.approx((0.0, 0.0, 0.03))
+    assert start_offset("start_raise9") == pytest.approx((0.0, 0.0, 0.09))
+    assert start_offset("start_back6") == pytest.approx((-0.06, 0.0, 0.0))
+    assert start_offset("start_shared") is None and start_offset(None) is None
+    # Each raise has a move back of the same length.
+    for k in START_OFFSETS_CM:
+        up, back = start_offset(f"start_raise{k}"), start_offset(f"start_back{k}")
+        assert np.linalg.norm(up) == pytest.approx(np.linalg.norm(back)) == pytest.approx(k / 100)
 
 
 @pytest.mark.parametrize("probe", CLOUD_PROBES)

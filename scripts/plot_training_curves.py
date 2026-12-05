@@ -29,6 +29,17 @@ def policy_of(run: str) -> str:
     return "geometry" if "_geo_" in run else "blind"
 
 
+def arm_of(run: str) -> str:
+    """Policy and training bank of a run, e.g. "memory_pointnet, stretched 256" (--by-bank)."""
+    policy = policy_of(run)
+    if policy == "geometry" and "_pointnet64_xyz_" in run:
+        policy = "pointnet64_xyz"
+    m = re.search(r"_tools(\d+)_", run)
+    if m is None:
+        return policy
+    return f"{policy}, {'stretched ' + m[1] if 'stretch' in run else m[1] + ' tools'}"
+
+
 def read_logs(paths, metric, pattern=None):
     """{run name: {iteration: value}} from RSL-RL console logs."""
     value = re.compile(re.escape(metric) + r": (-?[0-9.]+)")
@@ -60,6 +71,9 @@ def main():
     parser.add_argument("--runs", help="Only runs whose name matches this regular expression")
     parser.add_argument("--smooth", type=int, default=20, help="Moving average, iterations")
     parser.add_argument("--plot", type=Path, help="PNG of the curves")
+    parser.add_argument("--by-bank", action="store_true",
+                        help="group runs by policy and training bank (e.g. 'memory_pointnet, "
+                        "256 tools'), not by policy alone")  # fmt: skip
     args = parser.parse_args()
     if args.plot is not None and args.plot.exists():
         parser.error(f"Refusing to overwrite: {args.plot}")
@@ -68,19 +82,21 @@ def main():
     if not curves:
         parser.error("No training curves found in these logs")
     by_policy = {}
+    label = arm_of if args.by_bank else policy_of
     for run, curve in curves.items():
-        by_policy.setdefault(policy_of(run), []).append(curve)
+        by_policy.setdefault(label(run), []).append(curve)
     last = max(max(c) for c in curves.values()) + 1
+    width = max(16, max(len(p) for p in by_policy) + 2)
 
     print(f"{args.metric}, mean over seeds; windows of 100 iterations")
-    print(f"{'policy':<16s}{'seeds':>6s}{'400-499':>9s}{'700-799':>9s}"
+    print(f"{'policy':<{width}s}{'seeds':>6s}{'400-499':>9s}{'700-799':>9s}"
           f"{'last 100':>10s}{'gain, last 200':>16s}{'still rising':>14s}")
     for policy, members in by_policy.items():
         early = [window(c, 400, 500) for c in members]
         mid = [window(c, last - 300, last - 200) for c in members]
         end = [window(c, last - 100, last) for c in members]
         rising = sum(e - m > RISING for e, m in zip(end, mid))
-        print(f"{policy:<16s}{len(members):6d}{np.mean(early):9.3f}{np.mean(mid):9.3f}"
+        print(f"{policy:<{width}s}{len(members):6d}{np.mean(early):9.3f}{np.mean(mid):9.3f}"
               f"{np.mean(end):10.3f}{np.mean(end) - np.mean(mid):+16.3f}"
               f"{f'{rising}/{len(members)}':>14s}")
 
@@ -99,7 +115,7 @@ def main():
             mean, std = np.nanmean(table, axis=0), np.nanstd(table, axis=0)
             mean, std = (np.convolve(x, kernel, mode="valid") for x in (mean, std))
             x = np.arange(len(mean)) + args.smooth - 1
-            colour = colours.get(policy, "k")
+            colour = colours.get(policy, f"C{list(by_policy).index(policy) % 10}")
             ax.plot(x, mean * 100, color=colour, label=f"{policy} ({len(members)} seeds)")
             ax.fill_between(x, (mean - std) * 100, (mean + std) * 100, color=colour, alpha=0.2)
         ax.set_xlabel("PPO iteration")

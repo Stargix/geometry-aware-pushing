@@ -719,6 +719,33 @@ tool whose own lift is within the training range needs; tools that need more are
 listed as `excluded` and not evaluated. Arms, tools, paths, the hidden-state run
 and the read-outs are those of v7.
 
+**Protocol v9: start offsets, and where the best policies still fail** (5
+December, after v8's results, fixed before any v9 run). No training.
+
+- *Height or any unfamiliar start?* Under v8's in-range shared start, `memory`
+  lost 16.6 points beyond the control, but about as much on tools whose own start
+  is raised as on the others. Each of the 30 test tools whose own start is the
+  standard posture (`OFFSET_EVAL_TOOLS`) now starts with the mount raised by 3, 6
+  or 9 cm (`start_raise<k>`), or moved back towards the robot base by as much at
+  the same height (`start_back<k>`; `mjlab_scene.offset_posture`, orientation
+  kept). Both moves are equally far from the usual start, but only the height went
+  with the tool in training. Every raised start stays below the highest training
+  start (13.1 cm). Same three 256-tool arms and seeds and protocol paths, paired
+  by seed with v5's normal evaluation (`scripts/analyze_offset_probe.py`).
+- *Read-outs fixed now.* The height-specific change is the raise's change minus
+  the move back's of the same length. A recurrent arm reads the tool from its
+  start height if its height-specific change beyond the control's
+  (`pointnet64_xyz`), averaged over the offsets, is negative with a 95 %
+  bootstrap interval over seeds excluding zero, and larger at 9 cm than at 3 cm.
+  If the raise costs no more than the move back, v8's loss was a general
+  sensitivity to an unfamiliar start.
+- *Descriptive, from existing runs.* Whether the v5 runs were still improving at
+  1,000 iterations (`plot_training_curves.py --by-bank`), and why the best
+  policies' episodes fail, per arm and tool set (`scripts/failure_breakdown.py`,
+  the v4 categories). Failures dominated by near-misses point to tracking
+  precision, which a better-informed critic and a path curriculum target; failures
+  far off the path or short of a checkpoint point to the tool.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

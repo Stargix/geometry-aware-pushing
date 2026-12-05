@@ -25,6 +25,11 @@ Protocol v6 adds two families (``protocol.ANALYSIS_PROBES``):
 Protocol v7 adds ``start_shared``: every tool starts from one shared arm posture
 instead of its own (a tool too long for the standard posture normally starts with
 the mount raised just enough, which shows the policy its length).
+
+Protocol v9 adds start-offset probes (``OFFSET_PROBES``): a tool whose own start is
+the standard posture starts raised by 3, 6 or 9 cm, or moved back by as much at the
+same height, to separate reading the length from the start height from a general
+sensitivity to an unfamiliar start.
 """
 
 from __future__ import annotations
@@ -98,6 +103,36 @@ PROBES |= {
     "start_shared_in_range": "every tool starts from one shared arm posture, raised no higher "
     "than any training tool starts; tools needing a higher start are not evaluated",
 }
+# Protocol v9: each tool whose own start is the standard posture starts with the mount
+# raised by k cm (start_raise<k>: what a policy reading the start takes for a longer
+# tool) or moved k cm back towards the robot base at the same height (start_back<k>:
+# as far from the usual start, but in a direction that never went with the tool in
+# training). Orientation is kept; evaluate_path.py builds the posture
+# (mjlab_scene.offset_posture), and a tool whose own start is raised is not evaluated.
+START_OFFSETS_CM = (3, 6, 9)
+OFFSET_DIRECTIONS = {"raise": (0.0, 0.0, 1.0), "back": (-1.0, 0.0, 0.0)}
+OFFSET_PROBES = tuple(f"start_{d}{k}" for d in OFFSET_DIRECTIONS for k in START_OFFSETS_CM)
+PROBES |= {
+    f"start_raise{k}": f"the tool starts with the mount raised {k} cm above its own (standard) "
+    "start posture; tools whose own start is raised are not evaluated"
+    for k in START_OFFSETS_CM
+}
+PROBES |= {
+    f"start_back{k}": f"the tool starts with the mount moved {k} cm back towards the robot base, "
+    "at its own (standard) start height; tools whose own start is raised are not evaluated"
+    for k in START_OFFSETS_CM
+}
+
+
+def start_offset(probe: str | None) -> tuple[float, float, float] | None:
+    """The mount offset (x, y, z metres, world frame) of a start-offset probe, else None."""
+    if probe not in OFFSET_PROBES:
+        return None
+    for direction, unit in OFFSET_DIRECTIONS.items():
+        if probe.startswith(f"start_{direction}"):
+            k = int(probe.removeprefix(f"start_{direction}")) / 100.0
+            return tuple(float(u * k) for u in unit)
+    raise AssertionError(probe)
 
 
 def memory_reset_interval(probe: str | None) -> int | None:

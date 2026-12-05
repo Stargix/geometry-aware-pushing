@@ -35,12 +35,16 @@ shared arm posture, to test whether the policies recognise the tool from its sta
 
 Version 8 (4 December) repeats that probe with the shared start kept within the
 starts seen in training (``POSTURE_IN_RANGE_PROBE``).
+
+Version 9 (5 December) moves each tool's own start by fixed offsets (``OFFSET_*``):
+raised, or moved back at the same height, to separate reading the tool from the
+start height from a general sensitivity to an unfamiliar start.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 
-PROTOCOL_VERSION = 8
+PROTOCOL_VERSION = 9
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -446,6 +450,27 @@ POSTURE_HIDDEN_TOOLS = ANALYSIS_TOOLS
 # --within-training): only the probe tools whose own lift is within that range set
 # it, and the others are not evaluated. Same arms, tools, paths and analyses as v7.
 POSTURE_IN_RANGE_PROBE = "start_shared_in_range"
+
+# Protocol v9 (5 December, after v8's results, fixed before any v9 run): under the
+# in-range shared start, memory lost 16.6 points beyond the control [-28.8, -5.7], but
+# about as much on tools whose own start is raised as on the others (rank correlation
+# with the extra lift -0.23, p = 0.12), so v8 cannot tell reading the length from the
+# start height apart from a general sensitivity to any unfamiliar start. Each tool
+# whose own start is the standard posture now starts with the mount raised by 3, 6 or
+# 9 cm (start_raise<k>), or moved back by as much at the same height (start_back<k>),
+# orientation kept. The two directions are as far from the usual start, but only the
+# height went with the tool in training (a longer tool starts higher). Every raised
+# start stays below the highest training start (13.1 cm). Same three 256-tool arms
+# and seeds, protocol paths, paired by seed with v5's normal evaluation; the control
+# is pointnet64_xyz (scripts/analyze_offset_probe.py).
+OFFSET_PROBES = tuple(f"start_{d}{k}" for d in ("raise", "back") for k in (3, 6, 9))
+OFFSET_ARMS = ANALYSIS_ARMS
+# The test tools whose own start is the standard posture (validate_start passes; 30 of
+# POSTURE_EVAL_TOOLS, as in v8's shared-start JSON; checked by tests/test_multi_tool.py).
+OFFSET_EVAL_TOOLS = (
+    200, 201, 203, 206, 207, 300, 302, 303, 304, 305, 306, 307, 404, 406, 407, 410, 413,
+    414, 415, 501, 502, 503, 504, 505, 506, 507, 600, 603, 604, 606,
+)
 
 
 def scaling_starts_per_tool(tools: int) -> int:

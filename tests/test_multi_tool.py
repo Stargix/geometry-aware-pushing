@@ -69,6 +69,44 @@ def test_shared_start_posture_raises_every_tool_by_the_largest_lift():
         assert shared_start_posture(panda, [tools[0]]) == (PUSHING_START_JOINTS, 0.0)
 
 
+def test_offset_posture_moves_the_mount_and_keeps_its_orientation():
+    from effector_geometry.mjlab_scene import _standard_mount, offset_posture, raised_posture
+
+    panda = panda_xml()
+    tool = mesh_parts(generate(15))
+    model, data, addresses, site, position, orientation = _standard_mount(panda, tool)
+    names = list(PUSHING_START_JOINTS)
+    for offset in ((0.0, 0.0, 0.09), (-0.09, 0.0, 0.0)):
+        posture = offset_posture(panda, tool, offset)
+        data.qpos[addresses] = [posture[n] for n in names]
+        mujoco.mj_kinematics(model, data)
+        assert data.site_xpos[site] == pytest.approx(position + np.array(offset), abs=1e-3)
+        assert data.site_xmat[site].reshape(3, 3) == pytest.approx(orientation, abs=1e-2)
+    assert offset_posture(panda, tool, (0.0, 0.0, 0.0)) == PUSHING_START_JOINTS
+    assert raised_posture(panda, tool, 0.05) == offset_posture(panda, tool, (0.0, 0.0, 0.05))
+
+
+def test_offset_eval_tools_are_the_test_tools_that_start_in_the_standard_posture():
+    from effector_geometry.mjlab_scene import offset_posture
+    from effector_geometry.probes import OFFSET_PROBES, start_offset
+    from effector_geometry.protocol import OFFSET_EVAL_TOOLS, POSTURE_EVAL_TOOLS, protocol_tool
+
+    panda = panda_xml()
+    standard = []
+    for seed in POSTURE_EVAL_TOOLS:
+        try:
+            validate_start(panda, mesh_parts(protocol_tool(seed)), PUSHING_START_JOINTS)
+            standard.append(seed)
+        except ValueError:
+            pass
+    assert tuple(standard) == OFFSET_EVAL_TOOLS
+    # The largest offsets reach a valid start (clear of floor and disk) for every one.
+    largest = [p for p in OFFSET_PROBES if p.endswith("9")]
+    for seed in OFFSET_EVAL_TOOLS:
+        for probe in largest:
+            offset_posture(panda, mesh_parts(protocol_tool(seed)), start_offset(probe))
+
+
 def test_multi_tool_task_gives_each_world_its_own_tool():
     pytest.importorskip("mjlab")
     import torch

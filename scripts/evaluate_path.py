@@ -5,7 +5,9 @@ once per training seed with the same scenario file, then compare the JSON
 results. Without --checkpoint, random actions are evaluated as a reference.
 --probe evaluates under a diagnostic probe (effector_geometry/probes.py): the
 observed point cloud is altered, or a recurrent policy's memory is cleared every
-step (or every k steps); compare with the same checkpoint's normal evaluation.
+step (or every k steps), or the arm starts from another posture (a shared one, or
+the tool's own moved by a start offset); compare with the same checkpoint's normal
+evaluation.
 --save-hidden N also saves a recurrent policy's hidden state and observed state
 for the first N episodes of each path type every HIDDEN_EVERY steps
 (<family>_hidden.npz), for scripts/analyze_hidden_state.py.
@@ -45,6 +47,7 @@ from effector_geometry.probes import (
     memory_reset_interval,
     probe_clouds,
     region_is_empty,
+    start_offset,
 )
 from effector_geometry.protocol import protocol_tool
 from effector_geometry.pushing_task import pushing_cfg, replace_tool_clouds
@@ -284,6 +287,20 @@ def main():
         # Needs a higher start than start_shared_in_range allows: no evaluation.
         print(f"Tool {shown.seed} cannot start from {args.start_posture}: not evaluated")
         return
+    offset = start_offset(args.probe)
+    if offset is not None:
+        from effector_geometry.mjlab_scene import offset_posture, validate_start
+        from effector_geometry.panda import PUSHING_START_JOINTS
+
+        sim_tool = mesh_parts(shown) if args.mesh_parts else shown
+        try:
+            validate_start(args.panda_xml, sim_tool, PUSHING_START_JOINTS)
+        except ValueError:
+            # Its own start is raised: the offset probes start only from the standard one.
+            print(f"Tool {shown.seed} does not start in the standard posture: not evaluated "
+                  f"under {args.probe}")  # fmt: skip
+            return
+        args.shared_posture = offset_posture(args.panda_xml, sim_tool, offset)
     scenarios = load_scenarios(args.scenarios)
     args.out.mkdir(parents=True)
     report = {
@@ -299,6 +316,7 @@ def main():
         "probe": args.probe,
         "save_hidden": args.save_hidden,
         "start_posture": str(args.start_posture) if args.start_posture else None,
+        "start_offset_m": list(offset) if offset is not None else None,
         "families": {},
     }
     for family in FAMILIES:

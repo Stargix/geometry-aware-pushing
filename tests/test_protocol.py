@@ -171,9 +171,15 @@ def test_confirmation_and_diagnostics_use_the_follow_up_arms():
             assert policy in ("lstm", *RECURRENT_POINTNET_POLICIES)
     # memory_pointnet gets every protocol v4 probe: the shape, the memory and each cloud
     # error (v6 added the memory windows and the tool regions).
-    from effector_geometry.probes import MEMORY_WINDOW_PROBES, POSTURE_PROBES, REGION_PROBES
+    from effector_geometry.probes import (
+        MEMORY_WINDOW_PROBES,
+        OFFSET_PROBES,
+        POSTURE_PROBES,
+        REGION_PROBES,
+    )
 
-    v4 = set(PROBES) - set(MEMORY_WINDOW_PROBES) - set(REGION_PROBES) - set(POSTURE_PROBES)
+    later = (*MEMORY_WINDOW_PROBES, *REGION_PROBES, *POSTURE_PROBES, *OFFSET_PROBES)
+    v4 = set(PROBES) - set(later)
     assert set(DIAGNOSTIC_RUNS["memory_pointnet"]) == v4
 
 
@@ -324,3 +330,24 @@ def test_in_range_posture_probe_is_a_posture_probe():
 
     assert POSTURE_IN_RANGE_PROBE in POSTURE_PROBES and POSTURE_IN_RANGE_PROBE in PROBES
     assert POSTURE_IN_RANGE_PROBE != POSTURE_PROBE
+
+
+def test_offset_probes_stay_within_the_training_starts_on_standard_start_test_tools():
+    import numpy as np
+
+    from effector_geometry import probes
+    from effector_geometry.protocol import (
+        ANALYSIS_ARMS,
+        OFFSET_ARMS,
+        OFFSET_EVAL_TOOLS,
+        OFFSET_PROBES,
+        POSTURE_EVAL_TOOLS,
+    )
+
+    assert OFFSET_PROBES == probes.OFFSET_PROBES and set(OFFSET_PROBES) <= set(probes.PROBES)
+    assert OFFSET_ARMS == ANALYSIS_ARMS
+    assert len(OFFSET_EVAL_TOOLS) == len(set(OFFSET_EVAL_TOOLS)) == 30
+    assert set(OFFSET_EVAL_TOOLS) <= set(POSTURE_EVAL_TOOLS)
+    # These tools start at the standard height, so every raised start stays below the
+    # highest training start (13.1 cm, protocol v8).
+    assert max(np.linalg.norm(probes.start_offset(p)) for p in OFFSET_PROBES) <= 0.12

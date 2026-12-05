@@ -106,13 +106,26 @@ def raised_posture(panda_xml: Path, tool: Tool, lift: float) -> dict[str, float]
     (inverse kinematics); the standard posture itself for ``lift`` = 0."""
     if lift <= 0.0:
         return dict(PUSHING_START_JOINTS)
+    return offset_posture(panda_xml, tool, (0.0, 0.0, lift))
+
+
+def offset_posture(panda_xml: Path, tool: Tool, offset) -> dict[str, float]:
+    """The standard posture with the mount moved by ``offset`` (x, y, z metres, world
+    frame), orientation kept (inverse kinematics); checked with ``validate_start``.
+
+    Protocol v9's start-offset probes: raised (+z) or moved back towards the robot
+    base (-x; the disk lies ahead, at larger x).
+    """
+    offset = np.asarray(offset, dtype=float)
+    if not offset.any():
+        return dict(PUSHING_START_JOINTS)
     from scipy.optimize import least_squares
 
     model, data, addresses, site, position, orientation = _standard_mount(panda_xml, tool)
     names = list(PUSHING_START_JOINTS)
     joint_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name) for name in names]
     start = np.array([PUSHING_START_JOINTS[name] for name in names])
-    target = position + np.array([0.0, 0.0, lift])
+    target = position + offset
 
     def error(q):
         data.qpos[addresses] = q
