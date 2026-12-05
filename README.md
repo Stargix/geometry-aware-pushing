@@ -1463,6 +1463,80 @@ out-of-fold R², hidden state (observed state alone)):
   step. This R² cannot show a wrong length held alike for every tool under the
   shared start; it measures only whether the tools are told apart.
 
+### Study results (protocol v9)
+
+Batch jobs 21a-21c on 1/7 MIG slices of a B200 on 5 December at `2856e6d`; the
+three 256-tool arms of v5, seeds 1-3, on the 30 test tools whose own start is the
+standard posture (normal success: `memory_pointnet` 78.2 %, `pointnet64_xyz`
+77.9 %, `memory` 65.0 %). The jobs used about 0.55 GPU-hours.
+
+**Height or any unfamiliar start?** (change from the normal start, points, 95 %
+bootstrap over seeds)
+
+| Arm | raise 3 cm | raise 6 cm | raise 9 cm | back 3 cm | back 6 cm | back 9 cm |
+| --- | --- | --- | --- | --- | --- | --- |
+| pointnet64_xyz (control) | +0.0 [−1.5, +1.0] | −6.6 [−12.7, −1.4] | −26.0 [−38.4, −15.2] | −0.6 [−1.8, +0.3] | −3.8 [−9.7, +1.5] | −12.6 [−21.9, −7.2] |
+| memory_pointnet | −2.0 [−5.5, +2.3] | −6.8 [−13.7, −0.6] | −16.2 [−27.4, −10.4] | −0.4 [−0.7, +0.1] | −4.7 [−10.1, −1.6] | −10.5 [−17.4, +1.9] |
+| memory | −21.6 [−51.6, +1.7] | −21.8 [−27.3, −12.3] | −37.9 [−47.9, −30.0] | −1.7 [−5.0, +1.0] | −10.4 [−17.2, −5.4] | −15.8 [−18.3, −12.8] |
+
+Height-specific change (raise minus move back) beyond the control's:
+
+| Arm | 3 cm | 6 cm | 9 cm | mean |
+| --- | --- | --- | --- | --- |
+| memory_pointnet | −2.3 [−6.1, +2.0] | +0.8 [−11.8, +13.1] | +7.7 [−7.4, +25.5] | +2.1 [−7.0, +11.8] |
+| memory | −20.6 [−52.7, +5.4] | −8.6 [−25.0, +7.8] | −8.6 [−24.7, +9.1] | −12.6 [−29.7, +4.5] |
+
+- **The fixed read-out is not met.** `memory`'s mean height-specific change
+  beyond the control has an interval that includes zero, and it is no larger at
+  9 cm than at 3 cm. By the rule fixed before the runs, v8's loss reads as a
+  general sensitivity to an unfamiliar start.
+- **The point estimates lean towards the height, but three seeds cannot show
+  it.** Beyond the control, `memory`'s raises cost 21.7, 15.2 and 11.8 points, its
+  moves back 1.1, 6.6 and 3.2; only the 6 cm raise has an interval excluding
+  zero. At 3 cm the seeds disagree (interval −52 to +2; with three seeds its ends
+  lie near the worst and the best seed).
+- **Every arm is sensitive to an unfamiliar start.** 3 cm costs the shape arms
+  nothing, 9 cm costs 10-26 points, and at 9 cm the raise costs even the control
+  more than the move back (height-specific −13.4 [−31.2, −2.5]).
+  `memory_pointnet` shows no height effect beyond the control.
+
+**Were the runs still improving at 1,000 iterations?** (training success on
+each bank's training episodes, %, mean over seeds; gain from iterations 700-799
+to 900-999; seeds gaining more than 3 points)
+
+| Arm | 700-799 | 900-999 | Gain | Still rising |
+| --- | --- | --- | --- | --- |
+| memory_pointnet, 256 tools | 83.9 | 86.8 | +2.9 | 1/3 |
+| memory_pointnet, stretched 256 | 81.3 | 85.2 | +3.9 | 1/3 |
+| pointnet64_xyz, 256 tools | 83.4 | 89.2 | +5.8 | 2/3 |
+| memory, 256 tools | 74.2 | 77.7 | +3.4 | 1/3 |
+
+- The curves flatten after about 800 iterations; 5 of the 12 seeds still gain
+  more than 3 points over the last 200. This is success on the training tools
+  and says nothing direct about the test tools.
+
+**Where the episodes fail** (all 48 test tools, shares of all episodes, %, mean
+over seeds of per-seed means over tools; near-miss: failed with a maximum
+cross-track of 2.5-3.0 cm and every checkpoint reached; 2.5-3.5 cm: the other
+failures in that band; short: within 2.5 cm but a checkpoint missed)
+
+| Arm | Success | Near-miss | 2.5-3.5 cm | > 3.5 cm | Short | No stable finish |
+| --- | --- | --- | --- | --- | --- | --- |
+| memory_pointnet, stretched 256 | 82.1 | 6.5 | 4.4 | 2.9 | 2.8 | 1.3 |
+| memory_pointnet, 256 tools | 76.0 | 6.2 | 5.0 | 5.9 | 5.9 | 1.0 |
+| pointnet64_xyz, 256 tools | 75.8 | 3.6 | 3.1 | 3.3 | 12.8 | 1.5 |
+| memory, 256 tools | 61.0 | 5.9 | 6.4 | 6.0 | 19.6 | 1.1 |
+
+- **The best policy fails by small margins.** Of the stretched bank's 17.9 %
+  failed episodes, 10.9 points stay within 3.5 cm of the path (near-misses alone
+  are 36 % of its failures); short and far off the path are 2.8 and 2.9 points.
+  What remains is tracking precision, not the tool.
+- **The other arms stall on unfamiliar tools.** For `pointnet64_xyz` and `memory`,
+  short episodes are about half of the failures, most of them on the confirmation
+  unseen-family tools (`pointnet64_xyz` 33.8 %) and the 14 tools outside the
+  training range (22.5 %; `memory` 37.1 %). On the stretched bank they are 4.6 and
+  4.5 %.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
