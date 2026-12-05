@@ -1378,6 +1378,64 @@ GPU, until the failure), 18c 0.15 (MIG slice). Evaluating one tool per process
 spends most of each run on building the scene, so the GPU sat mostly idle;
 later evaluations run on a MIG slice.
 
+### Study results (protocols v7 and v8)
+
+Batch jobs on 1/7 MIG slices of a B200: v7 (19a, 19b) on 4 December at
+`6a88877`, v8 (20a, 20b) on 5 December at `b45afd0`; the three 256-tool arms of
+v5, seeds 1-3. v7's shared start sat 15.9 cm above the standard posture, v8's
+12.5 cm (set by tool 6082; the training tools start at most 13.1 cm up). v8
+leaves out the three tools that need more (202, 402, 6063), so it evaluates 46
+test tools (16 of them normally start raised) and 199 analysis tools. The v8
+jobs used about 0.36 GPU-hours.
+
+**Does a policy read the tool from its start?** (success over all test tools,
+normal → shared start, change and change beyond the control's, points, 95 %
+bootstrap over seeds)
+
+| Arm | v7 (15.9 cm) | v7 beyond control | v8 (12.5 cm) | v8 beyond control |
+| --- | --- | --- | --- | --- |
+| pointnet64_xyz (control) | 75.8 → 28.1 %, −47.6 | | 77.6 → 52.0 %, −25.7 [−33.2, −13.3] | |
+| memory_pointnet | 76.0 → 46.5 %, −29.5 | +18.1 [+7.8, +28.5] | 77.4 → 56.3 %, −21.1 [−29.9, −13.1] | +4.6 [−7.8, +15.9] |
+| memory | 61.0 → 11.8 %, −49.2 | −1.5 [−12.1, +9.0] | 62.3 → 20.0 %, −42.2 [−46.5, −33.7] | **−16.6 [−28.8, −5.7]** |
+
+- **Most of v7's loss was the unfamiliar height.** Within the training range
+  the control loses half as much (−25.7 against −47.6), and `memory_pointnet`'s
+  advantage over it shrinks to an interval that includes zero.
+- **Within the range, `memory` loses beyond the control.** On the tools that
+  normally start in the standard posture it falls from 65.0 to 14.2 %, 17.4
+  points beyond the control [−32.9, −4.9]; on the tools whose own start is
+  raised, from 57.1 to 31.0 %, 14.9 beyond [−25.1, −1.3].
+- **The fixed read-out is met only in part.** The first condition holds (a loss
+  beyond the control on the standard-start tools, interval excluding zero), the
+  second does not: a tool's loss beyond the control barely depends on how far
+  the shared start sits above its own (Spearman rho −0.23, p = 0.12, 46 tools;
+  `memory_pointnet` +0.09, p = 0.56). `memory` depends on its start, but the
+  data do not show it being misled in proportion to the lift.
+
+**When the memory holds the tool, with every start alike** (`memory`, v8,
+out-of-fold R², hidden state (observed state alone)):
+
+| Time (s) | 0 | 0.6 | 1 | 2 | 4 | 9.8 |
+| --- | --- | --- | --- | --- | --- | --- |
+| length | −0.02 (−0.02) | 0.29 (0.51) | 0.71 (0.72) | 0.76 (0.75) | 0.81 (0.83) | 0.66 (0.61) |
+| lever arm | −0.01 (−0.01) | −0.06 (0.21) | 0.28 (0.33) | 0.32 (0.34) | 0.37 (0.38) | 0.28 (0.24) |
+| tip offset | −0.01 (−0.01) | −0.01 (0.22) | 0.29 (0.32) | 0.33 (0.34) | 0.38 (0.38) | 0.29 (0.24) |
+| mass | −0.02 (−0.02) | −0.37 (0.13) | 0.02 (0.18) | 0.10 (0.16) | 0.14 (0.19) | 0.11 (0.12) |
+
+- **With one start for all, nothing tells the tools apart at first** (length
+  R² −0.02, against 0.66 from the observation alone with each tool's own start
+  in v6). From the pushing, the length becomes readable after about a second
+  (v7: 0.60 at 1 s, 0.70 at 2 s).
+- **The hidden state never holds more than the observed state shows**; at
+  0.6 s it holds less. Tip width is read from neither (R² below zero). The
+  0.2 s fit breaks down for the hidden and the observed state alike (R² −11 to
+  −31) and is left out.
+- **Reading.** The start posture is `memory`'s only early cue to the tool; the
+  shared start removes it, and until about a second of contact the policy has
+  nothing to go on, whereas the shape arms are told the tool from the first
+  step. This R² cannot show a wrong length held alike for every tool under the
+  shared start; it measures only whether the tools are told apart.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
