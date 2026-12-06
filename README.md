@@ -1667,6 +1667,65 @@ categories as in v9)
   points (intervals exclude zero); both together lose 2.4 (interval includes
   zero). These 8 tools are the only set where no arm improves.
 
+### Study results (protocol v11)
+
+Evaluation jobs 25a-25d on 1/7 MIG slices on 5-6 December at `791f290`: the
+nine object probes on the 48 test tools for v5's three 256-tool arms and v10's
+best arm, seeds 1-3, scenario seed 2002, 128 episodes per path. Each probe is
+compared with the same checkpoints' normal evaluation on the same tools. The
+analysis ran in job 25d (`outputs/analysis_v11/objects.txt`). The four jobs used
+about 2 GPU-hours. The policies were trained only with the 3 cm, 100 g disk and
+are not told which object they push, so this measures zero-shot transfer.
+
+**Change in success from the normal evaluation** (points, both path types,
+paired by seed, 95 % bootstrap; tools that would start touching a larger object
+are left out of both evaluations; in brackets: success under the probe)
+
+| Probe | Tools | memory_pointnet | pointnet64_xyz | memory | v10 both |
+| --- | --- | --- | --- | --- | --- |
+| normal success | 48 | 76.0 % | 75.8 % | 61.0 % | 89.4 % |
+| disk 2 cm | 48 | **−21.0** (55.0) | **−20.5** (55.3) | **−20.8** (40.1) | **−26.1** (63.3) |
+| disk 4 cm | 44 | −0.1 (77.0) | +1.4 (78.0) | +2.3 (65.5) | +1.7 (90.8) |
+| 50 g | 48 | −3.7 | −3.1 | −3.1 | −4.2 |
+| 300 g | 48 | +4.3 | +2.0 | +3.3 | +4.0 |
+| friction 0.4 | 48 | **−12.2** | **−12.2** | **−12.9** | **−10.7** |
+| friction 1.5 | 48 | −3.8 | −1.5 | −5.8 | −6.5 |
+| square | 48 | −4.4 | −2.1 | −3.5 | −3.9 |
+| rectangle 2:1 | 46 | −8.4 | −3.9 | −8.7 | −5.4 |
+| hexagon | 47 | −1.4 | −0.6 | −2.3 | −1.7 |
+| *group size* | | −10.5 | −9.6 | −9.3 | −12.2 |
+| *group physics* | | −3.8 | −3.7 | −4.6 | −4.4 |
+| *group shape* | | −4.8 | −2.2 | −4.8 | −3.7 |
+
+Every interval excludes zero except the 4 cm disk for `memory_pointnet` and
+`pointnet64_xyz`.
+
+**Memory question** (`memory_pointnet`'s change minus `pointnet64_xyz`'s;
+bootstrap over each policy's seeds): shape group (primary) **−2.6 [−3.2, −1.9]**,
+size −1.0 [−4.7, +2.7], physics −0.1 [−1.0, +0.7]. Per probe the intervals exclude
+zero for the rectangle (−4.5), square (−2.3), hexagon (−0.9), friction 1.5 (−2.3)
+and 300 g (+2.3).
+
+- **The policies transfer to some objects and not to others.** A larger disk costs
+  nothing, and the hexagon, the 50 g disk and the square cost 1-4 points. A
+  smaller disk costs 21-26 points and a slippery one 11-13, in every arm. A likely
+  reading, not tested here: the policy sees only the centre, so with a 2 cm disk
+  the rim is 1 cm further from the tool than it learnt, and a slippery disk keeps
+  sliding after a push. The heavier disk helps every arm (+2 to +4).
+- **The memory does not help with an unannounced object; by the fixed read-out the
+  answer is no.** On shapes, `memory_pointnet` loses 2.6 points more than the
+  shape-only control, mostly on the rectangle (8.4 against 3.9). Memory alone
+  (`memory`) loses as much as `memory_pointnet` (4.8). So the history the policies
+  use to adapt to a tool does not carry over to an object that turns when pushed;
+  if anything, the memory arms are more fitted to the disk.
+- **v10's best arm stays the best under every probe** (63-93 %), but loses about as
+  much as v5's `memory_pointnet`: descriptively −1.7 [−3.8, +0.5] points more on
+  size, −0.5 [−1.1, +0.2] on physics, and +1.1 [+0.7, +1.5] less on shape. Its gains
+  come from better pushing, not from more robustness to the object.
+- **Three seeds per arm.** A bootstrap over three values gives narrow intervals
+  that understate the uncertainty, so read differences of 1-2 points with care.
+  The large effects (2 cm disk, friction 0.4, rectangle) are clear in every arm.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
