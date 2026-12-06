@@ -814,6 +814,46 @@ checkpoints push other objects (`evaluate_path.py --probe object_<name>`,
   the primary test; size and physics are reported alongside. v10's arm against v5's
   `memory_pointnet` is descriptive only (another bank and training).
 
+**Protocol v12: tools unlike the training ones** (6 December, after v11's results,
+fixed before any v12 run). Every training and test tool so far is one support with
+one head; the hammers, hooks and forks changed only the head. v12 trains nothing new:
+existing checkpoints push with 48 new tools (`NOVEL_*`, `PROTOCOL_VERSION = 12`),
+which `check_training_tools` refuses for training.
+
+![The 48 new tools of protocol v12](docs/figures/story/0_new_tools_gallery.png)
+
+- *Tools*, in four groups:
+  - control (7000-7007): the training generator, new seeds;
+  - new heads (4 each): ring, rake, notch and star, on the generator's supports;
+  - new structure (4 each): two arms with a head each, a side arm beside the main
+    support, and a closed loop (`novel_tools.generate_structure`);
+  - everyday tools (12): simplified spatula, wrench, cane, brush, ladle, squeegee,
+    paint roller, hoe, racket, key, tongs and mug (`novel_tools.EVERYDAY`).
+- *Choice without a policy* (`scripts/novel_tool_bank.py`). The first seeds of each
+  family that have a start posture and move the disk at least 8 cm in at least one
+  direction of a scripted push (native MuJoCo). All 48 first candidates passed, so
+  none was left out.
+- *Arms.* v10's best (critic + curriculum), the stretched-bank policy it improved on,
+  and v5's `pointnet64_xyz` and `memory` (256 tools): seeds 1-3, final checkpoints,
+  the protocol paths.
+- *Read-outs fixed now* (`scripts/analyze_novel_tools.py`). A group is harder than the
+  control for an arm if the 95 % bootstrap interval of group minus control, resampling
+  the training seeds and the tools of each group, lies below zero. v10's gain holds on
+  unlike tools if v10's best minus the stretched-bank policy, on the 40 tools without
+  the control, has an interval over seeds above zero; it is called robust only if the
+  interval over seeds and tools is above zero too. Everything else is descriptive,
+  including the success per family (4 tools each).
+- *How different they are* (`scripts/tool_novelty.py`, descriptive). The first idea was
+  to count only tools further from the training tools than nearly all earlier test
+  tools. It was dropped before any run: the distance between surfaces in the mount
+  frame mostly measures where a bent support ends, not the shape. The distance used
+  instead compares the distances between pairs of surface points, so it does not depend
+  on how the shape is held. It is coarse (it hardly sees a star's spikes), so no tool is
+  chosen or left out by it. Median distance to the nearest of the 384 tools in the
+  two 256-tool training banks: 0.15 cm for the earlier 48 test tools, 0.13 control, 0.17
+  new heads, 0.31 new structure, 0.18 everyday tools. 15 of the 40 new tools are further
+  away than 90 % of the earlier test tools.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and
@@ -1780,6 +1820,12 @@ top. Batch jobs stop at their time limit; continue an interrupted run with
 `--resume`. One evaluation (128 worlds) leaves most of a B200 idle, so a plan line
 can run several evaluate stages at once with `deploy/ucloud/parallel.sh 'COMMAND'
 'COMMAND' ...`, which fails if any of them fails.
+
+**Story figures and videos.** `scripts/plot_story.py` draws the overview figures in
+`docs/figures/story` from this README's published numbers. `deploy/ucloud/story_videos.sh`
+renders rollout videos (MP4 and GIF) of the main steps and limits. Their tools, path and
+training seed were fixed before any video was seen, and each panel states the episode's
+outcome and, where evaluated, the checkpoint's measured success on that tool.
 
 ## Working together
 
