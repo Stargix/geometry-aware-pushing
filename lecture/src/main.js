@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import geo from '../data/geometry.json';
 import novel from '../data/novel.json';
 import R from '../data/novel_results.json'; // analyze_novel_tools.py --out
 import T200 from '../data/tools200.json';
+import solids from '../data/meshes.json';
 import D from './data.js';
+import GUIDE from './guide.js';
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const sections = [...document.querySelectorAll('section.sec')];
@@ -12,6 +15,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const NS = 'http://www.w3.org/2000/svg';
 const C = { mp: '#3fd0e0', px: '#3987e5', me: '#eb6834', blind: '#7f8fa3', geo: '#eda100', rma: '#1fbf85', grey: '#7f8fa3', ink: '#e6edf3', muted: '#8d9cb0', line: '#243241' };
+const NAME = { mp: 'shape + memory', px: 'shape alone', me: 'memory alone', final: 'final robot', blind: 'knows nothing', list: 'fixed shape list' };
 const fmt = (v, d = 1) => (v > 0 ? '' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d);
 
 /* ---------- rail + current section ---------- */
@@ -50,18 +54,25 @@ function stepTab(d) {
 }
 
 /* ---------- keyboard ---------- */
+let goal = 0, goalTime = -1e9; // fast repeated presses count from the slide already headed for
 function go(d) {
-  const i = sections.indexOf(current);
-  sections[Math.max(0, Math.min(sections.length - 1, i + d))].scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+  const now = performance.now(), from = now - goalTime < 700 ? goal : sections.indexOf(current);
+  goal = Math.max(0, Math.min(sections.length - 1, from + d)); goalTime = now;
+  sections[goal].scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
 }
+let tabbed = false; // focus was moved with Tab: then Space and Enter belong to the focused control, not to the slides
+addEventListener('pointerdown', () => (tabbed = false), true);
 addEventListener('keydown', e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,video,[contenteditable]')) return;
-  const k = e.key, map = { ArrowDown: () => go(1), PageDown: () => go(1), ArrowUp: () => go(-1), PageUp: () => go(-1),
-    ArrowRight: () => stepTab(1), ArrowLeft: () => stepTab(-1), ' ': () => go(e.shiftKey ? -1 : 1) };
+  const k = e.key, at = e.target;
+  if (k === 'Tab') tabbed = true;
+  if (e.metaKey || e.ctrlKey || e.altKey || at.closest('textarea,select,video,[contenteditable]')) return;
+  if (at.matches('input[type=range]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(k)) return; // these move the slider
+  if (k === ' ' && tabbed && at.closest('button,input,a,[role=button]')) return;
+  const map = { ArrowDown: () => go(1), PageDown: () => go(1), ArrowUp: () => go(-1), PageUp: () => go(-1),
+    ArrowRight: () => stepTab(1), ArrowLeft: () => stepTab(-1), ' ': () => go(e.shiftKey ? -1 : 1), s: () => setSolid(!solid), S: () => setSolid(!solid) };
   if (map[k]) { e.preventDefault(); map[k](); }
   else if (/^[1-9]$/.test(k)) selectTab(current, +k - 1);
 });
-
 /* ---------- small helpers ---------- */
 function svg(w, h, label) {
   const s = document.createElementNS(NS, 'svg');
@@ -141,26 +152,49 @@ function pointsObj(THREE, positions, colors, size) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return new THREE.Points(g, new THREE.PointsMaterial({ size, map: dot, alphaTest: 0.4, vertexColors: true, transparent: true }));
 }
-/** Tool cloud in scene units: tool axis (+z in the mount frame) points down, centred, about 4.4 units tall. */
+/** A tool's dots in scene units: tool axis (+z in the mount frame) points down, centred, about 4.4 units tall. place: cm, mount frame. */
 function toolUnits(seed) {
   const c = geo.clouds[seed], p = c.xyz;
   const mean = [0, 1, 2].map(k => p.reduce((s, q) => s + q[k], 0) / p.length);
   const ext = Math.max(...[0, 1, 2].map(k => Math.max(...p.map(q => q[k])) - Math.min(...p.map(q => q[k]))));
-  const s = 4.4 / ext;
-  return { c, pts: p.map(q => [(q[0] - mean[0]) * s, -(q[2] - mean[2]) * s, (q[1] - mean[1]) * s]), origin: [-mean[0] * s, mean[2] * s, -mean[1] * s] };
+  const s = 4.4 / ext, place = q => [(q[0] - mean[0]) * s, -(q[2] - mean[2]) * s, (q[1] - mean[1]) * s];
+  return { c, place, pts: p.map(place), origin: place([0, 0, 0]) };
+}
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+/** The same tool as a solid (data/make_meshes.py). paint((head, tip) => colour) colours its regions. */
+function solidObj(seed, place, colour) {
+  const m = solids.meshes[seed], v = new Int16Array(bytes(m.v).buffer), f = new Uint16Array(bytes(m.f).buffer), r = bytes(m.r);
+  const pos = new Float32Array(f.length * 3);
+  f.forEach((k, j) => pos.set(place([v[3 * k] / 100, v[3 * k + 1] / 100, v[3 * k + 2] / 100]), 3 * j));
+  let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g = toCreasedNormals(g, 0.6);
+  const c = new THREE.BufferAttribute(new Float32Array(f.length * 3), 3); g.setAttribute('color', c);
+  const o = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  o.paint = fn => { for (let j = 0; j < f.length; j++) c.setXYZ(j, ...col(fn(r[(j / 3) | 0] & 1, r[(j / 3) | 0] & 2)).toArray()); c.needsUpdate = true; };
+  o.paint(colour); return o;
+}
+/** One choice for every slide: the point cloud, as the robot gets the tool, or the solid object. */
+let solid = false; const viewers = [], viewSwitches = [];
+function setSolid(on) { solid = on; labelLayer.classList.toggle('on-solid', on); viewers.forEach(f => f(on)); viewSwitches.forEach(i => (i.checked = on)); }
+function onView(f) { viewers.push(f); f(solid); }
+function viewSwitch(stage) {
+  const l = Object.assign(document.createElement('label'), { className: 'switch view', innerHTML: 'point cloud <input type="checkbox" aria-label="Show the solid object instead of the point cloud"> solid object' });
+  const i = l.querySelector('input'); viewSwitches.push(i); i.addEventListener('change', () => setSolid(i.checked)); stage.append(l);
 }
 const col = h => new THREE.Color(h);
 
 function makeScene(builder, sec) {
   const scene = new THREE.Scene(), group = new THREE.Group(); scene.add(group);
-  scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x50657c, 1.5));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(3, 5, 6); scene.add(key);
   const labels = [];
   const label = (text, obj, cls = '') => {
     const el = Object.assign(document.createElement('span'), { className: 'lbl ' + cls, textContent: text });
     labels.push({ el, obj }); return el;
   };
   const update = builder({ THREE, group, label, sec }) || (() => {});
-  return { scene, group, labels, update, rot: { x: -0.15, y: 0.5 }, home: { x: -0.15, y: 0.5 }, vel: { x: 0, y: 0 } };
+  const x = sec.dataset.scene === 'regions' ? -0.4 : 0.22; // seen from below, so that the tip shows
+  return { scene, group, labels, update, rot: { x, y: 0.5 }, home: { x, y: 0.5 }, vel: { x: 0, y: 0 } };
 }
 function mount3d(sec) {
   const stage = sec.querySelector('.stage'), builder = SCENES[sec.dataset.scene];
@@ -186,7 +220,7 @@ if (renderer) {
     active.rot.y += active.vel.y; active.rot.x = Math.max(-1.3, Math.min(1.3, active.rot.x + active.vel.x));
     drag = { x: e.clientX, y: e.clientY };
   });
-  c.addEventListener('pointerup', () => (drag = null));
+  for (const ev of ['pointerup', 'pointercancel']) c.addEventListener(ev, () => (drag = null));
   c.addEventListener('dblclick', () => { if (active) { Object.assign(active.rot, active.home); active.vel.x = active.vel.y = 0; } });
   const v = new THREE.Vector3();
   renderer.setAnimationLoop(t => {
@@ -200,9 +234,10 @@ if (renderer) {
     active.update(t / 1000);
     renderer.render(active.scene, camera);
     const w = c.clientWidth, h = c.clientHeight;
-    for (const { el, obj } of active.labels) {
+    for (const l of active.labels) {
+      const { el, obj } = l, half = (l.w ||= el.offsetWidth) / 2 + 4; // keeps the text inside the picture
       obj.getWorldPosition(v).project(camera);
-      el.style.transform = `translate(${((v.x + 1) / 2) * w}px,${((1 - v.y) / 2) * h}px) translate(-50%,-160%)`;
+      el.style.transform = `translate(${Math.max(half, Math.min(w - half, ((v.x + 1) / 2) * w))}px,${Math.max(30, Math.min(h - 6, ((1 - v.y) / 2) * h))}px) translate(-50%,-160%)`;
       el.style.opacity = v.z < 1 && obj.visible !== false ? 1 : 0;
     }
   });
@@ -215,47 +250,51 @@ const centroid = (pts, keep) => {
 
 const SCENES = {
   toolcloud({ THREE, group, label, sec }) {
-    const { c, pts, origin } = toolUnits(sec.dataset.tool);
-    const colors = pts.flatMap((_, i) => col(c.head[i] ? C.me : C.mp).toArray());
-    group.add(pointsObj(THREE, pts.flat(), colors, 0.075));
+    const { c, pts, place, origin } = toolUnits(sec.dataset.tool), colour = head => (head ? C.me : C.mp);
+    const cloud = pointsObj(THREE, pts.flat(), pts.flatMap((_, i) => col(colour(c.head[i])).toArray()), 0.075);
+    const body = solidObj(sec.dataset.tool, place, colour); group.add(cloud, body);
+    onView(on => { cloud.visible = !on; body.visible = on; });
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.12, 32), new THREE.MeshStandardMaterial({ color: 0x7f8fa3 }));
     m.position.set(...origin); group.add(m);
-    label('flange / mount', m, 'dim');
+    label('fixed to the wrist', m, 'dim');
     label('head', anchor(THREE, group, centroid(pts, i => c.head[i])), 'warm');
     label('support', anchor(THREE, group, centroid(pts, i => !c.head[i])), 'acc');
   },
-  resample({ THREE, group, label, sec }) {
-    const { c, pts } = toolUnits(sec.dataset.tool);
-    group.add(pointsObj(THREE, pts.flat(), pts.flatMap(() => col('#46607a').toArray()), 0.07));
+  resample({ THREE, group, sec }) {
+    const { c, pts, place } = toolUnits(sec.dataset.tool);
+    const cloud = pointsObj(THREE, pts.flat(), pts.flatMap(() => col('#5f7f9f').toArray()), 0.07), body = solidObj(sec.dataset.tool, place, () => '#46607a');
+    group.add(cloud, body); onView(on => { cloud.visible = !on; body.visible = on; });
     const pick = pointsObj(THREE, new Array(64 * 3).fill(0), new Array(64 * 3).fill(1), 0.2);
-    group.add(pick);
+    pick.frustumCulled = false; group.add(pick);
     const pos = pick.geometry.attributes.position, colr = pick.geometry.attributes.color;
     let seed = 1;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     function draw() {
-      const idx = [...pts.keys()].sort(() => rnd() - 0.5).slice(0, 64);
-      idx.forEach((k, j) => { pos.setXYZ(j, ...pts[k]); colr.setXYZ(j, ...col(c.head[k] ? C.me : C.mp).toArray()); });
+      const idx = [...pts.keys()]; // the first 64 of a fair shuffle
+      for (let j = 0; j < 64; j++) { const k = j + Math.floor(rnd() * (idx.length - j)); [idx[j], idx[k]] = [idx[k], idx[j]]; }
+      idx.slice(0, 64).forEach((k, j) => { pos.setXYZ(j, ...pts[k]); colr.setXYZ(j, ...col(c.head[k] ? C.me : C.mp).toArray()); });
       pos.needsUpdate = colr.needsUpdate = true;
     }
     draw();
     sec.addEventListener('redraw', draw);
-    label('64 drawn points', anchor(THREE, group, centroid(pts, () => true)), 'acc');
   },
   regions({ THREE, group, label, sec }) {
-    const { c, pts } = toolUnits(sec.dataset.tool);
-    const p = pointsObj(THREE, pts.flat(), new Array(pts.length * 3).fill(1), 0.085); group.add(p);
-    const colr = p.geometry.attributes.color;
-    const base = i => (c.head[i] ? C.me : C.mp);
-    const keep = { all: () => true, head: i => c.head[i], support: i => !c.head[i], tip: i => c.tip[i], notip: i => !c.tip[i] };
+    const { c, pts, place } = toolUnits(sec.dataset.tool);
+    const keep = { all: () => true, head: h => h, support: h => !h, tip: (h, e) => e, notip: (h, e) => !e };
+    const colour = r => (h, e) => (!keep[r](h, e) ? '#1c2733' : r === 'tip' ? C.ink : h ? C.me : C.mp);
+    const cloud = pointsObj(THREE, pts.flat(), new Array(pts.length * 3).fill(1), 0.085), body = solidObj(sec.dataset.tool, place, colour('all'));
+    group.add(cloud, body); onView(on => { cloud.visible = !on; body.visible = on; });
+    const colr = cloud.geometry.attributes.color;
+    let region = 'all';
     function show(r) {
-      pts.forEach((_, i) => colr.setXYZ(i, ...col(keep[r](i) ? (c.tip[i] && r === 'tip' ? C.ink : base(i)) : '#1c2733').toArray()));
+      body.paint(colour(r)); pts.forEach((_, i) => colr.setXYZ(i, ...col(colour(r)(c.head[i], c.tip[i])).toArray()));
       colr.needsUpdate = true;
     }
     show('all');
-    sec.addEventListener('region', e => show(e.detail));
-    sec.addEventListener('tabchange', e => { if (e.detail !== 1) show('all'); });
+    sec.addEventListener('region', e => show((region = e.detail)));
+    sec.addEventListener('tabchange', e => show(e.detail === 1 ? region : 'all'));
     label('head', anchor(THREE, group, centroid(pts, i => c.head[i])), 'warm');
-    label('tip (last 2 cm)', anchor(THREE, group, centroid(pts, i => c.tip[i])), '');
+    label('last 2 cm', anchor(THREE, group, centroid(pts, i => c.tip[i])), '');
     if (c.head.some(h => !h)) label('support', anchor(THREE, group, centroid(pts, i => !c.head[i])), 'acc');
   },
   coverage({ THREE, group, label, sec }) {
@@ -269,51 +308,54 @@ const SCENES = {
       objs[g] = pointsObj(THREE, ts.flatMap(P), ts.flatMap(() => col(GC[g]).toArray()), g === 'training' ? 0.24 : g === 'bank256' ? 0.12 : 0.17);
       group.add(objs[g]);
     }
-    const ax = new THREE.LineBasicMaterial({ color: 0x3a4b5e });
+    const ax = new THREE.LineBasicMaterial({ color: 0x3a4b5e }); group.scale.setScalar(0.85);
     const o = [-2.2, -2.2, -2.2];
     [[2.2, -2.2, -2.2], [-2.2, 2.2, -2.2], [-2.2, -2.2, 2.2]].forEach(e =>
       group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...o), new THREE.Vector3(...e)]), ax)));
-    label(`length ${lo[0].toFixed(0)}→${hi[0].toFixed(0)} cm`, anchor(THREE, group, [2.2, -2.2, -2.2]), 'dim');
-    label(`lever arm →${hi[1].toFixed(0)} cm`, anchor(THREE, group, [-2.2, 2.2, -2.2]), 'dim');
-    label(`tip offset →${hi[2].toFixed(0)} cm`, anchor(THREE, group, [-2.2, -2.2, 2.2]), 'dim');
+    label(`length, ${lo[0].toFixed(0)} to ${hi[0].toFixed(0)} cm`, anchor(THREE, group, [2.2, -2.2, -2.2]), 'dim');
+    label(`sideways reach, up to ${hi[1].toFixed(0)} cm`, anchor(THREE, group, [-2.2, 2.2, -2.2]), 'dim');
+    label(`tip off-centre, up to ${hi[2].toFixed(0)} cm`, anchor(THREE, group, [-2.2, -2.2, 2.2]), 'dim');
     sec.addEventListener('groups', e => Object.entries(objs).forEach(([g, ob]) => (ob.visible = e.detail.has(g))));
   },
   novel({ THREE, group, label, sec }) {
-    const n = novel[0].xyz.length / 3, p = pointsObj(THREE, new Array(n * 3).fill(0), new Array(n * 3).fill(1), 0.12); group.add(p);
+    const n = novel[0].xyz.length / 3, p = pointsObj(THREE, new Array(n * 3).fill(0), Array(n).fill(col(C.mp).toArray()).flat(), 0.12); group.add(p);
     p.frustumCulled = false;
-    const pos = p.geometry.attributes.position, colr = p.geometry.attributes.color;
+    const pos = p.geometry.attributes.position, bodies = new Map();
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.12, 32), new THREE.MeshStandardMaterial({ color: 0x7f8fa3 })); group.add(m);
-    label('mount', m, 'dim');
+    label('fixed to the wrist', m, 'dim');
+    let now = 0;
+    const view = () => { p.visible = !solid; bodies.forEach((b, i) => (b.visible = solid && i === now)); };
     const show = i => {
       const x = novel[i].xyz, lo = [0, 0, 0], hi = [0, 0, 0]; // starts at the mount, so it stays in the picture
       x.forEach((v, j) => { lo[j % 3] = Math.min(lo[j % 3], v); hi[j % 3] = Math.max(hi[j % 3], v); });
-      const s = 4.4 / Math.max(...hi.map((h, k) => h - lo[k])), c = hi.map((h, k) => (h + lo[k]) / 2);
-      for (let j = 0; j < n; j++) {
-        pos.setXYZ(j, (x[3 * j] - c[0]) * s, -(x[3 * j + 2] - c[2]) * s, (x[3 * j + 1] - c[1]) * s);
-        colr.setXYZ(j, ...col(C.mp).toArray());
-      }
-      pos.needsUpdate = colr.needsUpdate = true; m.position.set(-c[0] * s, c[2] * s, -c[1] * s);
+      const s = 4.4 / Math.max(...hi.map((h, k) => h - lo[k])), c = hi.map((h, k) => (h + lo[k]) / 2); // mm
+      const place = q => [(q[0] - c[0]) * s, -(q[2] - c[2]) * s, (q[1] - c[1]) * s];
+      for (let j = 0; j < n; j++) pos.setXYZ(j, ...place([x[3 * j], x[3 * j + 1], x[3 * j + 2]]));
+      pos.needsUpdate = true; m.position.set(...place([0, 0, 0]));
+      if (!bodies.has(i)) { const b = solidObj(novel[i].seed, q => place(q.map(v => 10 * v)), () => C.mp); bodies.set(i, b); group.add(b); }
+      now = i; view();
     };
     show(Math.max(0, $$('#nov-grid button').findIndex(b => b.getAttribute('aria-pressed') === 'true')));
-    sec.addEventListener('tool', e => show(e.detail));
+    sec.addEventListener('tool', e => show(e.detail)); onView(view);
   },
 };
 
 /* ================= 2D figures for theory sections ================= */
 function figPath() {
-  const s = svg(560, 380, 'A curved path with four checkpoints and the 2.5 cm band around it; illustrative');
+  const s = svg(560, 380, 'A curved path with four marks and the 2.5 cm band around it; illustrative');
   const d = 'M 60 300 C 180 300 220 120 360 120 S 500 220 520 80';
   add(s, 'path', { d, fill: 'none', stroke: '#16313a', 'stroke-width': 46, 'stroke-linecap': 'round' });
-  add(s, 'path', { d, fill: 'none', stroke: C.mp, 'stroke-width': 3, 'stroke-dasharray': '8 6' });
-  [[175, 248], [300, 128], [430, 160], [520, 80]].forEach(([x, y], i) => {
-    add(s, 'circle', { cx: x, cy: y, r: 8, fill: 'none', stroke: C.ink, 'stroke-width': 2 });
-    add(s, 'text', { x: x + 12, y: y - 12, 'font-size': 13, class: 'm', fill: C.muted }, `checkpoint ${i + 1}`);
+  const line = add(s, 'path', { d, fill: 'none', stroke: C.mp, 'stroke-width': 3, 'stroke-dasharray': '8 6' });
+  $('#fig-path').append(s);
+  [1, 2, 3, 4].forEach(i => {
+    const { x, y } = line.getPointAtLength(line.getTotalLength() * i / 4);
+    add(s, 'circle', { cx: x, cy: y, r: 8, fill: C.line, stroke: C.ink, 'stroke-width': 2 });
+    add(s, 'text', { x, y: y - 32, 'text-anchor': 'middle', 'font-size': 13, class: 'm', fill: C.muted }, `mark ${i}`);
   });
   add(s, 'circle', { cx: 60, cy: 300, r: 16, fill: C.me });
   add(s, 'text', { x: 60, y: 340, 'text-anchor': 'middle', 'font-size': 14 }, 'disk');
-  add(s, 'text', { x: 300, y: 200, 'font-size': 14, fill: C.muted }, 'band: ±2.5 cm around the path');
+  add(s, 'text', { x: 290, y: 250, 'font-size': 14, fill: C.muted }, 'shaded: the disk may stray 2.5 cm');
   add(s, 'text', { x: 20, y: 30, 'font-size': 13, class: 'm', fill: '#eda100' }, 'illustrative path');
-  $('#fig-path').append(s);
 }
 function boxes(s, items, y, h) {
   items.forEach(([x, w, t, c, sub]) => {
@@ -328,51 +370,53 @@ function arrow(s, x1, y1, x2, y2, c = C.muted) {
   add(s, 'path', { d: `M${x2} ${y2} L${x2 - L * Math.cos(a - 0.4)} ${y2 - L * Math.sin(a - 0.4)} L${x2 - L * Math.cos(a + 0.4)} ${y2 - L * Math.sin(a + 0.4)} Z`, fill: c });
 }
 function figThree() {
-  const s = svg(560, 400, 'What each policy sees: blind sees the state, memory the state and its history, geometry the state and 64 surface points');
-  [['blind', C.blind, 'arm + disk + path', 'MLP'], ['memory', C.me, 'state + its own history', 'LSTM (256) → MLP'], ['geometry', C.geo, 'state + 64 surface points', 'MLP']].forEach(([n, c, inp, net], i) => {
+  const s = svg(560, 400, 'What each robot knows: the first only where arm, disk and path are, the second also its own past, the third also 64 dots on the tool');
+  [[NAME.blind, C.blind, 'arm, disk and path', 'decides'], [NAME.me, C.me, 'the same + its own past', 'remembers, decides'], [NAME.list, C.geo, 'the same + 64 dots', 'decides']].forEach(([n, c, inp, net], i) => {
     const y = 30 + i * 125;
-    boxes(s, [[10, 200, inp, C.line], [260, 170, net, c], [470, 80, 'action', C.line]], y, 70);
+    boxes(s, [[10, 200, inp, C.line], [260, 170, net, c], [470, 80, 'moves', C.line]], y, 70);
     arrow(s, 210, y + 35, 258, y + 35); arrow(s, 430, y + 35, 468, y + 35);
     add(s, 'text', { x: 260, y: y - 6, 'font-size': 14, fill: c, class: 'm' }, n);
-    if (n === 'memory') add(s, 'path', { d: `M 330 ${y + 70} q 15 28 30 0`, fill: 'none', stroke: c, 'stroke-width': 2 });
+    if (i === 1) add(s, 'path', { d: `M 330 ${y + 70} q 15 28 30 0`, fill: 'none', stroke: c, 'stroke-width': 2 });
   });
   $('#fig-three').append(s);
 }
 function figPointNet() {
-  const s = svg(560, 400, 'PointNet: a shared network per point, max over points, a shape code. RMA: a teacher sees the shape, a student estimates its code from history');
-  add(s, 'text', { x: 10, y: 22, 'font-size': 14, class: 'm', fill: C.px }, 'PointNet');
-  for (let i = 0; i < 4; i++) { add(s, 'circle', { cx: 30, cy: 55 + i * 30, r: 7, fill: C.px }); arrow(s, 40, 55 + i * 30, 90, 55 + i * 30); }
-  boxes(s, [[92, 120, 'shared MLP', C.px, 'same weights'], [260, 80, 'max', C.px], [380, 170, '64-number code', C.px]], 60, 70);
-  arrow(s, 212, 95, 258, 95); arrow(s, 340, 95, 378, 95);
-  add(s, 'text', { x: 10, y: 222, 'font-size': 14, class: 'm', fill: C.rma }, 'RMA');
-  boxes(s, [[10, 160, 'teacher: sees shape', C.line, 'phase 1, PPO'], [200, 150, 'code z', C.px], [380, 170, 'action MLP', C.line, 'frozen in phase 2']], 236, 62);
-  boxes(s, [[10, 160, 'student: history', C.rma, 'phase 2, regression'], [200, 150, 'estimate ẑ ≈ z', C.rma]], 320, 62);
-  arrow(s, 170, 267, 198, 267); arrow(s, 350, 267, 378, 267); arrow(s, 170, 351, 198, 351); arrow(s, 350, 351, 420, 300, C.rma);
+  const s = svg(560, 400, 'The shape reader applies the same rules to every dot, keeps the largest values and gets a short summary. The shape guesser: a teacher sees the shape, a student guesses the summary from its past');
+  add(s, 'text', { x: 10, y: 22, 'font-size': 14, class: 'm', fill: C.px }, 'the shape reader');
+  for (let i = 0; i < 4; i++) { add(s, 'circle', { cx: 30, cy: 50 + i * 30, r: 7, fill: C.px }); arrow(s, 40, 50 + i * 30, 90, 50 + i * 30); }
+  boxes(s, [[92, 130, 'same rules', C.px, 'for every dot'], [260, 110, 'keeps the', C.px, 'largest values'], [408, 142, 'short summary', C.px, 'of the shape']], 60, 70);
+  arrow(s, 222, 95, 258, 95); arrow(s, 370, 95, 406, 95);
+  add(s, 'text', { x: 10, y: 222, 'font-size': 14, class: 'm', fill: C.rma }, 'the shape guesser');
+  boxes(s, [[10, 160, 'teacher', C.line, 'sees the shape'], [210, 140, 'summary', C.px], [400, 150, 'moves the arm', C.line]], 236, 62);
+  boxes(s, [[10, 160, 'student', C.rma, 'only its own past'], [210, 140, 'guess', C.rma, 'as close as it can']], 320, 62);
+  arrow(s, 170, 267, 208, 267); arrow(s, 350, 267, 398, 267); arrow(s, 170, 351, 208, 351); arrow(s, 350, 351, 440, 300, C.rma);
   $('#fig-pointnet').append(s);
 }
 function figBoth() {
-  const s = svg(560, 300, 'Memory plus PointNet: points to PointNet to a shape code, joined with the state, into an LSTM, then an MLP to the action');
-  boxes(s, [[10, 120, '64 points', C.line, 'resampled'], [170, 120, 'PointNet', C.px, '64-number code']], 30, 60);
+  const s = svg(560, 300, 'Shape and memory: the dots go through the shape reader, its summary and the arm, disk and path go into the memory, which moves the arm');
+  boxes(s, [[10, 120, '64 dots', C.line, 'fresh every push'], [170, 120, 'shape reader', C.px, 'short summary']], 30, 60);
   boxes(s, [[10, 120, 'arm, disk, path', C.line]], 170, 60);
-  boxes(s, [[330, 100, 'LSTM 256', C.mp, 'memory'], [460, 90, 'MLP → act', C.line]], 100, 60);
+  boxes(s, [[330, 100, 'memory', C.mp, 'past + present'], [460, 90, 'moves', C.line]], 100, 60);
   arrow(s, 130, 60, 168, 60); arrow(s, 290, 60, 328, 120); arrow(s, 130, 200, 328, 140); arrow(s, 430, 130, 458, 130);
   add(s, 'path', { d: 'M 360 160 q 20 40 40 0', fill: 'none', stroke: C.mp, 'stroke-width': 2 });
-  add(s, 'text', { x: 280, y: 270, 'font-size': 13, fill: C.muted, 'text-anchor': 'middle' }, 'all three parts are trained together by PPO');
+  add(s, 'text', { x: 280, y: 270, 'font-size': 13, fill: C.muted, 'text-anchor': 'middle' }, 'all parts are trained together');
   $('#fig-both').append(s);
 }
 function figConfirm() {
-  const s = svg(560, 360, 'Thirty-two confirmation tools in three sets, and five probes');
-  boxes(s, [[10, 170, '16 held-out', C.line, 'tools 400–415'], [195, 170, '4 hammers + 4 hooks', C.line, 'tools 500–507'], [380, 170, '8 forks', C.me, 'a new family, 600–607']], 30, 70);
-  add(s, 'text', { x: 10, y: 150, 'font-size': 14, class: 'm', fill: C.muted }, 'probes: change one input at test time');
-  ['wrong shape', 'memory cleared', '5 mm noise', '5° mount error', 'one side only'].forEach((t, i) =>
+  const s = svg(560, 360, 'Thirty-two fresh tools in three groups, and five tricks');
+  add(s, 'text', { x: 10, y: 20, 'font-size': 14, class: 'm', fill: C.muted }, '32 fresh tools');
+  boxes(s, [[10, 170, '16 new tools', C.line, 'familiar heads'], [195, 170, '8 new tools', C.line, 'hammers and hooks'], [380, 170, '8 forks', C.me, 'a new head type']], 34, 70);
+  add(s, 'text', { x: 10, y: 150, 'font-size': 14, class: 'm', fill: C.muted }, 'five tricks, played while it pushes');
+  ['wrong shape', 'memory wiped', 'blurry scan', 'crooked mount', 'seen from one side'].forEach((t, i) =>
     boxes(s, [[10 + (i % 3) * 185, 170, t, i < 2 ? C.me : C.line]], 165 + Math.floor(i / 3) * 80, 56));
   $('#fig-confirm').append(s);
 }
 function figTree() {
-  const s = svg(560, 380, 'Regression tree for memory on 200 tools: parts up to 4 and lever arm up to 3.2 cm 91.7 percent; parts up to 4, lever arm over 3.2 cm 87.6; more than 4 parts with tip offset up to 8.2 cm 60.6; more than 4 parts with tip offset over 8.2 cm 40.0');
-  const node = (x, y, t, c = C.line) => boxes(s, [[x - 80, 160, t, c]], y, 48);
-  node(280, 20, 'built from ≤ 4 parts ?');
-  node(140, 120, 'lever arm ≤ 3.2 cm ?'); node(420, 120, 'tip offset ≤ 8.2 cm ?');
+  const s = svg(560, 380, 'Success of memory alone with 200 tools: at most 4 pieces and a sideways reach up to 3.2 cm 91.7 percent; at most 4 pieces, reaching further 87.6; more pieces with the tip up to 8.2 cm off-centre 60.6; more pieces with the tip further off 40.0');
+  const node = (x, y, t, c = C.line) => boxes(s, [[x - 98, 196, t, c]], y, 48);
+  node(280, 20, 'at most 4 pieces?');
+  node(140, 120, 'reaches up to 3.2 cm?'); node(420, 120, 'tip up to 8.2 cm off?');
+  [[78, 'yes'], [196, 'no'], [358, 'yes'], [476, 'no']].forEach(([x, w]) => add(s, 'text', { x, y: 204, 'font-size': 12, class: 'm', fill: C.muted }, w));
   arrow(s, 240, 68, 160, 118); arrow(s, 320, 68, 400, 118);
   add(s, 'text', { x: 180, y: 96, 'font-size': 12, class: 'm', fill: C.muted }, 'yes'); add(s, 'text', { x: 370, y: 96, 'font-size': 12, class: 'm', fill: C.muted }, 'no');
   const leaf = (x, v, n) => {
@@ -382,7 +426,7 @@ function figTree() {
   };
   leaf(70, 91.7, 26); leaf(210, 87.6, 38); leaf(350, 60.6, 93); leaf(490, 40.0, 43);
   arrow(s, 110, 168, 75, 238); arrow(s, 170, 168, 205, 238); arrow(s, 390, 168, 355, 238); arrow(s, 450, 168, 485, 238);
-  add(s, 'text', { x: 280, y: 370, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'memory’s success, mean of the tools in each leaf (256-tool policy, 3 seeds)');
+  add(s, 'text', { x: 280, y: 370, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'success of memory alone, average of the tools in each box');
   $('#fig-tree').append(s);
 }
 
@@ -407,193 +451,189 @@ function demoRule() {
     const ok = err <= 2.5;
     add(s, 'path', { d: trace, fill: 'none', stroke: ok ? C.ink : C.me, 'stroke-width': 3 });
     [0.25, 0.5, 0.75, 1].forEach(t => { const [x, y] = path(t); add(s, 'circle', { cx: x, cy: y, r: 6, fill: 'none', stroke: C.ink, 'stroke-width': 2 }); });
-    add(s, 'text', { x: 60, y: 245, 'font-size': 13, class: 'm', fill: C.muted }, 'shaded band = ±2.5 cm · dots = checkpoints · white = the disk’s path');
+    add(s, 'text', { x: 60, y: 245, 'font-size': 13, class: 'm', fill: C.muted }, 'shaded: where the disk may be · circles: the marks · solid: its trail');
     chart.append(s);
-    $('#rule-take').textContent = ok ? `Largest sideways error ${err.toFixed(1)} cm ≤ 2.5 cm: this push counts as a success (if it also stops still for 0.3 s).`
-      : `Largest sideways error ${err.toFixed(1)} cm > 2.5 cm: a failure, even though the disk reaches the end.`;
+    $('#rule-take').textContent = ok ? `The disk strays ${err.toFixed(1)} cm at worst, not more than 2.5 cm: a success, if it also comes to rest at the end.`
+      : `The disk strays ${err.toFixed(1)} cm at worst, more than 2.5 cm: a failure, even though it reaches the end.`;
     $('#rule-take').className = 'take' + (ok ? '' : ' warm');
     $('#xt-v').textContent = err.toFixed(1) + ' cm';
   }
   $('#xt').addEventListener('input', e => { err = +e.target.value; draw(); });
-  pressGroup($('#rule-chart').previousElementSibling.lastElementChild, d => { shape = d.path; draw(); });
+  pressGroup($('#rule-path'), d => { shape = d.path; draw(); });
   draw();
   // tools spread: real descriptors of the 16 training tools and the held-out/unseen test tools
-  const s = svg(760, 320, 'Length against lever arm of the 16 training tools and the 48 test tools');
+  const s = svg(760, 320, 'Length against sideways reach of the 16 training tools and the 48 new tools');
   const X = v => 70 + v * 18, Y = v => 280 - v * 11;
   add(s, 'line', { x1: 70, x2: 740, y1: 280, y2: 280, stroke: C.line }); add(s, 'line', { x1: 70, x2: 70, y1: 20, y2: 280, stroke: C.line });
   [0, 10, 20, 30].forEach(v => add(s, 'text', { x: X(v), y: 300, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, v + ' cm'));
   [0, 10, 20].forEach(v => add(s, 'text', { x: 62, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, v));
   add(s, 'text', { x: 400, y: 316, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'length');
-  add(s, 'text', { x: 20, y: 150, 'font-size': 12, class: 'm', fill: C.muted, transform: 'rotate(-90 20 150)', 'text-anchor': 'middle' }, 'lever arm (cm)');
+  add(s, 'text', { x: 20, y: 150, 'font-size': 12, class: 'm', fill: C.muted, transform: 'rotate(-90 20 150)', 'text-anchor': 'middle' }, 'sideways reach (cm)');
   for (const t of geo.tools.filter(t => t.group === 'test' || t.group === 'training'))
     add(s, 'circle', { cx: X(t.length), cy: Y(t.lever), r: t.group === 'training' ? 6 : 4, fill: t.group === 'training' ? C.mp : '#5b6b80' });
   add(s, 'circle', { cx: 560, cy: 30, r: 6, fill: C.mp }); add(s, 'text', { x: 572, y: 35, 'font-size': 13 }, '16 training tools');
-  add(s, 'circle', { cx: 560, cy: 52, r: 4, fill: '#5b6b80' }); add(s, 'text', { x: 572, y: 57, 'font-size': 13 }, '48 test tools');
+  add(s, 'circle', { cx: 560, cy: 52, r: 4, fill: '#5b6b80' }); add(s, 'text', { x: 572, y: 57, 'font-size': 13 }, '48 new tools');
   $('#tools-spread').append(s);
 }
-const SETS3 = ['training tools', 'held-out', 'unseen families'];
+const picture = (id, t) => Object.assign($(id), { src: 'data:image/webp;base64,' + solids.pictures[t.seed], alt: t.label });
 function demoThree() {
-  pressGroup($('#three-sets'), d => bars($('#three-chart'), [
-    { label: 'blind', value: D.v2.blind[d.set], color: C.blind },
-    { label: 'memory', value: D.v2.memory[d.set], color: C.me },
-    { label: 'geometry', value: D.v2.geometry[d.set], color: C.geo }]));
-  buttons($('#three-tools'), D.v2tools.map(t => t.label), i => {
-    const t = D.v2tools[i];
-    bars($('#tool-chart'), [{ label: 'blind', value: t.v[0], color: C.blind, dec: 0 }, { label: 'memory', value: t.v[1], color: C.me }, { label: 'geometry', value: t.v[2], color: C.geo }], { dec: 0 });
+  pressGroup($('#three-sets'), d => {
+    bars($('#three-chart'), [{ label: NAME.blind, value: D.first.blind[d.set], color: C.blind }, { label: NAME.me, value: D.first.memory[d.set], color: C.me }, { label: NAME.list, value: D.first.geometry[d.set], color: C.geo }]);
+    $('#three-take').textContent = D.firstTakes[d.set];
+  });
+  buttons($('#three-tools'), D.firstTools.map(t => t.label), i => {
+    const t = D.firstTools[i]; picture('#three-pic', t);
+    bars($('#tool-chart'), [{ label: NAME.blind, value: t.v[0], color: C.blind }, { label: NAME.me, value: t.v[1], color: C.me }, { label: NAME.list, value: t.v[2], color: C.geo }], { dec: 0, w: 600, labelW: 140 });
     $('#tool-take').textContent = t.note;
   });
   const gap = () => {
     const on = $('#gap-switch').checked;
-    bars($('#gap-chart'), ['memory', 'geometry'].flatMap(p => (on ? [0, 2] : [0]).map(k => ({
-      label: `${p} · ${SETS3[k]}`, value: D.v2[p][k], color: p === 'memory' ? C.me : C.geo }))), { labelW: 260 });
+    bars($('#gap-chart'), [['memory', NAME.me, C.me], ['geometry', NAME.list, C.geo]].flatMap(([p, n, c]) => (on ? [0, 2] : [0]).map(k => ({
+      label: `${n} · ${k ? 'hammers, hooks' : 'training tools'}`, value: D.first[p][k], color: k ? c : c + '77' }))), { labelW: 270 });
   };
   $('#gap-switch').addEventListener('change', gap); gap();
 }
 function demoPointNet() {
-  let P = [[0.2, 0.9, 0.1], [0.7, 0.3, 0.5], [0.1, 0.2, 0.8], [0.9, 0.6, 0.3], [0.4, 0.1, 0.4]];
-  const names = ['A', 'B', 'C', 'D', 'E'];
+  const START = { A: [0.2, 0.9, 0.1], B: [0.7, 0.3, 0.5], C: [0.1, 0.2, 0.8], D: [0.9, 0.6, 0.3], E: [0.4, 0.1, 0.4] };
+  let P = structuredClone(START), order = [...'ABCDE'];
   const feat = p => [p[0], p[1], 0.5 * (p[0] + p[2])];
+  const summary = () => [0, 1, 2].map(j => Math.max(...order.map(n => feat(P[n])[j])));
   function draw(note) {
-    const F = P.map(feat), mx = [0, 1, 2].map(j => Math.max(...F.map(f => f[j])));
-    const el = $('#pn-chart'); el.replaceChildren();
-    const s = svg(760, 250, 'Per-point features and their maximum');
-    ['feature 1', 'feature 2', 'feature 3'].forEach((n, j) => add(s, 'text', { x: 170 + j * 150, y: 22, 'text-anchor': 'middle', 'font-size': 13, class: 'm', fill: C.muted }, n));
-    P.forEach((p, i) => {
-      add(s, 'text', { x: 30, y: 52 + i * 32, 'font-size': 14 }, `point ${names[i]}`);
-      F[i].forEach((v, j) => {
+    const mx = summary(), el = $('#pn-chart'); el.replaceChildren();
+    const s = svg(760, 250, 'The values of each dot and the largest of each column');
+    ['value 1', 'value 2', 'value 3'].forEach((n, j) => add(s, 'text', { x: 170 + j * 150, y: 22, 'text-anchor': 'middle', 'font-size': 13, class: 'm', fill: C.muted }, n));
+    order.forEach((name, i) => {
+      add(s, 'text', { x: 30, y: 52 + i * 32, 'font-size': 14 }, `dot ${name}`);
+      feat(P[name]).forEach((v, j) => {
         const win = Math.abs(v - mx[j]) < 1e-9;
         add(s, 'rect', { x: 110 + j * 150, y: 36 + i * 32, width: 120 * v, height: 22, rx: 3, fill: win ? C.px : '#2a3a4c' });
         add(s, 'text', { x: 116 + j * 150 + 120 * v, y: 52 + i * 32, 'font-size': 12, class: 'm', fill: win ? C.ink : C.muted }, v.toFixed(2));
       });
     });
-    add(s, 'text', { x: 30, y: 228, 'font-size': 14, fill: C.px }, 'max → code');
+    add(s, 'text', { x: 30, y: 228, 'font-size': 14, fill: C.mp }, 'summary');
     mx.forEach((v, j) => { add(s, 'rect', { x: 110 + j * 150, y: 212, width: 120 * v, height: 22, rx: 3, fill: C.mp }); add(s, 'text', { x: 116 + j * 150 + 120 * v, y: 228, 'font-size': 12, class: 'm' }, v.toFixed(2)); });
-    el.append(s);
-    if (note) $('#pn-take').textContent = note;
+    el.append(s); $('#pn-take').textContent = note;
   }
-  $('#pn-shuffle').addEventListener('click', () => {
-    const order = [...P.keys()].sort(() => Math.random() - 0.5);
-    P = order.map(i => P[i]); order.forEach((o, k) => (names[k] = 'ABCDE'[o]));
-    draw('Shuffled: the rows moved, the max-pooled code did not. PointNet cannot tell point lists apart by their order.');
+  function shuffle() {
+    const before = order.join('');
+    do for (let i = 4; i > 0; i--) { const k = Math.floor(Math.random() * (i + 1)); [order[i], order[k]] = [order[k], order[i]]; } while (order.join('') === before);
+    draw('The rows moved, the summary did not. The shape reader cannot tell two lists apart by their order.');
+  }
+  function move(name, to) {
+    const a = summary(); P[name] = to; const b = summary(), n = b.filter((v, j) => Math.abs(v - a[j]) > 1e-9).length;
+    draw(n ? `Dot ${name} moved and ${n === 1 ? 'one value' : n + ' values'} of the summary changed, because it had, or now has, the largest value of a column.` : `Dot ${name} moved, but it has no largest value, before or after. The summary stays the same.`);
+  }
+  const reset = () => { P = structuredClone(START); order = [...'ABCDE']; };
+  $('#pn-shuffle').addEventListener('click', shuffle);
+  $('#pn-move').addEventListener('click', () => move('ABCDE'[Math.floor(Math.random() * 5)], [Math.random(), Math.random(), Math.random()]));
+  $('#pn-chart').addEventListener('case', e => { reset(); ({ order: shuffle, matters: () => move('D', [0.5, 0.4, 0.2]), ignored: () => move('E', [0.3, 0.2, 0.2]) })[e.detail](); });
+  draw('The shape reader keeps the largest value of each column (blue). The bottom row is its summary of the shape.');
+  pressGroup($('#pn-sets'), d => {
+    bars($('#pn-res'), [{ label: NAME.list, value: D.first.geometry[d.set], color: C.geo }, { label: 'first shape reader', value: D.reader.pointnet[d.set], color: C.px }, { label: NAME.me, value: D.first.memory[d.set], color: C.me },
+      { label: 'shape guesser, long memory', value: D.reader.rma[d.set], color: C.rma }, { label: 'shape guesser, last second only', value: D.reader.rma_tcn[d.set], color: C.rma }], { labelW: 250 });
+    $('#pn-res-take').textContent = D.readerTakes[d.set];
   });
-  $('#pn-move').addEventListener('click', () => {
-    const i = Math.floor(Math.random() * 5); P[i] = [Math.random(), Math.random(), Math.random()];
-    draw(`Point ${names[i]} moved: the code changes only where it wins (blue) a feature, or starts winning one.`);
-  });
-  draw();
-  pressGroup($('#pn-sets'), d => bars($('#pn-res'), [
-    { label: 'geometry MLP', value: D.v2.geometry[d.set], color: C.geo },
-    { label: 'PointNet (128 + normals)', value: D.v3.pointnet[d.set], color: C.px },
-    { label: 'memory', value: D.v2.memory[d.set], color: C.me },
-    { label: 'RMA, LSTM student', value: D.v3.rma[d.set], color: C.rma },
-    { label: 'RMA, TCN student', value: D.v3.rma_tcn[d.set], color: C.rma }], { labelW: 250 }));
 }
 function demoAblate() {
-  const steps = ['resample points each episode', 'PointNet encoder instead of MLP', 'add surface normals', '128 points instead of 64'];
-  const host = $('#abl-switches'); const st = [false, false, false, false];
+  const steps = ['fresh dots for every push', 'shape reader', 'directions of the surface', '128 dots instead of 64'];
+  const host = $('#abl-switches'); let k = 0; // the changes were tested one after the other: the first k are on
   steps.forEach((t, i) => {
     const l = document.createElement('label'); l.className = 'switch';
     l.innerHTML = `<input type="checkbox"> ${t}`; host.append(l);
-    const inp = l.firstChild; inp.addEventListener('change', () => { st[i] = inp.checked; draw(); });
+    l.firstChild.addEventListener('change', e => { k = e.target.checked ? i + 1 : i; draw(); });
   });
   function draw() {
-    const k = st.lastIndexOf(true) + 1, chain = st.slice(0, k).every(Boolean);
-    const take = $('#abl-take');
-    if (!chain) {
-      bars($('#abl-chart'), [{ label: 'held-out', value: 0, color: C.grey, text: 'not trained' }, { label: 'unseen families', value: 0, color: C.grey, text: 'not trained' }]);
-      take.textContent = 'This combination is outside the chain, so it was never trained. Switch them on in order, top to bottom.'; take.className = 'take warm'; return;
-    }
+    $$('input', host).forEach((inp, i) => (inp.disabled = i !== k && i !== k - 1)); // the next one on, or the last one off
     const a = D.ablation[k];
-    bars($('#abl-chart'), [{ label: 'held-out', value: a.v[1], color: C.px }, { label: 'unseen families', value: a.v[2], color: C.px }, { label: 'training tools', value: a.v[0], color: '#2c5b8f' }]);
-    take.textContent = `${a.name}: ${a.note}`; take.className = 'take';
+    bars($('#abl-chart'), [{ label: 'familiar heads', value: a.v[1], color: C.px }, { label: 'hammers and hooks', value: a.v[2], color: C.px }, { label: 'training tools', value: a.v[0], color: '#2c5b8f' }]);
+    $('#abl-take').textContent = `${a.name}: ${a.note}`;
   }
   draw();
-  pressGroup($('#abl-set'), d => bars($('#abl-eff'), D.ablationEffects.map(e => ({
-    label: e.label, value: e[d.set][0], color: e[d.set][1] > 0 || e[d.set][2] < 0 ? (e[d.set][0] > 0 ? C.mp : C.me) : C.grey,
-    text: `${fmt(e[d.set][0])} [${fmt(e[d.set][1])}, ${fmt(e[d.set][2])}]` }))
-  , { domain: [-20, 20], unit: '', labelW: 280 }));
+  pressGroup($('#abl-set'), d => {
+    bars($('#abl-eff'), D.ablationEffects.map(e => ({
+      label: e.label, value: e[d.set][0], color: e[d.set][1] > 0 || e[d.set][2] < 0 ? (e[d.set][0] > 0 ? C.mp : C.me) : C.grey, text: ci(e[d.set]) })), { domain: [-48, 34], unit: '', labelW: 230 });
+    $('#abl-eff-take').textContent = D.ablationTakes[d.set];
+  });
 }
 function demoBoth() {
-  pressGroup($('#both-sets'), d => bars($('#both-chart'), [
-    { label: 'memory + PointNet', value: D.v4p.mp[d.set], color: C.mp },
-    { label: 'PointNet64 xyz', value: D.v4p.px[d.set], color: C.px },
-    { label: 'memory', value: D.v2.memory[d.set], color: C.me }]));
+  pressGroup($('#both-sets'), d => {
+    bars($('#both-chart'), [{ label: NAME.mp, value: D.both.mp[d.set], color: C.mp }, { label: NAME.px, value: D.both.px[d.set], color: C.px }, { label: NAME.me, value: D.first.memory[d.set], color: C.me }]);
+    $('#both-take').textContent = D.bothTakes[d.set];
+  });
   buttons($('#both-tools'), D.bothTools.map(t => t.label), i => {
-    const t = D.bothTools[i];
-    bars($('#both-tool-chart'), [{ label: 'memory + PointNet', value: t.v[0], color: C.mp }, { label: 'memory', value: t.v[1], color: C.me }, { label: 'PointNet64 xyz', value: t.v[2], color: C.px }], { dec: 0 });
+    const t = D.bothTools[i]; picture('#both-pic', t);
+    bars($('#both-tool-chart'), [{ label: NAME.mp, value: t.v[0], color: C.mp }, { label: NAME.me, value: t.v[1], color: C.me }, { label: NAME.px, value: t.v[2], color: C.px }], { dec: 0, w: 600, labelW: 140 });
     $('#both-tool-take').textContent = t.note;
   });
   bars($('#rma-chart'), [
-    { label: 'memory (end to end)', value: 54.3, color: C.me },
-    { label: 'RMA LSTM, better teacher', value: 44.7, color: C.rma },
-    { label: 'RMA TCN, better teacher', value: 44.7, color: C.rma },
-    { label: 'the teacher: PointNet64 xyz', value: 51.8, color: C.px }], { labelW: 270 });
+    { label: 'memory alone', value: 54.3, color: C.me },
+    { label: 'shape guesser, long memory', value: 44.7, color: C.rma },
+    { label: 'shape guesser, last second only', value: 44.7, color: C.rma },
+    { label: 'their teacher: shape alone', value: 51.8, color: C.px }], { labelW: 250 });
 }
 function board() {
-  const cols = ['policy', 'training', 'held-out', 'unseen'];
+  const cols = ['robot', 'training tools', 'familiar heads', 'hammers and hooks'], tb = $('#board');
   let sortK = 2;
-  const tb = $('#board');
   function draw() {
     const rows = [...D.board].sort((a, b) => sortK === 0 ? a[0].localeCompare(b[0]) : b[sortK] - a[sortK]);
-    tb.innerHTML = '<tr>' + cols.map((c, i) => `<th ${i === sortK ? 'aria-sort="descending"' : ''} data-k="${i}">${c}${i === sortK ? ' ↓' : ''}</th>`).join('') + '</tr>' +
-      rows.map(r => `<tr class="${r[0] === 'memory + PointNet' ? 'hi' : ''}"><td>${r[0]}</td>${r.slice(1).map(v => `<td>${v.toFixed(1)} %</td>`).join('')}</tr>`).join('');
-    $$('th', tb).forEach(th => th.addEventListener('click', () => { sortK = +th.dataset.k; draw(); }));
+    tb.innerHTML = '<tr>' + cols.map((c, i) => `<th ${i === sortK ? `aria-sort="${i ? 'descending' : 'ascending'}"` : ''}>${c}${i === sortK ? (i ? ' ↓' : ' ↑') : ''}</th>`).join('') + '</tr>' +
+      rows.map(r => `<tr class="${r[0] === NAME.mp ? 'hi' : ''}"><td>${r[0]}</td>${r.slice(1).map(v => `<td>${v.toFixed(1)} %</td>`).join('')}</tr>`).join('');
+    $$('th', tb).forEach((th, i) => th.addEventListener('click', () => { sortK = i; draw(); }));
   }
   draw();
 }
 function demoConfirm() {
   buttons($('#conf-sets'), D.confirm.map(c => c.label), i => {
     const c = D.confirm[i];
-    bars($('#conf-chart'), [{ label: 'memory + PointNet', value: c.v[2], color: C.mp }, { label: 'PointNet64 xyz', value: c.v[1], color: C.px }, { label: 'memory', value: c.v[0], color: C.me }]);
+    bars($('#conf-chart'), [{ label: NAME.mp, value: c.v[2], color: C.mp }, { label: NAME.px, value: c.v[1], color: C.px }, { label: NAME.me, value: c.v[0], color: C.me }]);
   });
   let pol = 'mp', probe = 0;
   const probes = D.probes4;
   const pick = buttons($('#probe-sw'), probes.map(p => p.label), i => { probe = i; draw(); }, { cls: 'warm' });
   function draw() {
     const p = probes[probe], v = p[pol], n = probes[0][pol];
-    if (!v) { bars($('#probe-chart'), [{ label: 'held-out', value: 0, color: C.grey, text: 'no memory to clear' }, { label: 'unseen families', value: 0, color: C.grey, text: '—' }]);
-      $('#probe-take').textContent = 'PointNet64 xyz has no memory, so this probe does not apply.'; return; }
+    $$('#probe-sw button').forEach((b, i) => (b.disabled = !probes[i][pol])); // shape alone has no memory to wipe
+    if (!v) { pick(0); return; }
     bars($('#probe-chart'), [
-      { label: 'held-out · normal', value: n[0], color: '#2a5a63' }, { label: 'held-out · probed', value: v[0], color: pol === 'mp' ? C.mp : C.px },
-      { label: 'unseen · normal', value: n[1], color: '#2a5a63' }, { label: 'unseen · probed', value: v[1], color: pol === 'mp' ? C.mp : C.px }]);
+      { label: 'familiar heads · normal', value: n[0], color: '#2a5a63' }, { label: 'familiar heads · tricked', value: v[0], color: C[pol] },
+      { label: 'hammers, hooks · normal', value: n[1], color: '#2a5a63' }, { label: 'hammers, hooks · tricked', value: v[1], color: C[pol] }]);
     $('#probe-take').textContent = p.note;
   }
   pressGroup($('#probe-pol'), d => { pol = d.p; draw(); });
   buttons($('#fail-sets'), D.fail.map(f => f.label), i => {
     const f = D.fail[i];
-    bars($('#fail-chart'), D.failCols.map((c, j) => ({ label: c, value: f.v[j], color: j === 0 ? C.mp : j < 3 ? C.geo : C.me })), { labelW: 260, domain: [0, 100] });
+    bars($('#fail-chart'), D.failCols.map((c, j) => ({ label: c, value: f.v[j], color: j === 0 ? C.mp : j < 3 ? C.geo : C.me })), { labelW: 250, domain: [0, 100] });
+    $('#fail-take').textContent = f.note;
   });
   pick(0);
 }
 const BANKS = ['16', '64', '256', '1,024'];
 function demoScale() {
+  let last = 0; // where the slider stood before the switch
   const draw = () => {
-    const b = +$('#bank').value, str = $('#stretch').checked;
-    const key = str ? 'stretch' : ['t16', 't64', 't256', 't1024'][b];
-    if (str) $('#bank').value = 2;
-    $('#bank-v').textContent = str ? '256, stretched' : BANKS[b];
-    const v = D.bank[key];
-    bars($('#bank-chart'), D.bankCols.map((c, j) => ({ label: c, value: v[j], color: j === 6 ? C.me : j === 7 ? '#2c5b8f' : C.mp })), { labelW: 250 });
-    const d = v[0] - D.bank.t16[0];
-    $('#bank-take').textContent = key === 't16' ? 'The 16-tool baseline, 10 seeds. Move the slider.' :
-      `${fmt(d)} points on all 48 test tools against 16 tools${str ? '; +14.7 on the out-of-range tools against the normal 256-tool bank' : ''}. Three seeds per arm.`;
+    const str = $('#stretch').checked, b = str ? 2 : +$('#bank').value, key = str ? 'stretch' : ['t16', 't64', 't256', 't1024'][b];
+    $('#bank').value = b; $('#bank-v').textContent = str ? '256, half of them bigger' : BANKS[b];
+    const v = D.bank[key], d = v[0] - D.bank.t16[0];
+    bars($('#bank-chart'), D.bankCols.map((c, j) => ({ label: c, value: v[j], color: j === 6 ? C.me : j === 7 ? '#2c5b8f' : C.mp })), { labelW: 230, rowH: 35 });
+    $('#bank-take').textContent = key === 't16' ? 'The starting point: 16 training tools.' : key === 'stretch'
+      ? `${fmt(d, 0)} points better than with 16 tools. With the oversized tools it is 15 points ahead of the ordinary 256.` : `${fmt(d, 0)} points better than with 16 tools, over all 48 new tools.`;
   };
-  $('#bank').addEventListener('input', () => { $('#stretch').checked = false; draw(); });
-  $('#stretch').addEventListener('change', draw); draw();
+  $('#bank').addEventListener('input', () => { $('#stretch').checked = false; last = +$('#bank').value; draw(); });
+  $('#stretch').addEventListener('change', () => { if (!$('#stretch').checked) $('#bank').value = last; draw(); }); draw();
   const rank = () => {
     const on = $('#rank-sw').checked, k = on ? 1 : 0;
-    bars($('#rank-chart'), [{ label: 'memory + PointNet', value: D.rank.mp[k], color: C.mp }, { label: 'PointNet64 xyz', value: D.rank.px[k], color: C.px }, { label: 'memory', value: D.rank.me[k], color: C.me }]);
-    $('#rank-take').textContent = on ? 'With 256 tools the shape alone (75.8 %) is level with memory + PointNet (76.0 %); memory alone trails by 15. The 18-point gap closed: −17.4 [−24.4, −10.3].'
-      : 'With 16 tools memory + PointNet leads both of its parts by about 18 points on all 48 test tools.';
+    bars($('#rank-chart'), ['mp', 'px', 'me'].map(p => ({ label: NAME[p], value: D.rank[p][k], color: C[p] })));
+    $('#rank-take').textContent = on ? 'With 256 tools, shape alone (75.8 %) is level with shape + memory (76.0 %). The lead of 18 points is gone. Memory alone trails by 15.'
+      : 'With 16 tools, shape + memory is about 18 points ahead of both others.';
   };
   $('#rank-sw').addEventListener('change', rank); rank();
   bars($('#scale-wait'), [
-    { label: 'memory + PointNet, 16 tools', value: 88.1, color: '#2a5a63' }, { label: 'memory + PointNet, 256 tools', value: 86.0, color: C.mp },
-    { label: 'memory, 16 tools', value: 71.7, color: '#7a3a22' }, { label: 'memory, 256 tools', value: 64.1, color: C.me }], { labelW: 290 });
+    { label: 'shape + memory, 16 tools', value: 88.1, color: '#2a5a63' }, { label: 'shape + memory, 256 tools', value: 86.0, color: C.mp },
+    { label: 'memory alone, 16 tools', value: 71.7, color: '#7a3a22' }, { label: 'memory alone, 256 tools', value: 64.1, color: C.me }], { labelW: 230 });
   // coverage toggles on the theory slide
   const groups = new Set(['training', 'stretch', 'test']);
   const sec = $('#t-scale'), host = $('#cov-toggles');
-  [['training', '16 training', '#3fd0e0'], ['bank64', '+48 → 64', '#3987e5'], ['bank256', '+192 → 256', '#5b6b80'], ['stretch', 'stretched 128', '#eb6834'], ['test', '48 test tools', '#e6edf3']].forEach(([g, t, c]) => {
+  [['training', 'first 16', '#3fd0e0'], ['bank64', 'up to 64', '#3987e5'], ['bank256', 'up to 256', '#5b6b80'], ['stretch', '128 bigger ones', '#eb6834'], ['test', '48 new test tools', '#e6edf3']].forEach(([g, t, c]) => {
     const b = Object.assign(document.createElement('button'), { className: 'btn leg' });
     b.innerHTML = `<span style="color:${c}">●</span> ${t}`;
     b.setAttribute('aria-pressed', groups.has(g));
@@ -603,24 +643,24 @@ function demoScale() {
   const fire = () => sec.dispatchEvent(new CustomEvent('groups', { detail: groups }));
   sec.addEventListener('tabchange', fire); new MutationObserver(fire).observe(sec, { attributes: true, attributeFilter: ['class'] });
 }
-const WIN = [['1 step', '0.02 s'], ['5 steps', '0.1 s'], ['10 steps', '0.2 s'], ['25 steps', '0.5 s'], ['50 steps', '1 s'], ['100 steps', '2 s'], ['whole episode', '10 s']];
+const WIN = ['0.02 s', '0.1 s', '0.2 s', '0.5 s', '1 s', '2 s', '10 s, the whole push'];
 function demoUse() {
   let set = 'held';
   const draw = () => {
     const i = +$('#win').value, k = set === 'held' ? 0 : 1;
-    $('#win-v').textContent = WIN[i].join(' · ');
+    $('#win-v').textContent = WIN[i];
     const mp = D.window.mp.normal[k] + (i < 6 ? D.window.mp.change[i][k] : 0);
     const me = D.window.me.normal[k] + (i < 6 ? D.window.me.change[i][k] : 0);
-    bars($('#win-chart'), [{ label: 'memory + PointNet', value: mp, color: C.mp }, { label: 'memory', value: me, color: C.me }], { w: 520, labelW: 170 });
+    bars($('#win-chart'), [{ label: NAME.mp, value: mp, color: C.mp }, { label: NAME.me, value: me, color: C.me }], { w: 520, labelW: 140 });
     const tl = $('#win-time'); tl.replaceChildren();
-    const s = svg(520, 54, 'The memory window against the 10 s episode');
+    const s = svg(520, 54, 'How much it remembers of a push of 10 seconds');
     const secs = [0.02, 0.1, 0.2, 0.5, 1, 2, 10][i];
     add(s, 'rect', { x: 10, y: 14, width: 500, height: 18, rx: 4, fill: '#16212d' });
     add(s, 'rect', { x: 10, y: 14, width: Math.max(3, 500 * secs / 10), height: 18, rx: 4, fill: C.mp });
-    add(s, 'text', { x: 10, y: 50, 'font-size': 12, class: 'm', fill: C.muted }, 'the window it remembers, against the 10 s episode');
+    add(s, 'text', { x: 10, y: 50, 'font-size': 12, class: 'm', fill: C.muted }, 'what it remembers of a push that lasts 10 seconds');
     tl.append(s);
-    $('#win-take').textContent = i === 6 ? 'Normal evaluation: the memory is never cleared.' :
-      `Memory + PointNet loses ${fmt(-D.window.mp.change[i][k])} points, memory ${fmt(-D.window.me.change[i][k])}. ` + (i >= 3 ? 'Told the shape, half a second is enough.' : 'Too short a memory breaks both.');
+    $('#win-take').textContent = i === 6 ? 'The normal case: nothing is wiped during the push.' :
+      `Shape + memory loses ${fmt(-D.window.mp.change[i][k], 0)} points, memory alone ${fmt(-D.window.me.change[i][k], 0)}. ` + (i >= 3 ? 'Whoever knows the shape gets by with half a second.' : 'Such a short memory hurts both.');
   };
   $('#win').addEventListener('input', draw);
   pressGroup($('#win-set'), d => { set = d.set; draw(); });
@@ -628,7 +668,7 @@ function demoUse() {
   let reg = 0, rset = 'held';
   const regDraw = () => {
     const r = D.regions[reg], k = rset === 'held' ? 0 : 1;
-    bars($('#reg-chart'), [{ label: 'PointNet64 xyz', value: r.px[k], color: C.px }, { label: 'memory + PointNet', value: r.mp[k], color: C.mp }], { domain: [-45, 10], unit: 'pts', w: 520, labelW: 170 });
+    bars($('#reg-chart'), [{ label: NAME.px, value: r.px[k], color: C.px }, { label: NAME.mp, value: r.mp[k], color: C.mp }], { domain: [-60, 18], unit: 'points', w: 520, labelW: 140 });
     $('#reg-take').textContent = r.note; sec.dispatchEvent(new CustomEvent('region', { detail: r.key }));
   };
   buttons($('#reg-btn'), D.regions.map(r => r.label), i => { reg = i; regDraw(); });
@@ -636,14 +676,16 @@ function demoUse() {
   sec.addEventListener('tabchange', e => { if (e.detail === 1) regDraw(); });
   const crit = () => {
     const tr = $('#crit-sw').checked, src = tr ? D.crit.trained : D.crit.untrained;
-    bars($('#crit-chart'), ['head', 'support', 'tip'].map(r => ({ label: r, value: src[r], color: r === 'head' ? C.me : r === 'support' ? C.mp : C.ink, text: `${src[r].toFixed(2)} ×` })), { domain: [0, 2.6], unit: '', w: 520, labelW: 90 });
+    bars($('#crit-chart'), ['head', 'support', 'tip'].map(r => ({ label: r === 'tip' ? 'last 2 cm' : r, value: src[r], color: r === 'head' ? C.me : r === 'support' ? C.mp : C.ink, text: `${src[r].toFixed(2)} ×` })), { domain: [0, 2.6], unit: '', w: 520, labelW: 90 });
+    $('#crit-take').textContent = tr ? 'After training the support counts almost twice as much as its size suggests, the head less.' : 'Before training the tip stands out, the head counts about as much as its size suggests.';
   };
   $('#crit-sw').addEventListener('change', crit); crit();
   // theory slide region buttons
   const tsec = $('#t-use');
   buttons($('#use-regions'), D.regions.map(r => r.label), i => tsec.dispatchEvent(new CustomEvent('region', { detail: D.regions[i].key })));
 }
-const PNAME = { px: 'PointNet64 xyz', mp: 'memory + PointNet', me: 'memory' };
+const FEATURE = { length: 'length', tip: 'tip position', lever: 'sideways reach' };
+const PNAME = { px: NAME.px, mp: NAME.mp, me: NAME.me }, cap = s => s[0].toUpperCase() + s.slice(1);
 function demoTools() {
   // Each bar averages the real analysis tools most similar to the designed one.
   const NEAR = 12, AX = ['length', 'lever', 'tip'], ID = { length: '#tl', lever: '#tv', tip: '#to' };
@@ -657,15 +699,15 @@ function demoTools() {
     AX.forEach(a => ($(ID[a] + '-v').textContent = want[a] + ' cm'));
     const near = similar(want), mean = p => near.reduce((s, { t }) => s + t[p], 0) / near.length;
     const v = { px: mean('px'), mp: mean('mp'), me: mean('me') }, [first, second] = Object.keys(v).sort((a, b) => v[b] - v[a]);
-    bars($('#design-chart'), ['px', 'mp', 'me'].map(p => ({ label: PNAME[p], value: v[p], color: C[p] })), { w: 560, labelW: 170 });
+    bars($('#design-chart'), ['px', 'mp', 'me'].map(p => ({ label: PNAME[p], value: v[p], color: C[p] })), { w: 560, labelW: 140 });
     const span = a => { const x = near.map(({ t }) => t[a]); return `${Math.min(...x)}–${Math.max(...x)} cm`; };
     const far = near.reduce((s, n) => s + n.d, 0) / near.length > 1;
     $('#design-take').textContent = far ? 'No tool like this among the 200: the bars come from tools that differ clearly, so do not read much into them.'
-      : v[first] - v[second] < 5 ? `${PNAME[first]} is highest, ${PNAME[second]} less than 5 points behind.` : `${PNAME[first]} leads by ${fmt(v[first] - v[second], 0)} points.`;
+      : v[first] - v[second] < 5 ? `${cap(PNAME[first])} is highest, ${PNAME[second]} less than 5 points behind.` : `${cap(PNAME[first])} leads by ${fmt(v[first] - v[second], 0)} points.`;
     $('#design-take').classList.toggle('warm', far);
-    $('#design-note').textContent = `Each bar is the mean success on the ${near.length} most similar of the 200 real tools: length ${span('length')}, lever arm ${span('lever')}, tip offset ${span('tip')}. The sketch is illustrative.`;
+    $('#design-note').textContent = `Each bar is the average success with the ${near.length} most similar of the 200 tools: length ${span('length')}, sideways reach ${span('lever')}, tip off-centre ${span('tip')}. The sketch only illustrates your settings.`;
     const el = $('#tool-sketch'); el.replaceChildren();
-    const s = svg(260, 300, `Sketch of a tool ${len} cm long with ${lev} cm lever arm and ${tip} cm tip offset; illustrative`);
+    const s = svg(260, 300, `Sketch of a tool ${len} cm long reaching ${lev} cm sideways, its tip ${tip} cm off-centre; illustrative`);
     const k = 8, x0 = 60, y0 = 24, tx = x0 + tip * k, ty = y0 + len * 8.6, mx = x0 + lev * k, at = (u, w) => [x0 + (mx - x0) * u, y0 + (ty - y0) * w];
     add(s, 'rect', { x: x0 - 20, y: y0 - 14, width: 40, height: 12, fill: C.grey, rx: 2 });
     const bend = { 'straight or none': [], '1 bend': [at(1, 0.55)], '2 bends': [at(0, 0.2), at(1, 0.55)], '3 bends': [at(0, 0.2), at(0.35, 0.45), at(1, 0.6)] }[kind] ?? [at(0, 0.2), at(1, 0.55)];
@@ -684,12 +726,12 @@ function demoTools() {
   buttons($('#tool-kind'), kinds, i => { kind = kinds[i]; draw(); });
 
   // Who is best in which range of one parameter
-  const NAMES = { support: 'support', length: 'length', lever: 'lever arm', tip: 'tip offset', width: 'tip width', mass: 'mass' };
+  const NAMES = { support: 'support', length: 'length', lever: 'sideways reach', tip: 'tip off-centre', width: 'width of the tip', mass: 'weight' };
   const low = (r, a, b) => (r[`${a}-${b}`] ? r[`${a}-${b}`][1] : -r[`${b}-${a}`][2]); // lower end of the interval of a minus b
   const range = name => {
     const el = $('#range-chart'); el.replaceChildren();
     const rows = T200.ranges[name], gw = 840 / rows.length, bw = 34, Y = v => 240 - v * 2.1;
-    const s = svg(880, 306, `Success of the three policies per range of ${NAMES[name]}`);
+    const s = svg(880, 306, `Success of the three robots by ${NAMES[name]}`);
     [0, 50, 100].forEach(v => { add(s, 'line', { x1: 30, x2: 870, y1: Y(v), y2: Y(v), stroke: v ? '#1a2631' : C.line }); add(s, 'text', { x: 24, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, v); });
     rows.forEach((r, i) => {
       const mid = 34 + i * gw + gw / 2, order = ['px', 'mp', 'me'], best = [...order].sort((a, b) => r[b] - r[a])[0];
@@ -712,7 +754,7 @@ function demoTools() {
   const hd = () => { // grouped columns: one group per head, sorted by PointNet64 xyz
     const el = $('#head-chart'); el.replaceChildren();
     const heads = [...D.heads].sort((a, b) => b.v[1] - a.v[1]), pol = [['px', 1, C.px], ['mp', 0, C.mp], ['me', 2, C.me]].filter(([p]) => shown.has(p));
-    const s = svg(880, 330, 'Success per head type for the selected policies'), gw = 840 / heads.length, bw = Math.min(18, (gw - 10) / pol.length);
+    const s = svg(880, 330, 'Success per head type for the chosen robots'), gw = 840 / heads.length, bw = Math.min(18, (gw - 10) / pol.length);
     const Y = v => 270 - v * 2.4;
     [0, 50, 100].forEach(v => { add(s, 'line', { x1: 30, x2: 870, y1: Y(v), y2: Y(v), stroke: v ? '#1a2631' : C.line }); add(s, 'text', { x: 24, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, v); });
     heads.forEach((h, i) => {
@@ -723,10 +765,13 @@ function demoTools() {
     });
     el.append(s);
   };
-  [['px', 'PointNet64 xyz'], ['mp', 'memory + PointNet'], ['me', 'memory']].forEach(([p, t]) => {
+  ['px', 'mp', 'me'].map(p => [p, NAME[p]]).forEach(([p, t]) => {
     const b = Object.assign(document.createElement('button'), { className: 'btn leg' }); b.setAttribute('aria-pressed', true);
     b.innerHTML = `<span style="color:${C[p]}">●</span> ${t}`;
-    b.addEventListener('click', () => { if (shown.has(p) && shown.size > 1) shown.delete(p); else shown.add(p); b.setAttribute('aria-pressed', shown.has(p)); $('#head-chart')._sig = null; hd(); });
+    b.addEventListener('click', () => {
+      shown.has(p) ? shown.delete(p) : shown.add(p); b.setAttribute('aria-pressed', shown.has(p)); hd();
+      $$('#head-pol button').forEach(x => (x.disabled = shown.size === 1 && x.getAttribute('aria-pressed') === 'true')); // one robot always stays
+    });
     $('#head-pol').append(b);
   });
   hd();
@@ -735,14 +780,12 @@ function demoTools() {
   const hs = () => {
     const i = +$('#hs').value; $('#hs-v').textContent = T[i] + ' s';
     const H = D.hidden[desc];
-    bars($('#hs-chart'), [
-      { label: 'memory · hidden state', value: Math.max(0, H.me[i][0]), color: C.me, text: 'R² ' + H.me[i][0].toFixed(2) },
-      { label: 'memory · observation only', value: Math.max(0, H.me[i][1]), color: '#7a3a22', text: 'R² ' + H.me[i][1].toFixed(2) },
-      { label: 'memory + PointNet · hidden', value: Math.max(0, H.mp[i][0]), color: C.mp, text: 'R² ' + H.mp[i][0].toFixed(2) },
-      { label: 'memory + PointNet · observation', value: Math.max(0, H.mp[i][1]), color: '#2a5a63', text: 'R² ' + H.mp[i][1].toFixed(2) }], { domain: [0, 1], labelW: 280 });
-    const me = H.me[i];
-    $('#hs-take').textContent = `How well a linear read-out recovers the tool's ${desc === 'tip' ? 'tip offset' : desc === 'lever' ? 'lever arm' : 'length'} at ${T[i]} s (1 = perfectly). ` +
-      (Math.abs(me[0] - me[1]) < 0.06 ? 'Memory’s hidden state holds about as much as the current observation alone.' : 'Here the hidden state and the observation differ.');
+    const row = (label, v, color) => ({ label, value: Math.max(0, v), color, text: v.toFixed(2) });
+    bars($('#hs-chart'), [row('memory alone · what it remembers', H.me[i][0], C.me), row('memory alone · what it sees right now', H.me[i][1], '#7a3a22'),
+      row('shape + memory · what it remembers', H.mp[i][0], C.mp), row('shape + memory · what it sees right now', H.mp[i][1], '#2a5a63')], { domain: [0, 1], labelW: 280 });
+    const d = H.me[i][0] - H.me[i][1];
+    $('#hs-take').textContent = `How well the ${FEATURE[desc]} can be told ${T[i]} s after the start (1 = perfectly, 0 = a guess). ` +
+      (Math.abs(d) < 0.06 ? 'What memory alone remembers says about as much as what it sees right now.' : d > 0 ? 'Here the memory holds clearly more than the moment.' : 'Here the moment says more than the memory.');
   };
   $('#hs').addEventListener('input', hs);
   pressGroup($('#hs-desc'), d => { desc = d.d; hs(); });
@@ -750,7 +793,7 @@ function demoTools() {
 function checkB() {
   const draw = () => {
     const on = $('#cb-sw').checked, k = on ? 1 : 0;
-    $('#cb-table').innerHTML = '<tr><th>tool set</th><th>memory + PointNet</th><th>PointNet64 xyz</th><th>memory</th></tr>' +
+    $('#cb-table').innerHTML = `<tr><th>push with</th><th>${NAME.mp}</th><th>${NAME.px}</th><th>${NAME.me}</th></tr>` +
       D.bankCols.map((c, j) => {
         const v = ['mp', 'px', 'me'].map(p => D.cb[p][k][j]), best = Math.max(...v);
         return `<tr><td>${c}</td>${v.map(x => `<td style="color:${x === best ? 'var(--accent)' : 'inherit'}">${x.toFixed(1)} %</td>`).join('')}</tr>`;
@@ -759,12 +802,12 @@ function checkB() {
   $('#cb-sw').addEventListener('change', draw); draw();
 }
 function recap() {
-  $('#chain').innerHTML = D.chain.map(([n, a, b]) => `<li><span class="tag">${n}</span><div>${a}<small>left over: ${b}</small></div></li>`).join('');
+  $('#chain').innerHTML = D.chain.map(([n, a, b]) => `<li><span class="tag">${n}</span><div>${a}<small>next question: ${b}</small></div></li>`).join('');
 }
 
 /* ================= steps 08-11 ================= */
 const BEST = '#9b7bff';
-const POL = [['mp', 'memory + PointNet', C.mp], ['px', 'PointNet64 xyz', C.px], ['me', 'memory', C.me], ['best', 'best policy (v10)', BEST]];
+const POL = [['mp', NAME.mp, C.mp], ['px', NAME.px, C.px], ['me', NAME.me, C.me], ['final', NAME.final, BEST]];
 const pts = v => (v > 0 ? '+' : '') + fmt(v);
 const ci = ([d, lo, hi]) => `${pts(d)} [${pts(lo)}, ${pts(hi)}]`;
 
@@ -786,13 +829,13 @@ function progress() {
     add(g, 'text', { x: x + 60, y: 304, 'text-anchor': 'middle', 'font-size': 15 }, p.label);
     add(g, 'text', { x: x + 60, y: 324, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'step ' + p.step);
     g.addEventListener('click', () => show(i));
-    g.addEventListener('keydown', e => { if (e.key === 'Enter') show(i); });
+    g.addEventListener('keydown', e => { if (e.key === 'Enter' || (e.key === ' ' && tabbed)) { e.preventDefault(); show(i); } });
   });
   el.append(s); show(P.length - 1);
 }
 function figPosture() {
   const s = svg(560, 380, 'Side view of three starts: the standard start, the same start moved up, and the same start moved back; illustrative');
-  [['own start', 0, 0, C.mp], ['moved up', 0, -70, C.me], ['moved back', -55, 0, C.geo]].forEach(([t, dx, dy, c], i) => {
+  [['its own start', 0, 0, C.mp], ['moved up', 0, -70, C.me], ['moved back', -55, 0, C.geo]].forEach(([t, dx, dy, c], i) => {
     const x = 90 + i * 190, floor = 300, mx = x + dx, my = 190 + dy;
     add(s, 'line', { x1: x - 85, x2: x + 85, y1: floor, y2: floor, stroke: C.line, 'stroke-width': 2 });
     add(s, 'rect', { x: x + 28, y: floor - 22, width: 44, height: 22, rx: 3, fill: C.me });
@@ -808,19 +851,19 @@ function figPosture() {
   $('#fig-posture').append(s);
 }
 function figTrain() {
-  const s = svg(560, 390, 'The policy sees the state and the tool points; only during training, a critic also sees the exact path error, the path ahead and the tool measurements. The curriculum tightens the limit from 3.5 to 2.5 cm');
-  add(s, 'text', { x: 10, y: 22, 'font-size': 14, class: 'm', fill: C.mp }, 'the policy (training and test)');
-  boxes(s, [[10, 200, 'state + 64 tool points', C.line], [250, 150, 'PointNet + LSTM', C.mp], [450, 100, 'action', C.line]], 34, 58);
+  const s = svg(560, 390, 'The robot sees arm, disk, path and the dots of the tool. Only in practice, a coach also sees the exact error, the path ahead and the size of the tool. The rule tightens from 3.5 to 2.5 cm');
+  add(s, 'text', { x: 10, y: 22, 'font-size': 14, class: 'm', fill: C.mp }, 'the robot (in practice and later)');
+  boxes(s, [[10, 200, 'arm, disk, path + 64 dots', C.line], [250, 150, 'shape + memory', C.mp], [450, 100, 'moves', C.line]], 34, 58);
   arrow(s, 210, 63, 248, 63); arrow(s, 400, 63, 448, 63);
-  add(s, 'text', { x: 10, y: 128, 'font-size': 14, class: 'm', fill: BEST }, 'the critic (training only)');
-  boxes(s, [[10, 200, 'the same, plus', C.line, 'path error, path ahead, tool size'], [250, 150, 'critic', BEST], [450, 100, 'how good?', C.line]], 140, 66);
+  add(s, 'text', { x: 10, y: 128, 'font-size': 14, class: 'm', fill: BEST }, 'the coach (in practice only)');
+  boxes(s, [[10, 200, 'the same, plus', C.line, 'error, path ahead, tool size'], [250, 150, 'coach', BEST], [450, 100, 'how good?', C.line]], 140, 66);
   arrow(s, 210, 173, 248, 173); arrow(s, 400, 173, 448, 173);
-  add(s, 'text', { x: 10, y: 248, 'font-size': 14, class: 'm', fill: C.rma }, 'the curriculum: how far off the path ends an episode');
+  add(s, 'text', { x: 10, y: 248, 'font-size': 14, class: 'm', fill: C.rma }, 'the tightening rule: how far the disk may stray');
   ['3.5', '3.25', '3.0', '2.75', '2.5'].forEach((t, i) => {
     add(s, 'rect', { x: 10 + i * 110, y: 264 + i * 12, width: 100, height: 92 - i * 12, rx: 6, fill: '#111a24', stroke: i === 4 ? C.rma : C.line, 'stroke-width': 2 });
     add(s, 'text', { x: 60 + i * 110, y: 342, 'text-anchor': 'middle', 'font-size': 16 }, t + ' cm');
   });
-  add(s, 'text', { x: 500, y: 378, 'text-anchor': 'middle', 'font-size': 12, fill: C.muted }, 'the success rule');
+  add(s, 'text', { x: 500, y: 378, 'text-anchor': 'middle', 'font-size': 12, fill: C.muted }, 'the real rule');
   $('#fig-train').append(s);
 }
 /** Footprint of a pushed object at cx, cy; k px per cm, shapes as in probes.OBJECTS. */
@@ -843,7 +886,7 @@ function demoPosture() {
   pressGroup($('#post-ver'), d => {
     const V = D.posture[d.v];
     bars($('#post-chart'), POL.slice(0, 3).flatMap(([k, n, c]) => [
-      { label: n + ' · own start', value: V[k][0], color: c }, { label: n + ' · shared', value: V[k][1], color: c + '88' }]), { labelW: 260, rowH: 34 });
+      { label: n + ' · own start', value: V[k][0], color: c }, { label: n + ' · same start', value: V[k][1], color: c + '88' }]), { labelW: 260, rowH: 34 });
     $('#post-take').textContent = V.note;
   });
   let dir = 'raise';
@@ -851,10 +894,10 @@ function demoPosture() {
     const i = +$('#off').value, V = D.offsets[dir]; $('#off-v').textContent = [3, 6, 9][i] + ' cm';
     bars($('#off-chart'), POL.slice(0, 3).map(([k, n, c]) => ({ label: n, value: V[k][i][0], color: c, text: ci(V[k][i]) })), { domain: [-70, 8], w: 860, labelW: 190 });
     $('#off-take').textContent = {
-      raise: ['3 cm up costs the two policies that know the shape nothing measurable. Memory alone loses 22 points, but its seeds disagree widely.',
-        '6 cm up costs every policy something, memory alone by far the most.', '9 cm up is hard for every policy, even for the control that is told the shape.'],
-      back: ['3 cm back costs almost nothing.', '6 cm back costs the two policies that know the shape 4–5 points, and memory alone 10.',
-        '9 cm back costs 10–16 points, less than 9 cm up for every policy.'],
+      raise: ['3 cm up costs the two robots that know the shape nothing measurable. Memory alone loses 22 points, but its three training runs disagree widely.',
+        '6 cm up costs every robot something, memory alone by far the most.', '9 cm up is hard for every robot, even for the one that is told the shape.'],
+      back: ['3 cm back costs almost nothing.', '6 cm back costs the two robots that know the shape 4–5 points, and memory alone 10.',
+        '9 cm back costs 10–16 points, less than 9 cm up for every robot.'],
     }[dir][i];
   };
   $('#off').addEventListener('input', draw); pressGroup($('#off-dir'), d => { dir = d.d; draw(); });
@@ -862,23 +905,25 @@ function demoPosture() {
   const sh = () => {
     const i = +$('#sh').value; $('#sh-v').textContent = T[i] + ' s';
     const a = D.hidden[desc].me[own[i]][0], b = D.hiddenShared[desc][i];
-    bars($('#sh-chart'), [{ label: 'own start (step 07)', value: Math.max(0, a), color: C.me, text: 'R² ' + fmt(a, 2) },
-      { label: 'one start for all', value: Math.max(0, b), color: '#b9532a', text: 'R² ' + fmt(b, 2) }], { domain: [0, 1], labelW: 200 });
+    bars($('#sh-chart'), [{ label: 'each tool its own start', value: Math.max(0, a), color: C.me, text: a.toFixed(2) },
+      { label: 'the same start for all', value: Math.max(0, b), color: '#b9532a', text: Math.max(0, b).toFixed(2) }], { domain: [0, 1], labelW: 200 });
+    $('#sh-take').textContent = `How well the ${FEATURE[desc]} can be told from what memory alone remembers, ${T[i]} s after the start. With the same start for all `
+      + (b < 0.1 ? 'it does not know it yet.' : b < 0.5 ? 'pushing has revealed only some of it.' : 'pushing has revealed most of it.');
   };
   $('#sh').addEventListener('input', sh); pressGroup($('#sh-desc'), d => { desc = d.d; sh(); });
 }
 function demoTrain() {
   const draw = () => {
     const pc = $('#tr-pc').checked, tc = $('#tr-tc').checked, k = pc && tc ? 'both' : pc ? 'critic' : tc ? 'curriculum' : 'base', v = D.train[k];
-    bars($('#tr-chart'), D.bankCols.map((c, j) => ({ label: c, value: v[j], color: j === 7 ? '#2c5b8f' : k === 'base' ? C.mp : BEST })), { labelW: 250 });
-    $('#tr-take').textContent = { base: 'The starting point: memory + PointNet on the stretched 256-tool bank, 82.1 %.', critic: 'The critic alone: 86.2 % on all 48 tools, +4.1.',
-      curriculum: 'The curriculum alone: 87.0 %, +4.9.', both: 'Both together: 89.4 %, +7.3, the best result of the project.' }[k];
+    bars($('#tr-chart'), D.bankCols.map((c, j) => ({ label: c, value: v[j], color: j === 7 ? '#2c5b8f' : k === 'base' ? C.mp : BEST })), { labelW: 230, rowH: 35 });
+    $('#tr-take').textContent = { base: 'The starting point: shape + memory, trained with 256 tools of which half are bigger: 82.1 %.', critic: 'Only the better-informed coach: 86.2 % with all 48 new tools, 4.1 points more.',
+      curriculum: 'Only the rule that tightens: 87.0 %, 4.9 points more.', both: 'Both together: 89.4 %, 7.3 points more. This is our final robot.' }[k];
   };
   $('#tr-pc').addEventListener('change', draw); $('#tr-tc').addEventListener('change', draw); draw();
   pressGroup($('#tr-ci'), d => {
     bars($('#tr-ci-chart'), D.trainCI.map(r => ({ label: r.label, value: r.d, color: r[d.k][0] > 0 ? BEST : C.grey, text: ci([r.d, ...r[d.k]]) })), { domain: [0, 14], w: 860, labelW: 210 });
-    $('#tr-ci-take').textContent = d.k === 'seeds' ? 'By the planned test, all three help: every interval excludes zero.'
-      : 'If the 48 tools are resampled too, only the combination stays clear of zero. Each change alone is a likely gain, not an established one.';
+    $('#tr-ci-take').textContent = d.k === 'seeds' ? 'In the test we had planned, all three help: no range reaches zero.'
+      : 'If the 48 tools could have been others as well, only both changes together stay clear of zero. Each change alone is a likely gain, not a certain one.';
   });
   const fail = () => {
     const on = $('#tr-fail-sw').checked;
@@ -887,17 +932,19 @@ function demoTrain() {
   $('#tr-fail-sw').addEventListener('change', fail); fail();
   const L = [3.5, 3.25, 3, 2.75, 2.5]; let lv = 0;
   const cur = () => {
-    const el = $('#cur-chart'), s = svg(760, 190, `Curriculum level ${lv} of 4: the limit is ${L[lv]} cm`);
+    const el = $('#cur-chart'), s = svg(760, 190, `Level ${lv} of 4: the disk may stray ${L[lv]} cm`);
     add(s, 'rect', { x: 20, y: 80 - L[lv] * 18, width: 480, height: L[lv] * 36, rx: 8, fill: '#16313a' });
     add(s, 'rect', { x: 20, y: 35, width: 480, height: 90, rx: 8, fill: 'none', stroke: C.rma, 'stroke-width': 2, 'stroke-dasharray': '6 5' });
     add(s, 'line', { x1: 20, x2: 500, y1: 80, y2: 80, stroke: C.mp, 'stroke-width': 2 });
     add(s, 'text', { x: 530, y: 74, 'font-size': 30, 'font-weight': 800, fill: C.mp }, `± ${L[lv]} cm`);
     add(s, 'text', { x: 530, y: 100, 'font-size': 14, fill: C.muted }, `level ${lv} of 4`);
-    add(s, 'text', { x: 20, y: 176, 'font-size': 12, class: 'm', fill: C.muted }, 'shaded: this world’s limit · dashed: the 2.5 cm success rule');
-    el.replaceChildren(s);
+    add(s, 'text', { x: 20, y: 176, 'font-size': 12, class: 'm', fill: C.muted }, 'shaded: where the disk may be in this practice world · dashed: the real rule, 2.5 cm');
+    el.replaceChildren(s); $('#cur-ok').disabled = lv === 4; $('#cur-bad').disabled = lv === 0;
+    $('#cur-take').textContent = lv === 4 ? 'It now practises at the real rule. A failure would loosen the limit again.' : `If the disk strays more than ${L[lv]} cm, this practice push ends. ${lv ? 'One more success makes the limit stricter, a failure looser.' : 'This is the loosest limit. A success makes it stricter.'}`;
   };
   $('#cur-ok').addEventListener('click', () => { lv = Math.min(4, lv + 1); cur(); });
-  $('#cur-bad').addEventListener('click', () => { lv = Math.max(0, lv - 1); cur(); }); cur();
+  $('#cur-bad').addEventListener('click', () => { lv = Math.max(0, lv - 1); cur(); });
+  $('#cur-chart').addEventListener('level', e => { lv = e.detail; cur(); }); cur();
 }
 function demoObjects() {
   const O = D.objects;
@@ -907,10 +954,10 @@ function demoObjects() {
     footprint(s, { r: 3 }, 130, 100, 20, { fill: 'none', stroke: C.me, 'stroke-width': 2, 'stroke-dasharray': '5 5' });
     add(s, 'text', { x: 130, y: 212, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'dashed: the training disk');
     $('#obj-sketch').replaceChildren(s);
-    bars($('#obj-chart'), POL.map(([, n, c], k) => ({ label: n, value: o.v[k], color: c })), { domain: [-46, 14], unit: 'pts', w: 620, labelW: 180 });
+    bars($('#obj-chart'), POL.map(([, n, c], k) => ({ label: n, value: o.v[k], color: c })), { domain: [-46, 16], unit: 'points', w: 620, labelW: 140 });
     $('#obj-take').textContent = o.note;
   });
-  const s = svg(880, 60 + O.length * 36, 'Heatmap of the change in success per object and policy');
+  const s = svg(880, 60 + O.length * 36, 'Change in success per object and robot');
   POL.forEach(([, n], j) => add(s, 'text', { x: 265 + j * 155, y: 26, 'text-anchor': 'middle', 'font-size': 14 }, n));
   O.forEach((o, i) => {
     add(s, 'text', { x: 175, y: 64 + i * 36, 'text-anchor': 'end', 'font-size': 14 }, o.label);
@@ -922,10 +969,11 @@ function demoObjects() {
   $('#obj-heat').append(s);
   bars($('#obj-mem'), D.objectMemory.map(([l, ...v]) => ({ label: l, value: v[0], color: v[1] > 0 || v[2] < 0 ? C.me : C.grey, text: ci(v) })), { domain: [-8, 4], w: 860, labelW: 240 });
 }
-const ARM = { 'v10 best': ['best policy (v10)', BEST], stretched: ['same, before v10', C.mp], pointnet64_xyz: ['PointNet64 xyz', C.px], memory: ['memory', C.me] };
+const ARM = { 'v10 best': [NAME.final, BEST], stretched: ['before better practice', C.mp], pointnet64_xyz: [NAME.px, C.px], memory: [NAME.me, C.me] }; // keys as in novel_results.json
+const GROUP = { Control: 'ordinary', 'New heads': 'new heads', 'New structure': 'new structure', 'Everyday tools': 'everyday tools', 'all 40 new tools': 'all 40 unusual ones' };
 function demoNovel() {
   const sec = $('#d-novel'), grid = $('#nov-grid'), info = $('#nov-info');
-  const picture = t => Object.assign(new Image(), { src: 'data:image/webp;base64,' + t.img, alt: `${t.name} (${t.seed})` });
+  const picture = t => Object.assign(new Image(), { src: 'data:image/webp;base64,' + t.img, alt: t.name });
   const fams = new Map();
   for (const t of novel) if (t.group !== 'Everyday tools') { const k = t.group === 'Control' ? 'ordinary' : t.name; if (!fams.has(k)) fams.set(k, t); }
   novel.filter(t => t.group === 'Everyday tools').slice(0, 4).forEach(t => fams.set(t.name, t));
@@ -937,31 +985,31 @@ function demoNovel() {
   $('#fig-novel').append(fig);
   let last = '';
   const btns = novel.map((t, i) => {
-    if (t.group !== last) grid.append(Object.assign(document.createElement('p'), { className: 'lab', textContent: (last = t.group) }));
-    const b = Object.assign(document.createElement('button'), { title: `${t.name} (${t.seed})` });
+    if (t.group !== last) grid.append(Object.assign(document.createElement('p'), { className: 'lab', textContent: GROUP[(last = t.group)] }));
+    const b = Object.assign(document.createElement('button'), { title: t.name });
     b.append(picture(t)); b.addEventListener('click', () => pick(i)); grid.append(b); return b;
   });
   function pick(i) {
     const t = novel[i], c = Object.assign(document.createElement('div'), { className: 'chart' });
     btns.forEach((b, j) => b.setAttribute('aria-pressed', i === j));
     sec.dispatchEvent(new CustomEvent('tool', { detail: i }));
-    info.replaceChildren(Object.assign(document.createElement('h3'), { textContent: `${t.name} · tool ${t.seed}` }), c);
-    bars(c, Object.entries(ARM).map(([a, [n, color]]) => ({ label: n, value: 100 * R.per_tool[t.seed][a], color })), { w: 520, labelW: 170, rowH: 30, dec: 0 });
+    info.replaceChildren(Object.assign(document.createElement('h3'), { textContent: cap(t.name) + (t.group === 'Control' ? ', an ordinary tool' : '') }), c);
+    bars(c, Object.entries(ARM).map(([a, [n, color]]) => ({ label: n, value: 100 * R.per_tool[t.seed][a], color })), { w: 520, labelW: 160, rowH: 28, dec: 0 });
   }
   pick(0);
   const pct = d => [d.difference, d.low, d.high].map(x => 100 * x);
   buttons($('#nov-pol'), Object.values(ARM).map(a => a[0]), i => {
     const [a, [n, color]] = Object.entries(ARM)[i];
-    bars($('#nov-group'), Object.entries(R.success[a]).map(([g, v]) => ({ label: g, value: 100 * v.mean, color: g === 'Control' ? C.grey : color })), { w: 520, labelW: 140 });
-    $('#nov-group-take').textContent = `${n}, each group minus the control (points, 95 % interval over seeds and tools). `
-      + Object.entries(R.drop[a]).map(([g, d]) => `${g}: ${ci(pct(d))}, ${d.high < 0 ? 'harder' : 'not clearly harder'}`).join('. ') + '.';
+    bars($('#nov-group'), Object.entries(R.success[a]).map(([g, v]) => ({ label: GROUP[g], value: 100 * v.mean, color: g === 'Control' ? C.grey : color })), { w: 520, labelW: 140 });
+    $('#nov-group-take').textContent = `${cap(n)}, compared with the ordinary tools, in points. `
+      + Object.entries(R.drop[a]).map(([g, d]) => `${cap(GROUP[g])}: ${ci(pct(d))}, ${d.high < 0 ? 'clearly harder' : 'may be chance'}`).join('. ') + '.';
   });
   const G = Object.entries(R.comparison), planned = G.find(([k]) => k.startsWith('all'))[1];
-  bars($('#nov-gain'), G.map(([k, v]) => ({ label: k, value: 100 * v.seeds.difference, color: v.seeds.excludes_zero ? BEST : C.grey, text: ci(pct(v.seeds)) })), { domain: [-15, 35], w: 640, labelW: 140 });
-  $('#nov-gain-take').textContent = (planned.seeds.low > 0 ? 'The better training also helps on tools unlike the training ones' : 'The gain of the better training is not established on tools unlike the training ones')
-    + (planned.seeds_and_tools.low > 0 ? ', and this holds when the tools are resampled too.' : '; it is not robust to resampling the tools.')
-    + ' Shown: best policy minus the same policy before v10, points, 95 % interval over seeds.';
-  const s = svg(560, 330, 'Success of the best policy against the shape distance of each new tool'), mx = Math.max(...novel.map(t => t.distance)) * 1.05;
+  bars($('#nov-gain'), G.map(([k, v]) => ({ label: GROUP[k], value: 100 * v.seeds.difference, color: v.seeds.excludes_zero ? BEST : C.grey, text: ci(pct(v.seeds)) })), { domain: [-15, 35], w: 640, labelW: 140 });
+  $('#nov-gain-take').textContent = (planned.seeds.low > 0 ? 'The better practice of step 09 also pays off with unusual tools' : 'It is not certain that the better practice of step 09 pays off with unusual tools')
+    + (planned.seeds_and_tools.low > 0 ? ', and not only with the ones we happened to pick.' : ', and it may depend on the tools we picked.')
+    + ' Shown: the final robot minus the same robot before that practice, in points, with the likely range.';
+  const s = svg(560, 330, 'Success of the final robot against the strangeness of each tool'), mx = Math.max(...novel.map(t => t.distance)) * 1.05;
   const X = v => 50 + v / mx * 490, Y = v => 270 - v * 250, GC = { Control: C.grey, 'New heads': C.geo, 'New structure': C.me, 'Everyday tools': C.rma };
   [0, 0.5, 1].forEach(v => {
     add(s, 'line', { x1: 50, x2: 550, y1: Y(v), y2: Y(v), stroke: v ? '#1a2631' : C.line });
@@ -969,15 +1017,58 @@ function demoNovel() {
   });
   novel.forEach(t => {
     const v = R.per_tool[t.seed]['v10 best'], c = add(s, 'circle', { cx: X(t.distance), cy: Y(v), r: 6, fill: GC[t.group], stroke: '#0b1016' });
-    add(c, 'title', {}, `${t.name} (${t.seed}): ${(100 * v).toFixed(0)} %`);
+    add(c, 'title', {}, `${t.name}: ${(100 * v).toFixed(0)} %`);
   });
   Object.entries(GC).forEach(([k, c], i) => {
-    add(s, 'circle', { cx: 60 + i * 130, cy: 316, r: 5, fill: c }); add(s, 'text', { x: 70 + i * 130, y: 320, 'font-size': 12 }, k);
+    add(s, 'circle', { cx: 60 + i * 130, cy: 316, r: 5, fill: c }); add(s, 'text', { x: 70 + i * 130, y: 320, 'font-size': 12 }, GROUP[k]);
   });
-  add(s, 'text', { x: 550, y: 290, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, 'further from the training tools →');
+  add(s, 'text', { x: 550, y: 290, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, 'stranger →');
   $('#nov-dist').append(s);
   const r = R.novelty['v10 best'];
-  $('#nov-dist-take').textContent = `Best policy, one dot per tool. Rank correlation between distance and success: ${fmt(r.rho, 2)} (p = ${r.p.toFixed(2)}). Being far from the training tools does not predict failure here.`;
+  $('#nov-dist-take').textContent = `Final robot, one dot per tool. The dots do not fall towards the right: strange tools are not harder on the whole (correlation ${fmt(r.rho, 2)}, as good as none).`;
+}
+/** Sets a control as if the user had: slider, switch, n-th button, list of on/off buttons, or a figure's own case. */
+function operate([sel, v]) {
+  const e = $(sel), fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true }));
+  if (typeof v === 'object' && !Array.isArray(v)) { const [type, detail] = Object.entries(v)[0]; e.dispatchEvent(new CustomEvent(type, { detail })); return; }
+  if (e.matches('input[type=range]')) { e.value = v; fire(e, 'input'); return; }
+  if (e.matches('input')) { if (e.checked !== v) { e.checked = v; fire(e, 'change'); } return; }
+  const all = $$('button,[role=button],th,input', e), press = b => b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  if (!Array.isArray(v)) { press(all[v]); return; }
+  const on = b => (b.matches('input') ? b.checked : b.getAttribute('aria-pressed') === 'true');
+  all.forEach((b, i) => { if (v.includes(i) && !on(b)) press(b); }); // on first, a group may not be empty; then off from the last, as a chain allows
+  for (let i = all.length; i--;) if (!v.includes(i) && on(all[i])) press(all[i]);
+}
+/** Builds the "What you can change" / "Show this" box of every slide that can be operated. */
+function guides() {
+  for (const [key, g] of Object.entries(GUIDE)) {
+    const [id, tab] = key.split('/'), sec = $('#' + id), panel = tab === undefined ? $('.panel', sec) : $$('[role=tabpanel]', sec)[tab], stage = $('.stage', sec);
+    const box = Object.assign(document.createElement('aside'), { className: 'guide', innerHTML: `<h4>What you can change</h4><ul>${g.how.map(([a, b]) => `<li><b>${a}</b> ${b}</li>`).join('')}</ul>` });
+    if (g.cases) {
+      const row = Object.assign(document.createElement('div'), { className: 'try' }), say = Object.assign(document.createElement('p'), { className: 'say' });
+      say.setAttribute('aria-live', 'polite');
+      const bs = g.cases.map(c => {
+        const b = Object.assign(document.createElement('button'), { className: 'btn', textContent: c.t }); b.setAttribute('aria-pressed', false);
+        b.addEventListener('click', () => { c.set.forEach(operate); bs.forEach(x => x.setAttribute('aria-pressed', x === b)); say.textContent = c.say; });
+        row.append(b); return b;
+      });
+      const free = e => { if (e.isTrusted && !box.contains(e.target)) { bs.forEach(x => x.setAttribute('aria-pressed', false)); say.textContent = ''; } }; // the user took over
+      for (const ev of ['input', 'click']) (panel ?? $('.copy', sec)).addEventListener(ev, free);
+      box.append(Object.assign(document.createElement('h4'), { textContent: 'Show this' }), row, say);
+    }
+    if (panel && stage) { // under the 3D picture, one per tab
+      let side = $('.side', sec);
+      if (!side) { side = Object.assign(document.createElement('div'), { className: 'side' }); stage.before(side); side.append(stage); }
+      side.append(box); box.hidden = tab !== '0'; sec.addEventListener('tabchange', e => (box.hidden = e.detail !== +tab));
+    } else if (panel) { // beside the chart
+      const main = Object.assign(document.createElement('div'), { className: 'main' }); main.append(...panel.childNodes); panel.append(main, box); panel.classList.add('guided');
+    } else $('.copy', sec).append(box);
+  }
+}
+function cast() {
+  $('#cast').innerHTML = [[C.me, NAME.me, 'feels the tool out while pushing'], [C.px, NAME.px, 'is told the shape'], [C.mp, NAME.mp, 'both'], [BEST, NAME.final, 'both, after the best practice']]
+    .map(([c, n, t]) => `<span style="color:${c}">●</span> <b>${n}</b>: ${t}`).join('<br>');
+  $('#terms').innerHTML = '<tr><th>in this lecture</th><th>technically</th></tr>' + D.terms.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
 }
 /** Videos play only while their section is on screen. */
 function playVideos(sec) {
@@ -986,8 +1077,11 @@ function playVideos(sec) {
 
 /* ================= start (last) ================= */
 figPath(); figThree(); figPointNet(); figBoth(); figConfirm(); figTree(); figPosture(); figTrain(); figObjects();
-demoRule(); demoThree(); demoPointNet(); demoAblate(); demoBoth(); board(); demoConfirm(); demoScale(); demoUse(); demoTools(); progress(); demoPosture(); demoTrain(); demoObjects(); demoNovel(); checkB(); recap();
+demoRule(); demoThree(); demoPointNet(); demoAblate(); demoBoth(); board(); demoConfirm(); demoScale(); demoUse(); demoTools(); progress(); demoPosture(); demoTrain(); demoObjects(); demoNovel(); checkB(); recap(); cast(); guides();
+for (const s of sections) if (['toolcloud', 'resample', 'regions', 'novel'].includes(s.dataset.scene)) viewSwitch($('.stage', s));
 $$('[data-ev]').forEach(b => b.addEventListener('click', () => b.closest('section').dispatchEvent(new CustomEvent(b.dataset.ev))));
-const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && activate(e.target)), { rootMargin: '-50% 0px -50% 0px' });
-sections.forEach(s => io.observe(s));
+// The slide across the middle of the window is the current one. Not an IntersectionObserver: its rootMargin is ignored when the page runs in a frame of another site (claude.ai).
+let queued = false;
+const track = () => { queued = false; const s = sections.find(s => s.getBoundingClientRect().bottom > innerHeight / 2); if (s) activate(s); };
+for (const ev of ['scroll', 'resize']) addEventListener(ev, () => { if (!queued) { queued = true; requestAnimationFrame(track); } }, { passive: true });
 activate(document.getElementById(location.hash.slice(1)) || sections[0]);
