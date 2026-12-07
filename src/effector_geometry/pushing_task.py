@@ -1,6 +1,7 @@
 """Single-tool Panda pushing baseline for mjlab 1.6."""
 
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,7 @@ from .geometry_encoder import (
     tool_point_cloud_features,
 )
 from .mjlab_scene import (
+    PushedObject,
     disk_spec,
     mesh_parts,
     panda_entity,
@@ -789,6 +791,7 @@ def pushing_cfg(
     shared_posture: dict[str, float] | None = None,
     privileged_critic: bool = False,
     tolerance_curriculum: bool = False,
+    pushed_object: PushedObject | None = None,
 ):
     """Build a fixed-disk pushing task with one tool, or several tools across worlds.
 
@@ -804,6 +807,10 @@ def pushing_cfg(
 
     ``shared_posture`` (evaluation probe ``start_shared``) starts every tool from this
     one arm posture instead of its own (``mjlab_scene.shared_start_posture``).
+
+    ``pushed_object`` (evaluation, the protocol v11 object probes) replaces the
+    training disk with another object (``mjlab_scene.PushedObject``); the entity and
+    every observation, reward and success term stay the same.
 
     ``task="goal"`` pushes the disk to a point goal. ``task="path"`` pushes it along
     a reference path from its reset position (issue #10); pass ``scenarios`` (path
@@ -1079,7 +1086,7 @@ def pushing_cfg(
                     if multi
                     else panda_entity(panda_xml, tool, joint_positions=start_joints)
                 ),
-                "disk": EntityCfg(spec_fn=disk_spec),
+                "disk": EntityCfg(spec_fn=partial(disk_spec, pushed_object)),
             },
         ),
         observations={

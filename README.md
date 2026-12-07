@@ -11,7 +11,9 @@ Can one robot policy push an object with end-effectors whose shapes it has not s
 
 *Concept visualization rendered in MuJoCo; these are not policy rollouts.*
 
-This repository contains the procedural geometry generator and an experimental single-tool Panda pushing baseline. Multi-tool training and geometry-conditioned policies are not implemented yet.
+This repository contains the procedural tool generator, multi-tool PPO training of a simulated Panda (MuJoCo Warp via mjlab), and a versioned evaluation protocol that compares policies told the tool's shape, policies that infer it from the interaction (memory), and policies with both.
+
+**Main result so far.** Success on 48 test tools never used in training rose from 59 % (memory plus shape, 16 training tools) to 89 % (256 training tools including longer ones, a better-informed critic and a tolerance curriculum). On 40 tools unlike the training ones the same policy reaches 87 %. Everything is in simulation; no policy has run on a real robot. The details are in the study results below, one section per protocol, and in the interactive lecture (`lecture/geometry-aware-pushing-lecture.html`).
 
 ## Setup
 
@@ -62,9 +64,11 @@ Designs made with the older `legacy` or `coherent` generators are not supported.
 
 ## Scope and next steps
 
-Start with a Panda, one disk, one fixed low-level controller and pushing toward a goal. Integrate generated tools, establish a single-tool RL baseline, then train across multiple tools. Evaluate held-out geometries and compare against a policy without geometry input. Choose train/test splits before training; a new random seed alone does not establish out-of-distribution generalization.
+The study covers a Panda with a fixed low-level controller that pushes one object along straight and curved paths, with tools that differ in geometry only. The training and test tools are fixed in `src/effector_geometry/protocol.py` before the runs that use them; a new random seed alone does not establish out-of-distribution generalization, so the later test sets add head families and structures that the training generator never makes.
 
-Geometry validation checks compilation and structural properties, not reachability, pushing feasibility or learning. Compound collision pieces can overlap at joints, so computed mass and inertia are approximate. Varying tool assets across parallel mjlab environments remains to be implemented and benchmarked.
+Open points: training with varied objects (a smaller or a slippery disk costs 11-26 points), varied start postures, more training seeds (most results from protocol v5 on rest on three), and a real arm.
+
+Geometry validation checks compilation and structural properties, not reachability, pushing feasibility or learning. Compound collision pieces can overlap at joints, so computed mass and inertia are approximate.
 
 ## Panda integration and profiling
 
@@ -779,6 +783,80 @@ the evaluation.
   without fewer near-misses, the gain came from elsewhere. Three seeds detect only
   large differences (v5's seed spread was 2-4 points); a difference inside the
   interval is not a result.
+
+**Protocol v11: pushing other objects** (6 December, after v10's results, fixed
+before any v11 run). Every policy was trained on one disk (3 cm radius, 3 cm tall,
+100 g) and observes only its centre: the distance from the mount and to the goal,
+and its velocity. It never sees the object's shape, size or mass, so a different
+object can be noticed only through how it moves. v11 trains nothing new: existing
+checkpoints push other objects (`evaluate_path.py --probe object_<name>`,
+`PROTOCOL_VERSION = 11`).
+
+- *Objects* (`probes.OBJECTS`; one property changed each, all 3 cm tall and resting
+  flat, so the success rule's height and upright checks mean the same):
+  - size: disks of 2 and 4 cm radius;
+  - physics: 50 g and 300 g; friction 0.4 and 1.5, applied to the object's
+    contacts with the floor and the tool. Training's contacts take the larger of
+    the two surfaces' values: 1.0 with the floor, 0.7 with the tool;
+  - shape: a square box, a 2:1 rectangular box and a hexagonal prism, each with
+    the disk's footprint area (28.3 cm²). Unlike a disk, they turn when pushed
+    off-centre.
+- *Arms.* The three 256-tool policies of v5 (`memory_pointnet`, `pointnet64_xyz`,
+  `memory`) and v10's best (critic + curriculum, stretched bank), seeds 1-3, final
+  checkpoints, on all 48 test tools with the protocol paths. The normal
+  evaluations are the existing ones. A tool whose start would touch a larger object
+  (the start check grows with the object's footprint) is not evaluated under that
+  probe: 304, 306, 404 and 600 for the 4 cm disk, 304 and 600 for the rectangle,
+  600 for the hexagon.
+- *Read-outs fixed now* (`scripts/analyze_object_probe.py`). Per arm and object, the
+  change in success from the same checkpoints' normal evaluation on the tools
+  evaluated under it, paired by seed, with a 95 % bootstrap interval. An object
+  change hurts an arm if the interval lies below zero. Memory question:
+  `memory_pointnet`'s change minus `pointnet64_xyz`'s (same bank, no memory),
+  resampling each policy's seeds. The memory helps with an unannounced object if
+  that difference is positive with the interval excluding zero. The shape group is
+  the primary test; size and physics are reported alongside. v10's arm against v5's
+  `memory_pointnet` is descriptive only (another bank and training).
+
+**Protocol v12: tools unlike the training ones** (6 December, after v11's results,
+fixed before any v12 run). Every training and test tool so far is one support with
+one head; the hammers, hooks and forks changed only the head. v12 trains nothing new:
+existing checkpoints push with 48 new tools (`NOVEL_*`, `PROTOCOL_VERSION = 12`),
+which `check_training_tools` refuses for training.
+
+![The 48 new tools of protocol v12](docs/figures/story/0_new_tools_gallery.png)
+
+- *Tools*, in four groups:
+  - control (7000-7007): the training generator, new seeds;
+  - new heads (4 each): ring, rake, notch and star, on the generator's supports;
+  - new structure (4 each): two arms with a head each, a side arm beside the main
+    support, and a closed loop (`novel_tools.generate_structure`);
+  - everyday tools (12): simplified spatula, wrench, cane, brush, ladle, squeegee,
+    paint roller, hoe, racket, key, tongs and mug (`novel_tools.EVERYDAY`).
+- *Choice without a policy* (`scripts/novel_tool_bank.py`). The first seeds of each
+  family that have a start posture and move the disk at least 8 cm in at least one
+  direction of a scripted push (native MuJoCo). All 48 first candidates passed, so
+  none was left out.
+- *Arms.* v10's best (critic + curriculum), the stretched-bank policy it improved on,
+  and v5's `pointnet64_xyz` and `memory` (256 tools): seeds 1-3, final checkpoints,
+  the protocol paths.
+- *Read-outs fixed now* (`scripts/analyze_novel_tools.py`). A group is harder than the
+  control for an arm if the 95 % bootstrap interval of group minus control, resampling
+  the training seeds and the tools of each group, lies below zero. v10's gain holds on
+  unlike tools if v10's best minus the stretched-bank policy, on the 40 tools without
+  the control, has an interval over seeds above zero; it is called robust only if the
+  interval over seeds and tools is above zero too. Everything else is descriptive,
+  including the success per family (4 tools each).
+- *How different they are* (`scripts/tool_novelty.py`, descriptive). The first idea was
+  to count only tools further from the training tools than nearly all earlier test
+  tools. It was dropped before any run: the distance between surfaces in the mount
+  frame mostly measures where a bent support ends, not the shape. The distance used
+  instead compares the distances between pairs of surface points, so it does not depend
+  on how the shape is held. It is coarse (it hardly sees a star's spikes), so no tool is
+  chosen or left out by it. Median distance to the nearest of the 384 tools in the
+  two 256-tool training banks: 0.15 cm for the earlier 48 test tools, 0.13 control, 0.17
+  new heads, 0.31 new structure, 0.18 everyday tools. 15 of the 40 new tools are further
+  away than 90 % of the earlier test tools.
 
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
@@ -1633,6 +1711,128 @@ categories as in v9)
   points (intervals exclude zero); both together lose 2.4 (interval includes
   zero). These 8 tools are the only set where no arm improves.
 
+### Study results (protocol v11)
+
+Evaluation jobs 25a-25d on 1/7 MIG slices on 5-6 December at `791f290`: the
+nine object probes on the 48 test tools for v5's three 256-tool arms and v10's
+best arm, seeds 1-3, scenario seed 2002, 128 episodes per path. Each probe is
+compared with the same checkpoints' normal evaluation on the same tools. The
+analysis ran in job 25d (`outputs/analysis_v11/objects.txt`). The four jobs used
+about 2 GPU-hours. The policies were trained only with the 3 cm, 100 g disk and
+are not told which object they push, so this measures zero-shot transfer.
+
+**Change in success from the normal evaluation** (points, both path types,
+paired by seed, 95 % bootstrap; tools that would start touching a larger object
+are left out of both evaluations; in brackets: success under the probe)
+
+| Probe | Tools | memory_pointnet | pointnet64_xyz | memory | v10 both |
+| --- | --- | --- | --- | --- | --- |
+| normal success | 48 | 76.0 % | 75.8 % | 61.0 % | 89.4 % |
+| disk 2 cm | 48 | **−21.0** (55.0) | **−20.5** (55.3) | **−20.8** (40.1) | **−26.1** (63.3) |
+| disk 4 cm | 44 | −0.1 (77.0) | +1.4 (78.0) | +2.3 (65.5) | +1.7 (90.8) |
+| 50 g | 48 | −3.7 | −3.1 | −3.1 | −4.2 |
+| 300 g | 48 | +4.3 | +2.0 | +3.3 | +4.0 |
+| friction 0.4 | 48 | **−12.2** | **−12.2** | **−12.9** | **−10.7** |
+| friction 1.5 | 48 | −3.8 | −1.5 | −5.8 | −6.5 |
+| square | 48 | −4.4 | −2.1 | −3.5 | −3.9 |
+| rectangle 2:1 | 46 | −8.4 | −3.9 | −8.7 | −5.4 |
+| hexagon | 47 | −1.4 | −0.6 | −2.3 | −1.7 |
+| *group size* | | −10.5 | −9.6 | −9.3 | −12.2 |
+| *group physics* | | −3.8 | −3.7 | −4.6 | −4.4 |
+| *group shape* | | −4.8 | −2.2 | −4.8 | −3.7 |
+
+Every interval excludes zero except the 4 cm disk for `memory_pointnet` and
+`pointnet64_xyz`.
+
+**Memory question** (`memory_pointnet`'s change minus `pointnet64_xyz`'s;
+bootstrap over each policy's seeds): shape group (primary) **−2.6 [−3.2, −1.9]**,
+size −1.0 [−4.7, +2.7], physics −0.1 [−1.0, +0.7]. Per probe the intervals exclude
+zero for the rectangle (−4.5), square (−2.3), hexagon (−0.9), friction 1.5 (−2.3)
+and 300 g (+2.3).
+
+- **The policies transfer to some objects and not to others.** A larger disk costs
+  nothing, and the hexagon, the 50 g disk and the square cost 1-4 points. A
+  smaller disk costs 21-26 points and a slippery one 11-13, in every arm. A likely
+  reading, not tested here: the policy sees only the centre, so with a 2 cm disk
+  the rim is 1 cm further from the tool than it learnt, and a slippery disk keeps
+  sliding after a push. The heavier disk helps every arm (+2 to +4).
+- **The memory does not help with an unannounced object; by the fixed read-out the
+  answer is no.** On shapes, `memory_pointnet` loses 2.6 points more than the
+  shape-only control, mostly on the rectangle (8.4 against 3.9). Memory alone
+  (`memory`) loses as much as `memory_pointnet` (4.8). So the history the policies
+  use to adapt to a tool does not carry over to an object that turns when pushed;
+  if anything, the memory arms are more fitted to the disk.
+- **v10's best arm stays the best under every probe** (63-93 %), but loses about as
+  much as v5's `memory_pointnet`: descriptively −1.7 [−3.8, +0.5] points more on
+  size, −0.5 [−1.1, +0.2] on physics, and +1.1 [+0.7, +1.5] less on shape. Its gains
+  come from better pushing, not from more robustness to the object.
+- **Three seeds per arm.** A bootstrap over three values gives narrow intervals
+  that understate the uncertainty, so read differences of 1-2 points with care.
+  The large effects (2 cm disk, friction 0.4, rectangle) are clear in every arm.
+
+### Study results (protocol v12)
+
+Job 26a on a 1/7 MIG slice on 7 December at `8419e5a`: the 48 new tools, four arms,
+seeds 1-3, scenario seed 2002, 128 episodes per path type (576 evaluations, about 0.25
+GPU-hours with the videos). The analysis ran in the same job
+(`outputs/analysis_v12/novel_tools.txt`). Nothing was trained.
+
+![Success per group of new tools](docs/figures/story/6_new_tools.png)
+
+**Success per group** (%, both path types, mean ± sd over seeds)
+
+| Arm | Control (8) | New heads (16) | New structure (12) | Everyday (12) | All 40 new |
+| --- | --- | --- | --- | --- | --- |
+| v10 best | 92.7 ± 0.6 | 83.7 ± 3.7 | 89.3 ± 0.8 | 89.3 ± 1.2 | 87.1 |
+| stretched | 86.3 ± 2.8 | 76.6 ± 4.3 | 78.1 ± 5.7 | 79.7 ± 3.3 | 78.0 |
+| pointnet64_xyz | 87.7 ± 4.7 | 74.1 ± 5.8 | 67.4 ± 7.8 | 80.5 ± 9.2 | 74.0 |
+| memory | 68.2 ± 11.9 | 54.7 ± 9.6 | 67.8 ± 15.3 | 63.9 ± 15.4 | 61.4 |
+
+**New group minus control** (points, 95 % bootstrap over seeds and tools)
+
+| Arm | New heads | New structure | Everyday |
+| --- | --- | --- | --- |
+| v10 best | **−8.9 [−18.3, −1.3]** | −3.4 [−8.4, +1.7] | −3.4 [−9.7, +2.3] |
+| stretched | −9.8 [−20.6, +0.2] | −8.2 [−20.6, +3.3] | −6.6 [−15.4, +2.2] |
+| pointnet64_xyz | −13.6 [−31.1, +5.9] | −20.3 [−41.2, +2.1] | −7.2 [−23.9, +12.1] |
+| memory | −13.5 [−34.9, +9.5] | −0.4 [−23.4, +21.4] | −4.2 [−26.5, +16.4] |
+
+**Success per family** (%, 4 tools each, descriptive)
+
+| Arm | Ring | Rake | Notch | Star | Two arms | Side arm | Loop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| v10 best | 85.5 | 68.9 | 93.1 | 87.5 | 89.5 | 90.3 | 88.2 |
+| stretched | 73.8 | 69.8 | 89.5 | 73.2 | 74.3 | 86.7 | 73.3 |
+| pointnet64_xyz | 78.4 | 48.2 | 91.5 | 78.4 | 44.7 | 73.4 | 84.0 |
+| memory | 29.5 | 46.4 | 85.0 | 57.9 | 57.6 | 80.6 | 65.1 |
+
+- **The best policy carries over to most tools unlike the training ones.** It reaches
+  87.1 % on the 40 new tools and at least 80 % on 33 of them. By the fixed read-out only
+  the new heads are harder than the control. For new structures and everyday tools a
+  loss is not established, which is not proof that there is none: the intervals reach
+  −8 and −10 points.
+- **v10's gain holds, and it is robust.** v10's best minus the stretched-bank policy on
+  the 40 new tools: **+9.1** points, [+6.8, +11.8] over seeds and [+4.8, +13.4] over
+  seeds and tools. In the new heads alone, the second interval includes zero
+  ([−1.1, +15.3]).
+- **Rakes are the weak spot.** Tools 7202 and 7203 reach 55 % and 48 % with the best
+  policy, and v10's training did not help on rakes (68.9 against 69.8 %). The other three
+  new heads are at 86-93 %. Among the everyday tools the hoe and the squeegee are lowest
+  (73 % each). Why these fail was not analysed.
+- **Shape distance does not predict success** (rank correlation over the 48 tools: −0.07
+  for v10's best, p = 0.65; −0.26 for `pointnet64_xyz`, p = 0.07). The furthest family,
+  two arms, is at 89.5 %. The distance is coarse, so this does not say that shape does
+  not matter.
+- **For the three other arms no group is harder by the fixed read-out, but their
+  intervals are wide.** `pointnet64_xyz` drops most in the point estimates (two arms
+  44.7 %). It was trained on another bank than v10's best and the stretched policy, so
+  this is no clean test of memory.
+- **Simulation accuracy.** In the contact check of the 48 tools (native MuJoCo against
+  MuJoCo Warp, 144 scripted pushes) the median difference in the final disk position was
+  0.15 cm, and 17 pushes on 14 tools differed by more than 1 cm (7001, 7006, 7007, 7101,
+  7102, 7300, 7402, 7602, 7700, 7702, 7703, 7806, 7808, 7811). None of the four tools named
+  above as weak is among them.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
@@ -1688,6 +1888,12 @@ top. Batch jobs stop at their time limit; continue an interrupted run with
 can run several evaluate stages at once with `deploy/ucloud/parallel.sh 'COMMAND'
 'COMMAND' ...`, which fails if any of them fails.
 
+**Story figures and videos.** `scripts/plot_story.py` draws the overview figures in
+`docs/figures/story` from this README's published numbers. `deploy/ucloud/story_videos.sh`
+renders rollout videos (MP4 and GIF) of the main steps and limits. Their tools, path and
+training seed were fixed before any video was seen, and each panel states the episode's
+outcome and, where evaluated, the checkpoint's measured success on that tool.
+
 ## Working together
 
 - `main` holds reviewed, reproducible milestones; `dev` is the integration branch.
@@ -1704,8 +1910,10 @@ poses are reachable and that the test set contains no training designs.
 
 ## Layout
 
-- `src/effector_geometry/`: geometry generation, export, inspection and validation.
-- `tests/`: existing geometry regression tests.
-- `outputs/`: local generated assets, not tracked.
-
-The next research step is multi-tool integration and evaluation on held-out geometries.
+- `src/effector_geometry/`: tool generation and validation, the simulated scene and task, the policies, and the evaluation protocol (`protocol.py`).
+- `scripts/`: training, evaluation, analysis, figures and rollout videos.
+- `deploy/ucloud/`: running the jobs on UCloud.
+- `tests/`: regression tests.
+- `docs/figures/`: figures used in this README.
+- `lecture/`: the interactive lecture (one HTML file) and its sources.
+- `outputs/`: local generated assets and results, not tracked.

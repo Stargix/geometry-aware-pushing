@@ -6,6 +6,12 @@ evaluate_path.py does (``--mesh-parts`` tool, the checkpoint's policy network an
 geometry observation taken from its run name: ``policy_from_run_name``, ``_geo_``). Without a
 checkpoint (``LABEL=random``) the run uses random actions, to test the rendering.
 
+A panel can have its own tool and diagnostic probe, ``LABEL=CHECKPOINT@tool=7100@probe=
+object_slippery`` (the object probes, ``cloud_fixed`` and the memory probes), to show one
+policy with several tools, objects or disturbed inputs. ``--columns`` arranges many panels
+as a grid. With ``--eval-root`` each panel also states the checkpoint's measured success
+on that tool (and probe) from the saved evaluations on the same path set.
+
 Every second step (25 frames per second, real time) world 0 is copied into a
 native MuJoCo model and rendered from a fixed camera, with the reference path
 (green), its four checkpoints (larger green dots) and the disk's trail (blue)
@@ -16,6 +22,7 @@ episode by episode, and the start pose has reset noise).
 """
 
 import argparse
+import json
 import os
 import sys
 from dataclasses import asdict
@@ -33,13 +40,23 @@ from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
+from effector_geometry.geometry_encoder import POINT_CLOUD_LAYOUTS  # noqa: E402
+from effector_geometry.mjlab_scene import mesh_parts  # noqa: E402
 from effector_geometry.paths import load_scenarios  # noqa: E402
 from effector_geometry.policies import (  # noqa: E402
     geometry_mode_for_policy,
     policy_from_run_name,
     runner_cfg,
 )
-from effector_geometry.pushing_task import pushing_cfg
+from effector_geometry.probes import (  # noqa: E402
+    FIXED_CLOUD_TOOL,
+    OBJECT_PROBES,
+    memory_reset_interval,
+    probe_clouds,
+    probe_object,
+)
+from effector_geometry.protocol import protocol_tool  # noqa: E402
+from effector_geometry.pushing_task import pushing_cfg, replace_tool_clouds  # noqa: E402
 
 STEPS = 500  # the evaluation horizon (10 s)
 FRAME_EVERY = 2  # 50 Hz control, 25 frames per second
@@ -69,21 +86,60 @@ def add_sphere(scene, position, radius, rgba):
     scene.ngeom += 1
 
 
-def rollout(args, label, checkpoint, params):
+def parse_panel(item, default_tool):
+    """Label, checkpoint (None: random actions), tool and probe of one ``--run``."""
+    label, _, target = item.partition("=")
+    target, *options = target.split("@")
+    tool, probe = default_tool, None
+    for option in options:
+        key, _, value = option.partition("=")
+        if key == "tool":
+            tool = int(value)
+        elif key == "probe" and (
+            value in (*OBJECT_PROBES, "cloud_fixed") or memory_reset_interval(value) is not None
+        ):
+            probe = value
+        else:
+            raise ValueError(f"Unknown panel option {option!r} in {item!r}")
+    if tool is None:
+        raise ValueError(f"{item!r} needs @tool=SEED or --tool-seed")
+    return label, None if target in ("", "random") else Path(target), tool, probe
+
+
+def measured_success(root, checkpoint, tool, probe, scenarios):
+    """Success of the saved evaluation of this checkpoint, tool and probe, or None."""
+    name = f"{checkpoint.parent.name}_{checkpoint.stem}_tool{tool}_{scenarios.stem}"
+    name += f"_probe-{probe}" if probe else ""
+    # A normal evaluation's folder goes on with its time stamp, a probe's with "_probe-".
+    found = sorted(root.glob(f"{name}_2*/results.json"))
+    if not found:
+        return None
+    families = json.loads(found[-1].read_text())["families"].values()
+    success = [s for f in families for s in f["success"]]
+    return sum(success) / len(success), len(success)
+
+
+def rollout(args, checkpoint, params, tool, probe):
     """Run one episode and return its frames and outcome."""
     name = checkpoint.parent.name if checkpoint else ""
     geometry = "_geo_" in name
     policy_kind = policy_from_run_name(name)
     cfg = pushing_cfg(
         args.panda_xml,
-        args.tool_seed,
+        tool,
         1,
         task="path",
         scenarios=[params],
         geometry_obs=geometry_mode_for_policy(policy_kind, geometry),
         mesh_tools=True,
+        pushed_object=probe_object(probe),
     )
     cfg.seed = args.seed
+    if probe == "cloud_fixed":
+        mode = geometry_mode_for_policy(policy_kind, geometry)
+        count, channels = POINT_CLOUD_LAYOUTS[mode]
+        shown, wrong = (mesh_parts(protocol_tool(t)) for t in (tool, FIXED_CLOUD_TOOL))
+        replace_tool_clouds(cfg, probe_clouds(probe, shown, 1, count, channels, wrong))
     cfg.episode_length_s = 11.0  # longer than STEPS: no reset during the episode
     raw = ManagerBasedRlEnv(cfg, device=args.device)
     agent = runner_cfg(policy_kind)
@@ -92,6 +148,7 @@ def rollout(args, label, checkpoint, params):
         runner = MjlabOnPolicyRunner(env, asdict(agent), device=args.device)
         runner.load(str(checkpoint), load_cfg={"actor": True}, map_location=args.device)
         policy = runner.get_inference_policy(device=args.device)
+        actor = getattr(runner.alg, "_raw_actor", None) or runner.alg.actor
     else:
         generator = torch.Generator(device="cpu").manual_seed(args.seed)
 
@@ -119,6 +176,9 @@ def rollout(args, label, checkpoint, params):
     )
     model.mat_reflectance[:] = 0.0  # no floor reflections: clearer images
 
+    interval = memory_reset_interval(probe)
+    if interval is not None and not checkpoint:
+        raise ValueError(f"{probe} needs a checkpoint")
     frames, trail = [], []
     observations = env.get_observations()
     with (
@@ -126,6 +186,8 @@ def rollout(args, label, checkpoint, params):
         torch.inference_mode(),
     ):
         for step in range(args.steps):
+            if interval is not None and step % interval == 0:
+                actor.reset()
             observations, _, _, _ = env.step(policy(observations))
             if step % 10 == 0:
                 trail.append(disk.root_link_pos_w[0, :2].cpu().numpy().copy())
@@ -152,16 +214,29 @@ def rollout(args, label, checkpoint, params):
     return frames, outcome
 
 
-def label_frames(frames, title, outcome):
+def grid(panels, columns):
+    """One frame of every panel, arranged in rows of ``columns`` (padded with white)."""
+    rows = []
+    for start in range(0, len(panels), columns):
+        row = list(panels[start : start + columns])
+        row += [np.full_like(panels[0], 255)] * (columns - len(row))
+        rows.append(np.concatenate(row, axis=1))
+    return np.concatenate(rows, axis=0)
+
+
+def label_frames(frames, title, outcome, measured=None):
     big, small = font(20), font(15)
     out = []
     for frame in frames:
         image = Image.fromarray(frame)
         draw = ImageDraw.Draw(image)
-        draw.rectangle([0, 0, image.width, 54], fill=(0, 0, 0))
+        draw.rectangle([0, 0, image.width, 74 if measured else 54], fill=(0, 0, 0))
         draw.text((10, 4), title, fill=(255, 255, 255), font=big)
         colour = (120, 230, 140) if outcome == "success" else (255, 150, 130)
-        draw.text((10, 31), outcome, fill=colour, font=small)
+        draw.text((10, 31), f"this episode: {outcome}", fill=colour, font=small)
+        if measured:
+            text = f"measured success: {100 * measured[0]:.0f} % of {measured[1]} episodes"
+            draw.text((10, 51), text, fill=(210, 210, 210), font=small)
         out.append(np.asarray(image))
     return out
 
@@ -174,13 +249,17 @@ def main():
     parser.add_argument("--scenarios", type=Path, required=True)
     parser.add_argument("--family", choices=("straight", "curve"), default="curve")
     parser.add_argument("--case", type=int, default=0, help="Path index within the family")
-    parser.add_argument("--tool-seed", type=int, required=True)
+    parser.add_argument("--tool-seed", type=int, help="Tool of panels without @tool=SEED")
     parser.add_argument(
         "--run",
         action="append",
         required=True,
-        metavar="LABEL=CHECKPOINT",
-        help="A panel: label and checkpoint (or 'random'); repeat per policy",
+        metavar="LABEL=CHECKPOINT[@tool=SEED][@probe=NAME]",
+        help="A panel: label and checkpoint (or 'random'); repeat per panel",
+    )
+    parser.add_argument("--columns", type=int, help="Panels per row (default: all in one row)")
+    parser.add_argument(
+        "--eval-root", type=Path, help="Saved evaluations (outputs/eval), to state success rates"
     )
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--device", default="cuda:0")
@@ -201,13 +280,18 @@ def main():
 
     panels = []
     for item in args.run:
-        label, _, target = item.partition("=")
-        checkpoint = None if target in ("", "random") else Path(target)
-        frames, outcome = rollout(args, label, checkpoint, params)
-        title = f"{label} | tool {args.tool_seed} | {args.family} path {args.case}"
-        panels.append(label_frames(frames, title, outcome))
-        print(f"{label}: {outcome}")
-    video = [np.concatenate(row, axis=1) for row in zip(*panels)]
+        try:
+            label, checkpoint, tool, probe = parse_panel(item, args.tool_seed)
+        except ValueError as error:
+            parser.error(str(error))
+        frames, outcome = rollout(args, checkpoint, params, tool, probe)
+        measured = None
+        if args.eval_root and checkpoint:
+            measured = measured_success(args.eval_root, checkpoint, tool, probe, args.scenarios)
+        title = f"{label} | tool {tool}"
+        panels.append(label_frames(frames, title, outcome, measured))
+        print(f"{title}{f' | {probe}' if probe else ''}: {outcome}, measured {measured}")
+    video = [grid(frames, args.columns or len(panels)) for frames in zip(*panels)]
 
     import imageio.v2 as imageio
 

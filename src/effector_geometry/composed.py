@@ -13,8 +13,16 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .geometry import bounds, inside, quaternion
-from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Part, Tool
+from .model import CONFIRMATION_SHAPES, NOVEL_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Part, Tool
 from .shaped import ShapeBuilder, bezier
+
+
+def extrude(xy, half_thickness):
+    """Vertices of the prism over a planar polygon, centred on z = 0."""
+    xy = np.asarray(xy, dtype=float)
+    return np.vstack(
+        [np.column_stack((xy, np.full(len(xy), z))) for z in (-half_thickness, half_thickness)]
+    )
 
 
 class AssemblyBuilder(ShapeBuilder):
@@ -229,6 +237,8 @@ class AssemblyBuilder(ShapeBuilder):
                 )
                 last = self.convex(vertices, bar, role, pos=center, rotation=rotation)
             return last
+        if shape in NOVEL_SHAPES:
+            return self.novel_contact(center, parent, rotation, shape, r)
         if shape == "diamond":
             symmetric = rng.random() < 0.2
             positive = np.ones(3) if symmetric else rng.uniform(0.7, 1.3, 3)
@@ -299,6 +309,75 @@ class AssemblyBuilder(ShapeBuilder):
             vertices = np.vstack((bottom, top))
         return self.convex(vertices, parent, role, pos=center, rotation=rotation)
 
+    def novel_contact(self, center, parent, rotation, shape, r):
+        """Protocol v12's head families (``NOVEL_SHAPES``), flat in the local x-y plane.
+
+        The first piece holds the port at the local origin; the rest lies towards +Y.
+        """
+        rng = self.rng
+        role = f"head:{shape}"
+        t = float(rng.uniform(0.004, 0.009))  # half-thickness
+
+        def piece(xy, parent):
+            return self.convex(extrude(xy, t), parent, role, pos=center, rotation=rotation)
+
+        if shape == "ring":
+            # A closed ring of 16 segments with an open middle; the port is in its rim.
+            radius = float(rng.uniform(0.028, 0.050))
+            width = float(rng.uniform(0.004, 0.008))
+            stretch = float(rng.uniform(0.7, 1.3))
+            angles = (np.arange(17) - 0.5) * 2 * np.pi / 16
+            for a, b in zip(angles, angles[1:]):
+                xy = [
+                    ((radius + d) * np.sin(v) * stretch, radius - (radius + d) * np.cos(v))
+                    for v, d in ((a, -width), (a, width), (b, width), (b, -width))
+                ]
+                parent = piece(xy, parent)
+            return parent
+        if shape == "rake":
+            # A long bar with five to eight short teeth.
+            half = float(rng.uniform(0.050, 0.090))
+            bar_y = float(rng.uniform(0.005, 0.009))
+            teeth = int(rng.integers(5, 9))
+            length = float(rng.uniform(0.012, 0.028))
+            width = half / teeth * float(rng.uniform(0.3, 0.5))
+            bar = piece([(-half, -bar_y), (half, -bar_y), (half, bar_y), (-half, bar_y)], parent)
+            for x in np.linspace(-half + width, half - width, teeth):
+                last = piece(
+                    [(x - width, bar_y), (x + width, bar_y),
+                     (x + 0.6 * width, bar_y + length), (x - 0.6 * width, bar_y + length)],
+                    bar,
+                )  # fmt: skip
+            return last
+        if shape == "notch":
+            # A V opening towards +Y, on a small block that holds the port.
+            block = 0.35 * r
+            hub = piece(
+                [(-block, -block), (block, -block), (block, block), (-block, block)], parent
+            )
+            angle = float(rng.uniform(0.45, 1.0))  # half the opening angle (rad)
+            width = float(rng.uniform(0.004, 0.008))
+            apex = width / np.sin(angle)
+            for sign in (-1, 1):
+                length = float(rng.uniform(0.045, 0.080))
+                along = length * np.array([np.sin(angle), np.cos(angle)])
+                across = width * np.array([np.cos(angle), -np.sin(angle)])
+                xy = np.array([(0, -apex), along + across, along - across, (0, apex)])
+                xy[:, 0] *= sign
+                last = piece(xy + [0, block], hub)
+            return last
+        # Star: five to seven pointed spikes around a polygonal hub.
+        spikes = int(rng.integers(5, 8))
+        inner = float(rng.uniform(0.010, 0.017))
+        angles = (np.arange(spikes + 1) - 0.5) * 2 * np.pi / spikes
+        corners = inner * np.column_stack((np.sin(angles), np.cos(angles)))
+        hub = piece(corners[:-1], parent)
+        for a, b in zip(corners, corners[1:]):
+            middle = (a + b) / np.linalg.norm(a + b)
+            tip = middle * float(rng.uniform(0.035, 0.065))
+            last = piece([a, b, tip + 0.1 * (b - a), tip - 0.1 * (b - a)], hub)
+        return last
+
     def attach_contact(self, anchor, parent, basis, rotation, shape):
         """Move the terminal along the support axis until its surface meets the port."""
         start = len(self.parts)
@@ -307,8 +386,8 @@ class AssemblyBuilder(ShapeBuilder):
             # The existing shell's attachment is already on its rim.
             return
         # Multi-piece heads of the held-out families attach by their first piece
-        # (hub, shank or crossbar), which holds the port.
-        first_only = shape in UNSEEN_SHAPES + CONFIRMATION_SHAPES
+        # (hub, shank, crossbar or rim), which holds the port.
+        first_only = shape in UNSEEN_SHAPES + CONFIRMATION_SHAPES + NOVEL_SHAPES
         heads = self.parts[start : start + 1] if first_only else self.parts[start:]
         direction = basis[:, 2]
 
@@ -394,7 +473,7 @@ def generate_composed(seed: int, cfg: GeneratorConfig) -> Tool:
         # Independent terminal orientation: face-on, sideways and tilted crosses
         # are all possible, even on the same support program.
         rotation = basis @ Rotation.random(random_state=rng).as_matrix()
-        if shape == "scoop" and np.dot(rotation[:, 1], basis[:, 2]) < 0:
+        if shape in ("scoop", *NOVEL_SHAPES) and np.dot(rotation[:, 1], basis[:, 2]) < 0:
             rotation = rotation @ Rotation.from_euler("z", np.pi).as_matrix()
         b.attach_contact(anchor, parent, basis, rotation, shape)
         tool = Tool(seed, f"{style}:{bends}bends:{shape}", tuple(b.parts), cfg, attempt)

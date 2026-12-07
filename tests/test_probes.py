@@ -11,6 +11,7 @@ from effector_geometry.probes import (
     MEMORY_WINDOW_PROBES,
     MEMORY_WINDOWS,
     NOISE_STD,
+    OBJECT_PROBES,
     OFFSET_PROBES,
     POSE_ROTATION_DEG,
     POSE_TRANSLATION_M,
@@ -36,7 +37,8 @@ def clouds(probe, channels=6, worlds=8, count=64, tool=TOOL):
 
 
 def test_every_probe_is_described_and_of_exactly_one_kind():
-    kinds = (set(CLOUD_PROBES), set(MEMORY_PROBES), set(POSTURE_PROBES), set(OFFSET_PROBES))
+    kinds = (set(CLOUD_PROBES), set(MEMORY_PROBES), set(POSTURE_PROBES), set(OFFSET_PROBES),
+             set(OBJECT_PROBES))  # fmt: skip
     assert set(PROBES) == set.union(*kinds)
     assert sum(len(k) for k in kinds) == len(PROBES)
 

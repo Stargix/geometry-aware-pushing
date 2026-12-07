@@ -6,8 +6,8 @@ results. Without --checkpoint, random actions are evaluated as a reference.
 --probe evaluates under a diagnostic probe (effector_geometry/probes.py): the
 observed point cloud is altered, or a recurrent policy's memory is cleared every
 step (or every k steps), or the arm starts from another posture (a shared one, or
-the tool's own moved by a start offset); compare with the same checkpoint's normal
-evaluation.
+the tool's own moved by a start offset), or another object than the training disk
+is pushed (protocol v11); compare with the same checkpoint's normal evaluation.
 --save-hidden N also saves a recurrent policy's hidden state and observed state
 for the first N episodes of each path type every HIDDEN_EVERY steps
 (<family>_hidden.npz), for scripts/analyze_hidden_state.py.
@@ -28,7 +28,7 @@ from effector_geometry.geometry_encoder import (
     PointNetEncoder,
     tool_point_cloud_features,
 )
-from effector_geometry.mjlab_scene import mesh_parts
+from effector_geometry.mjlab_scene import mesh_parts, start_posture, validate_start
 from effector_geometry.model import Tool
 from effector_geometry.paths import FAMILIES, load_scenarios
 from effector_geometry.policies import (
@@ -46,6 +46,7 @@ from effector_geometry.probes import (
     PROBES,
     memory_reset_interval,
     probe_clouds,
+    probe_object,
     region_is_empty,
     start_offset,
 )
@@ -100,6 +101,7 @@ def evaluate_family(args, tool, params):
         geometry_obs=geometry_mode_for_policy(args.policy, args.geometry_obs),
         mesh_tools=args.mesh_parts,
         shared_posture=args.shared_posture,
+        pushed_object=probe_object(args.probe),
     )
     cfg.seed = args.seed
     if args.probe in CLOUD_PROBES:
@@ -287,9 +289,20 @@ def main():
         # Needs a higher start than start_shared_in_range allows: no evaluation.
         print(f"Tool {shown.seed} cannot start from {args.start_posture}: not evaluated")
         return
+    pushed = probe_object(args.probe)
+    if pushed is not None:
+        sim_tool = mesh_parts(shown) if args.mesh_parts else shown
+        try:
+            own = start_posture(args.panda_xml, sim_tool)
+            validate_start(args.panda_xml, sim_tool, own, pushed)
+        except ValueError:
+            # The larger object's reset region reaches the tool at its start pose.
+            print(f"Tool {shown.seed} would touch the object of {args.probe} at its start: "
+                  "not evaluated")  # fmt: skip
+            return
     offset = start_offset(args.probe)
     if offset is not None:
-        from effector_geometry.mjlab_scene import offset_posture, validate_start
+        from effector_geometry.mjlab_scene import offset_posture
         from effector_geometry.panda import PUSHING_START_JOINTS
 
         sim_tool = mesh_parts(shown) if args.mesh_parts else shown
@@ -317,6 +330,7 @@ def main():
         "save_hidden": args.save_hidden,
         "start_posture": str(args.start_posture) if args.start_posture else None,
         "start_offset_m": list(offset) if offset is not None else None,
+        "pushed_object": asdict(pushed) if pushed is not None else None,
         "families": {},
     }
     for family in FAMILIES:

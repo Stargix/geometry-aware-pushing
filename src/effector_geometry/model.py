@@ -16,7 +16,9 @@ UNSEEN_SHAPES = ("hammer", "hook")
 # Protocol v4's confirmation family: added after every design decision so far, and
 # used only for the final confirmation evaluation (never trained on or tuned with).
 CONFIRMATION_SHAPES = ("fork",)
-ALL_SHAPES = COMPOSED_SHAPES + UNSEEN_SHAPES + CONFIRMATION_SHAPES
+# Protocol v12's new head families: evaluation only, as above.
+NOVEL_SHAPES = ("ring", "rake", "notch", "star")
+ALL_SHAPES = COMPOSED_SHAPES + UNSEEN_SHAPES + CONFIRMATION_SHAPES + NOVEL_SHAPES
 
 
 @dataclass(frozen=True)

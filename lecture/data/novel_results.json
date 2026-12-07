@@ -1,0 +1,775 @@
+{
+  "groups": {
+    "Control": [
+      7000,
+      7001,
+      7002,
+      7003,
+      7004,
+      7005,
+      7006,
+      7007
+    ],
+    "New heads": [
+      7100,
+      7101,
+      7102,
+      7103,
+      7200,
+      7201,
+      7202,
+      7203,
+      7300,
+      7301,
+      7302,
+      7303,
+      7400,
+      7401,
+      7402,
+      7403
+    ],
+    "New structure": [
+      7500,
+      7501,
+      7502,
+      7503,
+      7600,
+      7601,
+      7602,
+      7603,
+      7700,
+      7701,
+      7702,
+      7703
+    ],
+    "Everyday tools": [
+      7800,
+      7801,
+      7802,
+      7803,
+      7804,
+      7805,
+      7806,
+      7807,
+      7808,
+      7809,
+      7810,
+      7811
+    ]
+  },
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "success": {
+    "v10 best": {
+      "Control": {
+        "mean": 0.9267578125,
+        "std": 0.006098630857810936,
+        "per_seed": [
+          0.931640625,
+          0.9287109375,
+          0.919921875
+        ]
+      },
+      "New heads": {
+        "mean": 0.83740234375,
+        "std": 0.03743321511738817,
+        "per_seed": [
+          0.858154296875,
+          0.85986328125,
+          0.794189453125
+        ]
+      },
+      "New structure": {
+        "mean": 0.8932291666666666,
+        "std": 0.007832818629893207,
+        "per_seed": [
+          0.8857421875,
+          0.9013671875,
+          0.892578125
+        ]
+      },
+      "Everyday tools": {
+        "mean": 0.8930121527777777,
+        "std": 0.011670425051865248,
+        "per_seed": [
+          0.900390625,
+          0.8795572916666666,
+          0.8990885416666666
+        ]
+      }
+    },
+    "stretched": {
+      "Control": {
+        "mean": 0.8634440104166666,
+        "std": 0.027631427092043286,
+        "per_seed": [
+          0.83154296875,
+          0.8798828125,
+          0.87890625
+        ]
+      },
+      "New heads": {
+        "mean": 0.7657877604166666,
+        "std": 0.04262987078061356,
+        "per_seed": [
+          0.7724609375,
+          0.8046875,
+          0.72021484375
+        ]
+      },
+      "New structure": {
+        "mean": 0.7811414930555555,
+        "std": 0.05745450392955988,
+        "per_seed": [
+          0.841796875,
+          0.7740885416666666,
+          0.7275390625
+        ]
+      },
+      "Everyday tools": {
+        "mean": 0.7973090277777778,
+        "std": 0.03327060731606549,
+        "per_seed": [
+          0.7591145833333334,
+          0.8128255208333334,
+          0.8199869791666666
+        ]
+      }
+    },
+    "pointnet64_xyz": {
+      "Control": {
+        "mean": 0.8771158854166666,
+        "std": 0.046929222111823175,
+        "per_seed": [
+          0.92529296875,
+          0.83154296875,
+          0.87451171875
+        ]
+      },
+      "New heads": {
+        "mean": 0.7412923177083334,
+        "std": 0.057683529348994685,
+        "per_seed": [
+          0.7060546875,
+          0.807861328125,
+          0.7099609375
+        ]
+      },
+      "New structure": {
+        "mean": 0.6739366319444445,
+        "std": 0.07813336362928569,
+        "per_seed": [
+          0.5989583333333334,
+          0.7548828125,
+          0.66796875
+        ]
+      },
+      "Everyday tools": {
+        "mean": 0.8053385416666666,
+        "std": 0.09231543562817211,
+        "per_seed": [
+          0.7027994791666666,
+          0.8818359375,
+          0.8313802083333334
+        ]
+      }
+    },
+    "memory": {
+      "Control": {
+        "mean": 0.681640625,
+        "std": 0.1191316194726602,
+        "per_seed": [
+          0.59228515625,
+          0.6357421875,
+          0.81689453125
+        ]
+      },
+      "New heads": {
+        "mean": 0.546875,
+        "std": 0.09611857023921196,
+        "per_seed": [
+          0.468994140625,
+          0.517333984375,
+          0.654296875
+        ]
+      },
+      "New structure": {
+        "mean": 0.677734375,
+        "std": 0.15313186457118785,
+        "per_seed": [
+          0.5084635416666666,
+          0.7180989583333334,
+          0.806640625
+        ]
+      },
+      "Everyday tools": {
+        "mean": 0.6392144097222222,
+        "std": 0.153608012169101,
+        "per_seed": [
+          0.48046875,
+          0.6500651041666666,
+          0.787109375
+        ]
+      }
+    }
+  },
+  "families": {
+    "v10 best": {
+      "control": 0.9267578125,
+      "ring": 0.8548177083333334,
+      "rake": 0.6891276041666666,
+      "notch": 0.9309895833333334,
+      "star": 0.8746744791666666,
+      "two_arms": 0.89453125,
+      "side_arm": 0.9033203125,
+      "loop": 0.8818359375,
+      "everyday": 0.8930121527777778
+    },
+    "stretched": {
+      "control": 0.8634440104166666,
+      "ring": 0.73828125,
+      "rake": 0.6975911458333334,
+      "notch": 0.8951822916666666,
+      "star": 0.7320963541666666,
+      "two_arms": 0.7428385416666666,
+      "side_arm": 0.8671875,
+      "loop": 0.7333984375,
+      "everyday": 0.7973090277777778
+    },
+    "pointnet64_xyz": {
+      "control": 0.8771158854166666,
+      "ring": 0.7838541666666666,
+      "rake": 0.4820963541666667,
+      "notch": 0.9153645833333334,
+      "star": 0.7838541666666666,
+      "two_arms": 0.447265625,
+      "side_arm": 0.734375,
+      "loop": 0.8401692708333334,
+      "everyday": 0.8053385416666666
+    },
+    "memory": {
+      "control": 0.681640625,
+      "ring": 0.294921875,
+      "rake": 0.4635416666666667,
+      "notch": 0.8499348958333334,
+      "star": 0.5791015625,
+      "two_arms": 0.5755208333333334,
+      "side_arm": 0.8063151041666666,
+      "loop": 0.6513671875,
+      "everyday": 0.6392144097222222
+    }
+  },
+  "drop": {
+    "v10 best": {
+      "New heads": {
+        "difference": -0.08935546875,
+        "low": -0.18335367838541666,
+        "high": -0.013344319661458433,
+        "excludes_zero": true
+      },
+      "New structure": {
+        "difference": -0.03352864583333337,
+        "low": -0.08366021050347229,
+        "high": 0.01719835069444442,
+        "excludes_zero": false
+      },
+      "Everyday tools": {
+        "difference": -0.03374565972222221,
+        "low": -0.09716796875,
+        "high": 0.02311197916666663,
+        "excludes_zero": false
+      }
+    },
+    "stretched": {
+      "New heads": {
+        "difference": -0.09765625,
+        "low": -0.20565185546875003,
+        "high": 0.0018737792968749343,
+        "excludes_zero": false
+      },
+      "New structure": {
+        "difference": -0.08230251736111105,
+        "low": -0.2055691189236111,
+        "high": 0.032878960503472165,
+        "excludes_zero": false
+      },
+      "Everyday tools": {
+        "difference": -0.06613498263888884,
+        "low": -0.15375569661458335,
+        "high": 0.02159288194444442,
+        "excludes_zero": false
+      }
+    },
+    "pointnet64_xyz": {
+      "New heads": {
+        "difference": -0.13582356770833326,
+        "low": -0.311279296875,
+        "high": 0.059263102213541474,
+        "excludes_zero": false
+      },
+      "New structure": {
+        "difference": -0.2031792534722222,
+        "low": -0.41184488932291663,
+        "high": 0.02067735460069431,
+        "excludes_zero": false
+      },
+      "Everyday tools": {
+        "difference": -0.07177734375,
+        "low": -0.23893500434027773,
+        "high": 0.12122124565972192,
+        "excludes_zero": false
+      }
+    },
+    "memory": {
+      "New heads": {
+        "difference": -0.134765625,
+        "low": -0.349127197265625,
+        "high": 0.09456583658854156,
+        "excludes_zero": false
+      },
+      "New structure": {
+        "difference": -0.00390625,
+        "low": -0.2339965820312501,
+        "high": 0.21408420138888884,
+        "excludes_zero": false
+      },
+      "Everyday tools": {
+        "difference": -0.04242621527777779,
+        "low": -0.2648166232638889,
+        "high": 0.16417236328124996,
+        "excludes_zero": false
+      }
+    }
+  },
+  "comparison": {
+    "all 40 new tools": {
+      "seeds": {
+        "difference": 0.09098307291666652,
+        "low": 0.06780598958333328,
+        "high": 0.11819661458333341,
+        "excludes_zero": true
+      },
+      "seeds_and_tools": {
+        "difference": 0.09098307291666663,
+        "low": 0.048238118489583315,
+        "high": 0.13437581380208335,
+        "excludes_zero": true
+      }
+    },
+    "Control": {
+      "seeds": {
+        "difference": 0.06331380208333337,
+        "low": 0.04329427083333337,
+        "high": 0.09423828125,
+        "excludes_zero": true
+      },
+      "seeds_and_tools": {
+        "difference": 0.06331380208333337,
+        "low": 0.0185546875,
+        "high": 0.12320963541666663,
+        "excludes_zero": true
+      }
+    },
+    "New heads": {
+      "seeds": {
+        "difference": 0.07161458333333337,
+        "low": 0.02156575520833337,
+        "high": 0.12166341145833326,
+        "excludes_zero": true
+      },
+      "seeds_and_tools": {
+        "difference": 0.07161458333333337,
+        "low": -0.01139322916666663,
+        "high": 0.15299682617187493,
+        "excludes_zero": false
+      }
+    },
+    "New structure": {
+      "seeds": {
+        "difference": 0.11208767361111116,
+        "low": 0.0537109375,
+        "high": 0.16341145833333337,
+        "excludes_zero": true
+      },
+      "seeds_and_tools": {
+        "difference": 0.11208767361111105,
+        "low": 0.03439670138888895,
+        "high": 0.20334201388888884,
+        "excludes_zero": true
+      }
+    },
+    "Everyday tools": {
+      "seeds": {
+        "difference": 0.09570312499999989,
+        "low": 0.06846788194444453,
+        "high": 0.13346354166666663,
+        "excludes_zero": true
+      },
+      "seeds_and_tools": {
+        "difference": 0.095703125,
+        "low": 0.052189127604166684,
+        "high": 0.1549506293402777,
+        "excludes_zero": true
+      }
+    }
+  },
+  "per_tool": {
+    "7000": {
+      "name": "direct:0bends:prism",
+      "v10 best": 0.91796875,
+      "stretched": 0.7877604166666666,
+      "pointnet64_xyz": 0.9921875,
+      "memory": 0.9440104166666666
+    },
+    "7001": {
+      "name": "segmented:1bends:sphere",
+      "v10 best": 0.9661458333333334,
+      "stretched": 0.9713541666666666,
+      "pointnet64_xyz": 0.9596354166666666,
+      "memory": 0.6184895833333334
+    },
+    "7002": {
+      "name": "segmented:0bends:cylinder",
+      "v10 best": 0.9700520833333334,
+      "stretched": 0.8932291666666666,
+      "pointnet64_xyz": 0.96484375,
+      "memory": 0.921875
+    },
+    "7003": {
+      "name": "segmented:2bends:prism",
+      "v10 best": 0.9479166666666666,
+      "stretched": 0.8697916666666666,
+      "pointnet64_xyz": 0.9010416666666666,
+      "memory": 0.6666666666666666
+    },
+    "7004": {
+      "name": "curved:0bends:frustum",
+      "v10 best": 0.9661458333333334,
+      "stretched": 0.9283854166666666,
+      "pointnet64_xyz": 0.59765625,
+      "memory": 0.6966145833333334
+    },
+    "7005": {
+      "name": "curved:0bends:cylinder",
+      "v10 best": 0.9309895833333334,
+      "stretched": 0.9244791666666666,
+      "pointnet64_xyz": 0.94921875,
+      "memory": 0.8802083333333334
+    },
+    "7006": {
+      "name": "segmented:3bends:ellipsoid",
+      "v10 best": 0.8255208333333334,
+      "stretched": 0.74609375,
+      "pointnet64_xyz": 0.8372395833333334,
+      "memory": 0.3658854166666667
+    },
+    "7007": {
+      "name": "segmented:3bends:sphere",
+      "v10 best": 0.8893229166666666,
+      "stretched": 0.7864583333333334,
+      "pointnet64_xyz": 0.8151041666666666,
+      "memory": 0.359375
+    },
+    "7100": {
+      "name": "segmented:0bends:ring",
+      "v10 best": 0.8828125,
+      "stretched": 0.734375,
+      "pointnet64_xyz": 0.9166666666666666,
+      "memory": 0.53515625
+    },
+    "7101": {
+      "name": "curved:0bends:ring",
+      "v10 best": 0.9049479166666666,
+      "stretched": 0.8658854166666666,
+      "pointnet64_xyz": 0.8763020833333334,
+      "memory": 0.4778645833333333
+    },
+    "7102": {
+      "name": "segmented:2bends:ring",
+      "v10 best": 0.8541666666666666,
+      "stretched": 0.7252604166666666,
+      "pointnet64_xyz": 0.5078125,
+      "memory": 0.02734375
+    },
+    "7103": {
+      "name": "segmented:1bends:ring",
+      "v10 best": 0.77734375,
+      "stretched": 0.6276041666666666,
+      "pointnet64_xyz": 0.8346354166666666,
+      "memory": 0.13932291666666666
+    },
+    "7200": {
+      "name": "curved:0bends:rake",
+      "v10 best": 0.8346354166666666,
+      "stretched": 0.7721354166666666,
+      "pointnet64_xyz": 0.66796875,
+      "memory": 0.2604166666666667
+    },
+    "7201": {
+      "name": "segmented:3bends:rake",
+      "v10 best": 0.8997395833333334,
+      "stretched": 0.8645833333333334,
+      "pointnet64_xyz": 0.734375,
+      "memory": 0.7083333333333334
+    },
+    "7202": {
+      "name": "direct:0bends:rake",
+      "v10 best": 0.546875,
+      "stretched": 0.6080729166666666,
+      "pointnet64_xyz": 0.4973958333333333,
+      "memory": 0.6653645833333334
+    },
+    "7203": {
+      "name": "segmented:3bends:rake",
+      "v10 best": 0.4752604166666667,
+      "stretched": 0.5455729166666666,
+      "pointnet64_xyz": 0.028645833333333332,
+      "memory": 0.22005208333333334
+    },
+    "7300": {
+      "name": "segmented:3bends:notch",
+      "v10 best": 0.8880208333333334,
+      "stretched": 0.9244791666666666,
+      "pointnet64_xyz": 0.7903645833333334,
+      "memory": 0.8450520833333334
+    },
+    "7301": {
+      "name": "segmented:0bends:notch",
+      "v10 best": 0.9609375,
+      "stretched": 0.9557291666666666,
+      "pointnet64_xyz": 0.98046875,
+      "memory": 0.9348958333333334
+    },
+    "7302": {
+      "name": "segmented:1bends:notch",
+      "v10 best": 0.9192708333333334,
+      "stretched": 0.7434895833333334,
+      "pointnet64_xyz": 0.9622395833333334,
+      "memory": 0.6783854166666666
+    },
+    "7303": {
+      "name": "segmented:1bends:notch",
+      "v10 best": 0.9557291666666666,
+      "stretched": 0.95703125,
+      "pointnet64_xyz": 0.9283854166666666,
+      "memory": 0.94140625
+    },
+    "7400": {
+      "name": "segmented:3bends:star",
+      "v10 best": 0.78515625,
+      "stretched": 0.63671875,
+      "pointnet64_xyz": 0.6979166666666666,
+      "memory": 0.1875
+    },
+    "7401": {
+      "name": "segmented:0bends:star",
+      "v10 best": 0.9270833333333334,
+      "stretched": 0.8229166666666666,
+      "pointnet64_xyz": 0.79296875,
+      "memory": 0.86328125
+    },
+    "7402": {
+      "name": "segmented:0bends:star",
+      "v10 best": 0.84765625,
+      "stretched": 0.7643229166666666,
+      "pointnet64_xyz": 0.8763020833333334,
+      "memory": 0.7200520833333334
+    },
+    "7403": {
+      "name": "segmented:2bends:star",
+      "v10 best": 0.9388020833333334,
+      "stretched": 0.7044270833333334,
+      "pointnet64_xyz": 0.7682291666666666,
+      "memory": 0.5455729166666666
+    },
+    "7500": {
+      "name": "branched:0bends:two_arms",
+      "v10 best": 0.9895833333333334,
+      "stretched": 0.8932291666666666,
+      "pointnet64_xyz": 0.3893229166666667,
+      "memory": 0.8619791666666666
+    },
+    "7501": {
+      "name": "branched:0bends:two_arms",
+      "v10 best": 0.8841145833333334,
+      "stretched": 0.7356770833333334,
+      "pointnet64_xyz": 0.6979166666666666,
+      "memory": 0.3138020833333333
+    },
+    "7502": {
+      "name": "branched:0bends:two_arms",
+      "v10 best": 0.8984375,
+      "stretched": 0.5520833333333334,
+      "pointnet64_xyz": 0.3463541666666667,
+      "memory": 0.55859375
+    },
+    "7503": {
+      "name": "branched:0bends:two_arms",
+      "v10 best": 0.8059895833333334,
+      "stretched": 0.7903645833333334,
+      "pointnet64_xyz": 0.35546875,
+      "memory": 0.5677083333333334
+    },
+    "7600": {
+      "name": "branched:0bends:side_arm",
+      "v10 best": 0.9205729166666666,
+      "stretched": 0.921875,
+      "pointnet64_xyz": 0.8723958333333334,
+      "memory": 0.6731770833333334
+    },
+    "7601": {
+      "name": "branched:0bends:side_arm",
+      "v10 best": 0.79296875,
+      "stretched": 0.8138020833333334,
+      "pointnet64_xyz": 0.3268229166666667,
+      "memory": 0.8125
+    },
+    "7602": {
+      "name": "branched:0bends:side_arm",
+      "v10 best": 0.9518229166666666,
+      "stretched": 0.921875,
+      "pointnet64_xyz": 0.94921875,
+      "memory": 0.89453125
+    },
+    "7603": {
+      "name": "branched:0bends:side_arm",
+      "v10 best": 0.9479166666666666,
+      "stretched": 0.8111979166666666,
+      "pointnet64_xyz": 0.7890625,
+      "memory": 0.8450520833333334
+    },
+    "7700": {
+      "name": "branched:0bends:loop",
+      "v10 best": 0.8528645833333334,
+      "stretched": 0.7083333333333334,
+      "pointnet64_xyz": 0.84765625,
+      "memory": 0.5716145833333334
+    },
+    "7701": {
+      "name": "branched:0bends:loop",
+      "v10 best": 0.90234375,
+      "stretched": 0.7473958333333334,
+      "pointnet64_xyz": 0.84765625,
+      "memory": 0.4765625
+    },
+    "7702": {
+      "name": "branched:0bends:loop",
+      "v10 best": 0.8815104166666666,
+      "stretched": 0.6861979166666666,
+      "pointnet64_xyz": 0.8294270833333334,
+      "memory": 0.7083333333333334
+    },
+    "7703": {
+      "name": "branched:0bends:loop",
+      "v10 best": 0.890625,
+      "stretched": 0.7916666666666666,
+      "pointnet64_xyz": 0.8359375,
+      "memory": 0.8489583333333334
+    },
+    "7800": {
+      "name": "everyday:0bends:spatula",
+      "v10 best": 0.89453125,
+      "stretched": 0.81640625,
+      "pointnet64_xyz": 0.7955729166666666,
+      "memory": 0.6692708333333334
+    },
+    "7801": {
+      "name": "everyday:0bends:wrench",
+      "v10 best": 0.8919270833333334,
+      "stretched": 0.7760416666666666,
+      "pointnet64_xyz": 0.8033854166666666,
+      "memory": 0.6263020833333334
+    },
+    "7802": {
+      "name": "everyday:0bends:cane",
+      "v10 best": 0.9778645833333334,
+      "stretched": 0.9583333333333334,
+      "pointnet64_xyz": 0.9752604166666666,
+      "memory": 0.9166666666666666
+    },
+    "7803": {
+      "name": "everyday:0bends:brush",
+      "v10 best": 0.9153645833333334,
+      "stretched": 0.7955729166666666,
+      "pointnet64_xyz": 0.8932291666666666,
+      "memory": 0.66015625
+    },
+    "7804": {
+      "name": "everyday:0bends:ladle",
+      "v10 best": 0.9375,
+      "stretched": 0.9088541666666666,
+      "pointnet64_xyz": 0.7942708333333334,
+      "memory": 0.5559895833333334
+    },
+    "7805": {
+      "name": "everyday:0bends:squeegee",
+      "v10 best": 0.73046875,
+      "stretched": 0.57421875,
+      "pointnet64_xyz": 0.6640625,
+      "memory": 0.7265625
+    },
+    "7806": {
+      "name": "everyday:0bends:paint_roller",
+      "v10 best": 0.9466145833333334,
+      "stretched": 0.7890625,
+      "pointnet64_xyz": 0.8098958333333334,
+      "memory": 0.7174479166666666
+    },
+    "7807": {
+      "name": "everyday:0bends:hoe",
+      "v10 best": 0.7291666666666666,
+      "stretched": 0.640625,
+      "pointnet64_xyz": 0.5481770833333334,
+      "memory": 0.3216145833333333
+    },
+    "7808": {
+      "name": "everyday:0bends:racket",
+      "v10 best": 0.9635416666666666,
+      "stretched": 0.8697916666666666,
+      "pointnet64_xyz": 0.859375,
+      "memory": 0.5651041666666666
+    },
+    "7809": {
+      "name": "everyday:0bends:key",
+      "v10 best": 0.9270833333333334,
+      "stretched": 0.84765625,
+      "pointnet64_xyz": 0.84375,
+      "memory": 0.7838541666666666
+    },
+    "7810": {
+      "name": "everyday:0bends:tongs",
+      "v10 best": 0.8841145833333334,
+      "stretched": 0.7395833333333334,
+      "pointnet64_xyz": 0.73828125,
+      "memory": 0.30078125
+    },
+    "7811": {
+      "name": "everyday:0bends:mug",
+      "v10 best": 0.91796875,
+      "stretched": 0.8515625,
+      "pointnet64_xyz": 0.9388020833333334,
+      "memory": 0.8268229166666666
+    }
+  },
+  "novelty": {
+    "v10 best": {
+      "rho": -0.0681812019415451,
+      "p": 0.6451874614208669
+    },
+    "stretched": {
+      "rho": -0.11605688918683174,
+      "p": 0.43214254332413876
+    },
+    "pointnet64_xyz": {
+      "rho": -0.263217893202501,
+      "p": 0.07067190558354064
+    },
+    "memory": {
+      "rho": -0.17668132252049767,
+      "p": 0.22963649438810824
+    }
+  }
+}

@@ -1,6 +1,6 @@
 // Usage: node build.mjs [srcDir] [outFile]   (needs: npm i three esbuild @fontsource/<font> ...)
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const [src = 'src', out = 'geometry-aware-pushing-lecture.html'] = process.argv.slice(2);
@@ -17,8 +17,16 @@ const js = (await build({ entryPoints: [join(src, 'main.js')], bundle: true, min
 const css = readFileSync(join(src, 'styles.css'), 'utf8');
 
 // function replacers so "$&" etc. inside minified code is not treated as a pattern
-const html = readFileSync(join(src, 'index.html'), 'utf8')
+let html = readFileSync(join(src, 'index.html'), 'utf8')
   .replace('/*FONTS*/', () => fontCss).replace('/*CSS*/', () => css).replace('/*JS*/', () => js);
+// Rollout videos: <!--IFVIDEO name--> ... <!--/IFVIDEO--> stays only if media/name.mp4 exists, embedded.
+const dropped = [];
+html = html.replace(/<!--IFVIDEO (\w+)-->([\s\S]*?)<!--\/IFVIDEO-->/g, (_, name, block) => {
+  const file = `media/${name}.mp4`;
+  if (!existsSync(file)) { dropped.push(name); return ''; }
+  return block.replace(`VIDEO:${name}`, () => `data:video/mp4;base64,${readFileSync(file).toString('base64')}`);
+});
+if (dropped.length) console.log(`videos not available yet, sections left out: ${dropped.join(', ')}`);
 mkdirSync(dirname(out) || '.', { recursive: true });
 writeFileSync(out, html);
 console.log(`${out}: ${(html.length / 1024).toFixed(0)} KB, external refs: ${(html.match(/(src|href)="https?:/g) || []).length}`);

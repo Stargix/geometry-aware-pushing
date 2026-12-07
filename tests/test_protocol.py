@@ -173,12 +173,14 @@ def test_confirmation_and_diagnostics_use_the_follow_up_arms():
     # error (v6 added the memory windows and the tool regions).
     from effector_geometry.probes import (
         MEMORY_WINDOW_PROBES,
+        OBJECT_PROBES,
         OFFSET_PROBES,
         POSTURE_PROBES,
         REGION_PROBES,
     )
 
-    later = (*MEMORY_WINDOW_PROBES, *REGION_PROBES, *POSTURE_PROBES, *OFFSET_PROBES)
+    later = (*MEMORY_WINDOW_PROBES, *REGION_PROBES, *POSTURE_PROBES, *OFFSET_PROBES,
+             *OBJECT_PROBES)  # fmt: skip
     v4 = set(PROBES) - set(later)
     assert set(DIAGNOSTIC_RUNS["memory_pointnet"]) == v4
 

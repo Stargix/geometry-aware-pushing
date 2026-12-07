@@ -44,12 +44,22 @@ Version 10 (5 December) trains ``memory_pointnet`` on the stretched 256-tool ban
 with a privileged critic, a per-world tolerance curriculum, and both
 (``pushing_task.pushing_cfg``), aimed at the near-misses v9 found to dominate its
 failures. The tools, paths, success rule and evaluation are unchanged.
+
+Version 11 (6 December) trains nothing new: existing checkpoints push other objects
+than the training disk (``OBJECT_*``; size, mass, friction or shape changed), which
+the policies never observe, to test how far pushing transfers and whether the
+memory helps with an unannounced object.
+
+Version 12 (6 December) trains nothing new: existing checkpoints push with 48 new tools
+(``NOVEL_*``), most of them unlike anything the training generator makes: new head
+families, new structures (two arms, closed loops) and simplified everyday tools.
 """
 
 from .generator import generate
-from .model import CONFIRMATION_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
+from .model import CONFIRMATION_SHAPES, NOVEL_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
+from .novel_tools import EVERYDAY, STRUCTURES, everyday_tool, generate_structure
 
-PROTOCOL_VERSION = 10
+PROTOCOL_VERSION = 12
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -478,6 +488,89 @@ OFFSET_EVAL_TOOLS = (
 )
 
 
+# Protocol v11 (6 December, after v10's results, fixed before any v11 run): push other
+# objects. Every policy observes only the object's centre (distance from the mount and to
+# the goal, velocity), so a different object can be noticed only through how it moves.
+# Nine object probes (probes.OBJECTS; one property changed each, all 3 cm tall and
+# resting flat), in three groups: size (disk radius 2 and 4 cm), physics (50 g, 300 g,
+# friction 0.4 and 1.5 against floor and tool) and shape (square, 2:1 rectangle and
+# hexagonal prism of the disk's footprint area). Arms: the three 256-tool policies of
+# v5/v6 and v10's best (critic + curriculum on the stretched bank), seeds 1-3, final
+# checkpoints, on all 48 test tools with the protocol paths; the normal evaluations
+# are the existing ones (v5, v10). Tools whose start would touch a larger object are
+# not evaluated under that probe (scripts/analyze_object_probe.py compares on the
+# tools evaluated under it).
+OBJECT_PROBE_NAMES = (
+    "object_disk_small", "object_disk_large", "object_light", "object_heavy",
+    "object_slippery", "object_grippy", "object_square", "object_rectangle", "object_hexagon",
+)  # fmt: skip
+# Arm label: run-name setting without date, hash and seed.
+OBJECT_ARMS = {
+    "memory_pointnet": "path_limit_cs0.5_geo_lstm_pointnet64_xyz_ent0.002_tools256",
+    "pointnet64_xyz": "path_limit_cs0.5_geo_pointnet64_xyz_ent0.002_tools256",
+    "memory": "path_limit_cs0.5_lstm_ent0.002_tools256",
+    "memory_pointnet, stretched, critic+curriculum": (
+        "stretch_path_limit_cs0.5_pc_tc_geo_lstm_pointnet64_xyz_ent0.002_tools256"
+    ),
+}
+OBJECT_SEEDS = SCALING_SEEDS
+OBJECT_EVAL_TOOLS = SCALING_TEST_TOOLS
+# The memory question: memory_pointnet's change minus the shape-only control's.
+OBJECT_MEMORY_PAIR = ("memory_pointnet", "pointnet64_xyz")
+
+
+# Protocol v12 (6 December, fixed before any v12 run): how far do the policies get with
+# tools unlike the training ones? Evaluation only. Every training and test tool so far
+# is one support with one head, and only the head family changed. Families (seed ranges
+# of 100 from NOVEL_FIRST_SEEDS): "control" is the training generator, "ring", "rake",
+# "notch" and "star" put a new head on its supports, "two_arms", "side_arm" and "loop"
+# have another structure (novel_tools.generate_structure), and "everyday" holds twelve
+# hand-modelled tools (novel_tools.EVERYDAY).
+NOVEL_FAMILIES = ("control", *NOVEL_SHAPES, *STRUCTURES, "everyday")
+NOVEL_FIRST_SEEDS = {family: 7000 + 100 * i for i, family in enumerate(NOVEL_FAMILIES)}
+NOVEL_PER_FAMILY = {f: {"control": 8, "everyday": 12}.get(f, 4) for f in NOVEL_FAMILIES}
+# The first seeds of each family that pass the policy-free screen (a start posture and a
+# scripted push; scripts/novel_tool_bank.py lists them).
+NOVEL_TOOLS = {
+    family: tuple(range(NOVEL_FIRST_SEEDS[family], NOVEL_FIRST_SEEDS[family] + count))
+    for family, count in NOVEL_PER_FAMILY.items()
+}
+NOVEL_GROUPS = {
+    "Control": NOVEL_TOOLS["control"],
+    "New heads": sum((NOVEL_TOOLS[f] for f in NOVEL_SHAPES), ()),
+    "New structure": sum((NOVEL_TOOLS[f] for f in STRUCTURES), ()),
+    "Everyday tools": NOVEL_TOOLS["everyday"],
+}
+NOVEL_EVAL_TOOLS = sum(NOVEL_GROUPS.values(), ())
+# Arm label: run-name setting without date, hash and seed. "stretched" is the run v10's
+# best policy improves on (same bank and network).
+NOVEL_ARMS = {
+    "v10 best": "stretch_path_limit_cs0.5_pc_tc_geo_lstm_pointnet64_xyz_ent0.002_tools256",
+    "stretched": "stretch_path_limit_cs0.5_geo_lstm_pointnet64_xyz_ent0.002_tools256",
+    "pointnet64_xyz": "path_limit_cs0.5_geo_pointnet64_xyz_ent0.002_tools256",
+    "memory": "path_limit_cs0.5_lstm_ent0.002_tools256",
+}
+NOVEL_SEEDS = SCALING_SEEDS
+# Does v10's gain hold on tools unlike the training ones (all groups but the control)?
+NOVEL_COMPARISON = ("v10 best", "stretched")
+
+
+def novel_tool(seed: int) -> Tool:
+    """Build a protocol v12 tool; the seed's range of 100 gives the family."""
+    family = NOVEL_FAMILIES[(seed - 7000) // 100]
+    if family == "control":
+        return generate(seed)
+    if family in NOVEL_SHAPES:
+        return generate(seed, GeneratorConfig(heads=(family,)))
+    if family in STRUCTURES:
+        return generate_structure(seed, family)
+    return everyday_tool(seed, EVERYDAY[seed - NOVEL_FIRST_SEEDS["everyday"]])
+
+
+def is_novel(seed: int) -> bool:
+    return 7000 <= seed < 7000 + 100 * len(NOVEL_FAMILIES)
+
+
 def scaling_starts_per_tool(tools: int) -> int:
     """Contact starts recorded per tool for a bank of ``tools`` tools."""
     if SCALING_STARTS_TOTAL % tools:
@@ -497,8 +590,11 @@ def protocol_tool(seed: int) -> Tool:
 
     Unseen-family seeds 300-307 use ``UNSEEN_SHAPES``, the confirmation's 500-507
     hammers or hooks (``CONFIRMATION_UNSEEN_HEADS``), its new family (600-607)
-    ``CONFIRMATION_SHAPES``, every other seed the default generator.
+    ``CONFIRMATION_SHAPES``, protocol v12's seeds 7000-7899 ``novel_tool``, every other
+    seed the default generator.
     """
+    if is_novel(seed):
+        return novel_tool(seed)
     if seed in UNSEEN_FAMILY_TOOLS:
         return generate(seed, GeneratorConfig(heads=UNSEEN_SHAPES))
     if seed in CONFIRMATION_UNSEEN_HEADS:
@@ -509,11 +605,11 @@ def protocol_tool(seed: int) -> Tool:
 
 
 def check_training_tools(seeds) -> None:
-    """Refuse held-out, unseen-family, confirmation or analysis tools in any training data."""
+    """Refuse held-out, unseen-family, confirmation, analysis or v12 tools in training data."""
     reserved = set(HELD_OUT_TOOLS) | set(UNSEEN_FAMILY_TOOLS) | set(ANALYSIS_TOOLS)
     for members in CONFIRMATION_TOOL_SETS.values():
         reserved |= set(members)
-    leaked = sorted(set(seeds) & reserved)
+    leaked = sorted(s for s in set(seeds) if s in reserved or is_novel(s))
     if leaked:
         raise ValueError(
             f"Tools {leaked} are held out for evaluation (protocol v{PROTOCOL_VERSION})"
