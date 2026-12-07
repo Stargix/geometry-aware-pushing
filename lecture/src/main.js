@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import geo from '../data/geometry.json';
+import novel from '../data/novel.json';
+import R from '../data/novel_results.json'; // analyze_novel_tools.py --out
+import T200 from '../data/tools200.json';
 import D from './data.js';
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -25,6 +28,7 @@ function activate(sec) {
   history.replaceState(null, '', '#' + sec.id);
   railLinks.forEach((a, s) => a.setAttribute('aria-current', s === sec));
   mount3d(sec);
+  playVideos(sec);
 }
 
 /* ---------- tabs ---------- */
@@ -51,7 +55,7 @@ function go(d) {
   sections[Math.max(0, Math.min(sections.length - 1, i + d))].scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
 }
 addEventListener('keydown', e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,video,[contenteditable]')) return;
   const k = e.key, map = { ArrowDown: () => go(1), PageDown: () => go(1), ArrowUp: () => go(-1), PageUp: () => go(-1),
     ArrowRight: () => stepTab(1), ArrowLeft: () => stepTab(-1), ' ': () => go(e.shiftKey ? -1 : 1) };
   if (map[k]) { e.preventDefault(); map[k](); }
@@ -96,7 +100,7 @@ function bars(el, rows, { domain = [0, 100], unit = '%', w = 760, rowH = 38, lab
     bar.setAttribute('x', Math.min(zero, xv)); bar.setAttribute('width', Math.max(1, Math.abs(xv - zero)));
     bar.setAttribute('fill', r.color);
     t.textContent = r.text ?? (fmt(r.value, dec) + (unit ? ' ' + unit : ''));
-    const right = r.value >= 0 || lo >= 0;
+    const right = r.value > 0 || lo >= 0;
     t.setAttribute('x', right ? Math.max(xv, zero) + 8 : Math.min(xv, zero) - 8);
     t.setAttribute('text-anchor', right ? 'start' : 'end');
     t.setAttribute('fill', r.dim ? C.muted : C.ink);
@@ -274,6 +278,25 @@ const SCENES = {
     label(`tip offset →${hi[2].toFixed(0)} cm`, anchor(THREE, group, [-2.2, -2.2, 2.2]), 'dim');
     sec.addEventListener('groups', e => Object.entries(objs).forEach(([g, ob]) => (ob.visible = e.detail.has(g))));
   },
+  novel({ THREE, group, label, sec }) {
+    const n = novel[0].xyz.length / 3, p = pointsObj(THREE, new Array(n * 3).fill(0), new Array(n * 3).fill(1), 0.12); group.add(p);
+    p.frustumCulled = false;
+    const pos = p.geometry.attributes.position, colr = p.geometry.attributes.color;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.12, 32), new THREE.MeshStandardMaterial({ color: 0x7f8fa3 })); group.add(m);
+    label('mount', m, 'dim');
+    const show = i => {
+      const x = novel[i].xyz, lo = [0, 0, 0], hi = [0, 0, 0]; // starts at the mount, so it stays in the picture
+      x.forEach((v, j) => { lo[j % 3] = Math.min(lo[j % 3], v); hi[j % 3] = Math.max(hi[j % 3], v); });
+      const s = 4.4 / Math.max(...hi.map((h, k) => h - lo[k])), c = hi.map((h, k) => (h + lo[k]) / 2);
+      for (let j = 0; j < n; j++) {
+        pos.setXYZ(j, (x[3 * j] - c[0]) * s, -(x[3 * j + 2] - c[2]) * s, (x[3 * j + 1] - c[1]) * s);
+        colr.setXYZ(j, ...col(C.mp).toArray());
+      }
+      pos.needsUpdate = colr.needsUpdate = true; m.position.set(-c[0] * s, c[2] * s, -c[1] * s);
+    };
+    show(Math.max(0, $$('#nov-grid button').findIndex(b => b.getAttribute('aria-pressed') === 'true')));
+    sec.addEventListener('tool', e => show(e.detail));
+  },
 };
 
 /* ================= 2D figures for theory sections ================= */
@@ -345,22 +368,10 @@ function figConfirm() {
     boxes(s, [[10 + (i % 3) * 185, 170, t, i < 2 ? C.me : C.line]], 165 + Math.floor(i / 3) * 80, 56));
   $('#fig-confirm').append(s);
 }
-function figLit() {
-  const s = svg(560, 260, 'Number of training tools on a log scale: this study 16, prior unseen-tool work 27 to 18,000');
-  const X = n => 30 + (Math.log10(n) / 5) * 500;
-  add(s, 'line', { x1: 30, x2: 530, y1: 160, y2: 160, stroke: C.line, 'stroke-width': 2 });
-  [1, 10, 100, 1000, 10000, 100000].forEach(n => { add(s, 'line', { x1: X(n), x2: X(n), y1: 154, y2: 166, stroke: C.muted }); add(s, 'text', { x: X(n), y: 190, 'text-anchor': 'middle', 'font-size': 13, class: 'm', fill: C.muted }, n.toLocaleString('en')); });
-  add(s, 'rect', { x: X(27), y: 110, width: X(18000) - X(27), height: 36, rx: 6, fill: '#3987e5', opacity: 0.55 });
-  add(s, 'text', { x: (X(27) + X(18000)) / 2, y: 100, 'text-anchor': 'middle', 'font-size': 14 }, 'prior unseen-tool work: 27 – 18,000');
-  add(s, 'circle', { cx: X(16), cy: 160, r: 9, fill: C.me });
-  add(s, 'text', { x: X(16), y: 228, 'text-anchor': 'middle', 'font-size': 14, fill: C.me }, 'this study: 16');
-  add(s, 'text', { x: 280, y: 250, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'training tools (log scale)');
-  $('#fig-lit').append(s);
-}
 function figTree() {
   const s = svg(560, 380, 'Regression tree for memory on 200 tools: parts up to 4 and lever arm up to 3.2 cm 91.7 percent; parts up to 4, lever arm over 3.2 cm 87.6; more than 4 parts with tip offset up to 8.2 cm 60.6; more than 4 parts with tip offset over 8.2 cm 40.0');
   const node = (x, y, t, c = C.line) => boxes(s, [[x - 80, 160, t, c]], y, 48);
-  node(280, 20, 'parts ≤ 4 ?');
+  node(280, 20, 'built from ≤ 4 parts ?');
   node(140, 120, 'lever arm ≤ 3.2 cm ?'); node(420, 120, 'tip offset ≤ 8.2 cm ?');
   arrow(s, 240, 68, 160, 118); arrow(s, 320, 68, 400, 118);
   add(s, 'text', { x: 180, y: 96, 'font-size': 12, class: 'm', fill: C.muted }, 'yes'); add(s, 'text', { x: 370, y: 96, 'font-size': 12, class: 'm', fill: C.muted }, 'no');
@@ -554,12 +565,6 @@ function demoConfirm() {
   });
   pick(0);
 }
-function demoLit() {
-  buttons($('#lit-btn'), D.lit.map(l => l.label), i => {
-    const l = D.lit[i];
-    $('#lit-card').innerHTML = `<div class="card ${l.hot ? 'hot' : ''}"><h3>${l.title}</h3><p class="note">${l.text}</p></div>`;
-  });
-}
 const BANKS = ['16', '64', '256', '1,024'];
 function demoScale() {
   const draw = () => {
@@ -638,35 +643,71 @@ function demoUse() {
   const tsec = $('#t-use');
   buttons($('#use-regions'), D.regions.map(r => r.label), i => tsec.dispatchEvent(new CustomEvent('region', { detail: D.regions[i].key })));
 }
+const PNAME = { px: 'PointNet64 xyz', mp: 'memory + PointNet', me: 'memory' };
 function demoTools() {
-  const leaf = (n, v, txt) => ({ v, n, txt });
-  const predict = (parts, len, lev, tip) => ({
-    mp: lev <= 7.4 ? (len <= 14.5 ? leaf(70, 88.8, 'lever ≤ 7.4, length ≤ 14.5') : leaf(25, 82.4, 'lever ≤ 7.4, length > 14.5')) : (lev <= 14.0 ? leaf(85, 77.9, '7.4 < lever ≤ 14.0') : leaf(20, 67.0, 'lever > 14.0')),
-    px: tip <= 9.2 ? (lev <= 6.4 ? leaf(79, 91.9, 'tip ≤ 9.2, lever ≤ 6.4') : leaf(92, 83.3, 'tip ≤ 9.2, lever > 6.4')) : leaf(29, 68.0, 'tip > 9.2'),
-    me: parts <= 4 ? (lev <= 3.2 ? leaf(26, 91.7, 'parts ≤ 4, lever ≤ 3.2') : leaf(38, 87.6, 'parts ≤ 4, lever > 3.2')) : (tip <= 8.2 ? leaf(93, 60.6, 'parts > 4, tip ≤ 8.2') : leaf(43, 40.0, 'parts > 4, tip > 8.2')),
-  });
+  // Each bar averages the real analysis tools most similar to the designed one.
+  const NEAR = 12, AX = ['length', 'lever', 'tip'], ID = { length: '#tl', lever: '#tv', tip: '#to' };
+  const sd = Object.fromEntries(AX.map(a => { const v = T200.tools.map(t => t[a]), m = v.reduce((x, y) => x + y) / v.length; return [a, Math.sqrt(v.reduce((x, y) => x + (y - m) ** 2, 0) / v.length)]; }));
+  const kinds = ['any', ...T200.ranges.support.map(r => r.label)];
+  let kind = 'any';
+  const similar = want => T200.tools.filter(t => kind === 'any' || t.support === kind)
+    .map(t => ({ t, d: Math.hypot(...AX.map(a => (t[a] - want[a]) / sd[a])) })).sort((a, b) => a.d - b.d).slice(0, NEAR);
   const draw = () => {
-    const parts = +$('#tp').value, len = +$('#tl').value; let lev = +$('#tv').value, tip = +$('#to').value;
-    if (tip > lev) { tip = lev; $('#to').value = tip; }
-    $('#tp-v').textContent = parts; $('#tl-v').textContent = len + ' cm'; $('#tv-v').textContent = lev + ' cm'; $('#to-v').textContent = tip + ' cm';
-    const p = predict(parts, len, lev, tip);
-    bars($('#design-chart'), [{ label: 'PointNet64 xyz', value: p.px.v, color: C.px }, { label: 'memory + PointNet', value: p.mp.v, color: C.mp }, { label: 'memory', value: p.me.v, color: C.me }], { w: 560, labelW: 170 });
-    $('#design-note').textContent = `Each bar is the mean success of the analysis tools in that policy's regression-tree leaf: PointNet64 xyz ${p.px.txt} (${p.px.n} tools); memory + PointNet ${p.mp.txt} (${p.mp.n}); memory ${p.me.txt} (${p.me.n}). The sketch is illustrative.`;
+    const want = Object.fromEntries(AX.map(a => [a, +$(ID[a]).value])), { length: len, lever: lev, tip } = want;
+    AX.forEach(a => ($(ID[a] + '-v').textContent = want[a] + ' cm'));
+    const near = similar(want), mean = p => near.reduce((s, { t }) => s + t[p], 0) / near.length;
+    const v = { px: mean('px'), mp: mean('mp'), me: mean('me') }, [first, second] = Object.keys(v).sort((a, b) => v[b] - v[a]);
+    bars($('#design-chart'), ['px', 'mp', 'me'].map(p => ({ label: PNAME[p], value: v[p], color: C[p] })), { w: 560, labelW: 170 });
+    const span = a => { const x = near.map(({ t }) => t[a]); return `${Math.min(...x)}–${Math.max(...x)} cm`; };
+    const far = near.reduce((s, n) => s + n.d, 0) / near.length > 1;
+    $('#design-take').textContent = far ? 'No tool like this among the 200: the bars come from tools that differ clearly, so do not read much into them.'
+      : v[first] - v[second] < 5 ? `${PNAME[first]} is highest, ${PNAME[second]} less than 5 points behind.` : `${PNAME[first]} leads by ${fmt(v[first] - v[second], 0)} points.`;
+    $('#design-take').classList.toggle('warm', far);
+    $('#design-note').textContent = `Each bar is the mean success on the ${near.length} most similar of the 200 real tools: length ${span('length')}, lever arm ${span('lever')}, tip offset ${span('tip')}. The sketch is illustrative.`;
     const el = $('#tool-sketch'); el.replaceChildren();
     const s = svg(260, 300, `Sketch of a tool ${len} cm long with ${lev} cm lever arm and ${tip} cm tip offset; illustrative`);
-    const k = 8, x0 = 60, y0 = 24, tx = x0 + tip * k, ty = y0 + len * 8.6, mx = x0 + lev * k;
+    const k = 8, x0 = 60, y0 = 24, tx = x0 + tip * k, ty = y0 + len * 8.6, mx = x0 + lev * k, at = (u, w) => [x0 + (mx - x0) * u, y0 + (ty - y0) * w];
     add(s, 'rect', { x: x0 - 20, y: y0 - 14, width: 40, height: 12, fill: C.grey, rx: 2 });
-    // mount → down → out to the lever arm → back to the tip; more parts, more kinks
-    const pts = [[x0, y0], [x0, y0 + (ty - y0) * 0.2], [mx, y0 + (ty - y0) * 0.55]];
-    if (parts > 6) pts.splice(2, 0, [x0 + (mx - x0) * 0.4, y0 + (ty - y0) * 0.35]);
-    pts.push([tx, ty - 10]);
-    add(s, 'polyline', { points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: C.mp, 'stroke-width': 6, 'stroke-linejoin': 'round' });
+    const bend = { 'straight or none': [], '1 bend': [at(1, 0.55)], '2 bends': [at(0, 0.2), at(1, 0.55)], '3 bends': [at(0, 0.2), at(0.35, 0.45), at(1, 0.6)] }[kind] ?? [at(0, 0.2), at(1, 0.55)];
+    const pts = [[x0, y0], ...bend, [tx, ty - 10]];
+    if (kind === 'curved') add(s, 'path', { d: `M${x0} ${y0}C${x0} ${y0 + (ty - y0) * 0.5} ${mx + (mx - x0) * 0.3} ${y0 + (ty - y0) * 0.5} ${tx} ${ty - 10}`, fill: 'none', stroke: C.mp, 'stroke-width': 6 });
+    else add(s, 'polyline', { points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: C.mp, 'stroke-width': 6, 'stroke-linejoin': 'round' });
     add(s, 'rect', { x: tx - 18, y: ty - 12, width: 36, height: 20, rx: 4, fill: C.me });
     add(s, 'line', { x1: x0, x2: x0, y1: y0, y2: 296, stroke: '#3a4b5e', 'stroke-dasharray': '4 4' });
     add(s, 'text', { x: 8, y: 296, 'font-size': 11, class: 'm', fill: '#eda100' }, 'illustrative');
     el.append(s);
   };
-  ['#tp', '#tl', '#tv', '#to'].forEach(id => $(id).addEventListener('input', draw)); draw();
+  // The tip can never be further out than the lever arm: the slider being moved wins, the other follows.
+  $('#tv').addEventListener('input', () => { if (+$('#to').value > +$('#tv').value) $('#to').value = $('#tv').value; draw(); });
+  $('#to').addEventListener('input', () => { if (+$('#to').value > +$('#tv').value) $('#tv').value = $('#to').value; draw(); });
+  $('#tl').addEventListener('input', draw);
+  buttons($('#tool-kind'), kinds, i => { kind = kinds[i]; draw(); });
+
+  // Who is best in which range of one parameter
+  const NAMES = { support: 'support', length: 'length', lever: 'lever arm', tip: 'tip offset', width: 'tip width', mass: 'mass' };
+  const low = (r, a, b) => (r[`${a}-${b}`] ? r[`${a}-${b}`][1] : -r[`${b}-${a}`][2]); // lower end of the interval of a minus b
+  const range = name => {
+    const el = $('#range-chart'); el.replaceChildren();
+    const rows = T200.ranges[name], gw = 840 / rows.length, bw = 34, Y = v => 240 - v * 2.1;
+    const s = svg(880, 306, `Success of the three policies per range of ${NAMES[name]}`);
+    [0, 50, 100].forEach(v => { add(s, 'line', { x1: 30, x2: 870, y1: Y(v), y2: Y(v), stroke: v ? '#1a2631' : C.line }); add(s, 'text', { x: 24, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, v); });
+    rows.forEach((r, i) => {
+      const mid = 34 + i * gw + gw / 2, order = ['px', 'mp', 'me'], best = [...order].sort((a, b) => r[b] - r[a])[0];
+      const level = order.filter(p => p !== best && low(r, best, p) <= 0);
+      order.forEach((p, q) => {
+        const x = mid + (q - 1.5) * bw, strong = p === best || level.includes(p);
+        add(s, 'rect', { x, y: Y(r[p]), width: bw - 3, height: r[p] * 2.1, fill: C[p], rx: 3, opacity: strong ? 1 : 0.4 });
+        add(s, 'text', { x: x + bw / 2 - 1, y: Y(r[p]) - 6, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': p === best ? 800 : 400 }, r[p].toFixed(0));
+      });
+      add(s, 'text', { x: mid, y: 262, 'text-anchor': 'middle', 'font-size': 14 }, r.label);
+      add(s, 'text', { x: mid, y: 280, 'text-anchor': 'middle', 'font-size': 11, class: 'm', fill: C.muted }, `${r.n} tools`);
+    });
+    el.append(s); $('#range-take').textContent = D.rangeTakes[name];
+  };
+  const params = Object.keys(NAMES);
+  Object.entries(PNAME).forEach(([p, t]) => { const b = document.createElement('span'); b.className = 'lab'; b.innerHTML = `<span style="color:${C[p]}">●</span> ${t}`; $('#range-legend').append(b); });
+  buttons($('#range-par'), params.map(p => NAMES[p]), i => range(params[i]));
+
   const shown = new Set(['px', 'mp', 'me']);
   const hd = () => { // grouped columns: one group per head, sorted by PointNet64 xyz
     const el = $('#head-chart'); el.replaceChildren();
@@ -721,9 +762,231 @@ function recap() {
   $('#chain').innerHTML = D.chain.map(([n, a, b]) => `<li><span class="tag">${n}</span><div>${a}<small>left over: ${b}</small></div></li>`).join('');
 }
 
+/* ================= steps 08-11 ================= */
+const BEST = '#9b7bff';
+const POL = [['mp', 'memory + PointNet', C.mp], ['px', 'PointNet64 xyz', C.px], ['me', 'memory', C.me], ['best', 'best policy (v10)', BEST]];
+const pts = v => (v > 0 ? '+' : '') + fmt(v);
+const ci = ([d, lo, hi]) => `${pts(d)} [${pts(lo)}, ${pts(hi)}]`;
+
+function progress() {
+  const P = D.progress, el = $('#progress-chart'), s = svg(880, 340, P.map(p => `${p.label}: ${p.v} percent`).join('; '));
+  const Y = v => 280 - v * 2.5, cols = [];
+  [0, 25, 50, 75, 100].forEach(v => {
+    add(s, 'line', { x1: 50, x2: 870, y1: Y(v), y2: Y(v), stroke: v ? '#1a2631' : C.line });
+    add(s, 'text', { x: 42, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, v + ' %');
+  });
+  const show = i => {
+    cols.forEach((b, j) => b.setAttribute('opacity', i === j ? 1 : 0.5));
+    $('#progress-take').textContent = P[i].note;
+  };
+  P.forEach((p, i) => {
+    const x = 85 + i * 200, g = add(s, 'g', { style: 'cursor:pointer', tabindex: 0, role: 'button', 'aria-label': `${p.label}: ${p.v} percent` });
+    cols.push(add(g, 'rect', { x, y: Y(p.v), width: 120, height: p.v * 2.5, rx: 4, fill: i === P.length - 1 ? BEST : C.mp }));
+    add(g, 'text', { x: x + 60, y: Y(p.v) - 10, 'text-anchor': 'middle', 'font-size': 24, 'font-weight': 800 }, p.v.toFixed(0) + ' %');
+    add(g, 'text', { x: x + 60, y: 304, 'text-anchor': 'middle', 'font-size': 15 }, p.label);
+    add(g, 'text', { x: x + 60, y: 324, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'step ' + p.step);
+    g.addEventListener('click', () => show(i));
+    g.addEventListener('keydown', e => { if (e.key === 'Enter') show(i); });
+  });
+  el.append(s); show(P.length - 1);
+}
+function figPosture() {
+  const s = svg(560, 380, 'Side view of three starts: the standard start, the same start moved up, and the same start moved back; illustrative');
+  [['own start', 0, 0, C.mp], ['moved up', 0, -70, C.me], ['moved back', -55, 0, C.geo]].forEach(([t, dx, dy, c], i) => {
+    const x = 90 + i * 190, floor = 300, mx = x + dx, my = 190 + dy;
+    add(s, 'line', { x1: x - 85, x2: x + 85, y1: floor, y2: floor, stroke: C.line, 'stroke-width': 2 });
+    add(s, 'rect', { x: x + 28, y: floor - 22, width: 44, height: 22, rx: 3, fill: C.me });
+    if (i) add(s, 'path', { d: `M${x} 190 v84`, stroke: '#3a4b5e', 'stroke-width': 8, 'stroke-dasharray': '6 5', fill: 'none' });
+    add(s, 'rect', { x: mx - 20, y: my - 14, width: 40, height: 14, rx: 2, fill: C.grey });
+    add(s, 'path', { d: `M${mx} ${my} v84`, stroke: c, 'stroke-width': 9, 'stroke-linecap': 'round', fill: 'none' });
+    if (i === 1) arrow(s, x + 34, 190, x + 34, 128, c);
+    if (i === 2) arrow(s, x, 155, x - 48, 155, c);
+    add(s, 'text', { x, y: 330, 'text-anchor': 'middle', 'font-size': 15, fill: c }, t);
+    add(s, 'text', { x, y: 350, 'text-anchor': 'middle', 'font-size': 12, fill: C.muted }, ['as in training', 'looks like a longer tool', 'just as far from the usual start'][i]);
+  });
+  add(s, 'text', { x: 10, y: 24, 'font-size': 13, class: 'm', fill: '#eda100' }, 'illustrative side view');
+  $('#fig-posture').append(s);
+}
+function figTrain() {
+  const s = svg(560, 390, 'The policy sees the state and the tool points; only during training, a critic also sees the exact path error, the path ahead and the tool measurements. The curriculum tightens the limit from 3.5 to 2.5 cm');
+  add(s, 'text', { x: 10, y: 22, 'font-size': 14, class: 'm', fill: C.mp }, 'the policy (training and test)');
+  boxes(s, [[10, 200, 'state + 64 tool points', C.line], [250, 150, 'PointNet + LSTM', C.mp], [450, 100, 'action', C.line]], 34, 58);
+  arrow(s, 210, 63, 248, 63); arrow(s, 400, 63, 448, 63);
+  add(s, 'text', { x: 10, y: 128, 'font-size': 14, class: 'm', fill: BEST }, 'the critic (training only)');
+  boxes(s, [[10, 200, 'the same, plus', C.line, 'path error, path ahead, tool size'], [250, 150, 'critic', BEST], [450, 100, 'how good?', C.line]], 140, 66);
+  arrow(s, 210, 173, 248, 173); arrow(s, 400, 173, 448, 173);
+  add(s, 'text', { x: 10, y: 248, 'font-size': 14, class: 'm', fill: C.rma }, 'the curriculum: how far off the path ends an episode');
+  ['3.5', '3.25', '3.0', '2.75', '2.5'].forEach((t, i) => {
+    add(s, 'rect', { x: 10 + i * 110, y: 264 + i * 12, width: 100, height: 92 - i * 12, rx: 6, fill: '#111a24', stroke: i === 4 ? C.rma : C.line, 'stroke-width': 2 });
+    add(s, 'text', { x: 60 + i * 110, y: 342, 'text-anchor': 'middle', 'font-size': 16 }, t + ' cm');
+  });
+  add(s, 'text', { x: 500, y: 378, 'text-anchor': 'middle', 'font-size': 12, fill: C.muted }, 'the success rule');
+  $('#fig-train').append(s);
+}
+/** Footprint of a pushed object at cx, cy; k px per cm, shapes as in probes.OBJECTS. */
+function footprint(s, o, cx, cy, k, attrs) {
+  if (o.r) return add(s, 'circle', { cx, cy, r: o.r * k, ...attrs });
+  if (o.w) return add(s, 'rect', { x: cx - o.w * k / 2, y: cy - o.h * k / 2, width: o.w * k, height: o.h * k, ...attrs });
+  return add(s, 'polygon', { points: [...Array(6)].map((_, i) => [cx + o.hex * k * Math.cos(i * Math.PI / 3), cy + o.hex * k * Math.sin(i * Math.PI / 3)].join(',')).join(' '), ...attrs });
+}
+function figObjects() {
+  const s = svg(560, 400, 'The nine other objects from above, to scale, next to the training disk');
+  [{ label: 'training disk', r: 3 }, ...D.objects].forEach((o, i) => {
+    const x = 70 + (i % 4) * 140, y = 60 + Math.floor(i / 4) * 130;
+    footprint(s, o, x, y, 10, { fill: i ? '#24384a' : C.me, stroke: i ? C.mp : C.me, 'stroke-width': 2 });
+    add(s, 'text', { x, y: y + 60, 'text-anchor': 'middle', 'font-size': 13 }, o.label);
+  });
+  add(s, 'text', { x: 420, y: 325, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'from above, to scale');
+  $('#fig-objects').append(s);
+}
+function demoPosture() {
+  pressGroup($('#post-ver'), d => {
+    const V = D.posture[d.v];
+    bars($('#post-chart'), POL.slice(0, 3).flatMap(([k, n, c]) => [
+      { label: n + ' · own start', value: V[k][0], color: c }, { label: n + ' · shared', value: V[k][1], color: c + '88' }]), { labelW: 260, rowH: 34 });
+    $('#post-take').textContent = V.note;
+  });
+  let dir = 'raise';
+  const draw = () => {
+    const i = +$('#off').value, V = D.offsets[dir]; $('#off-v').textContent = [3, 6, 9][i] + ' cm';
+    bars($('#off-chart'), POL.slice(0, 3).map(([k, n, c]) => ({ label: n, value: V[k][i][0], color: c, text: ci(V[k][i]) })), { domain: [-70, 8], w: 860, labelW: 190 });
+    $('#off-take').textContent = {
+      raise: ['3 cm up costs the two policies that know the shape nothing measurable. Memory alone loses 22 points, but its seeds disagree widely.',
+        '6 cm up costs every policy something, memory alone by far the most.', '9 cm up is hard for every policy, even for the control that is told the shape.'],
+      back: ['3 cm back costs almost nothing.', '6 cm back costs the two policies that know the shape 4–5 points, and memory alone 10.',
+        '9 cm back costs 10–16 points, less than 9 cm up for every policy.'],
+    }[dir][i];
+  };
+  $('#off').addEventListener('input', draw); pressGroup($('#off-dir'), d => { dir = d.d; draw(); });
+  let desc = 'length'; const T = [0, 0.6, 1, 2, 4, 9.8], own = [0, 2, 3, 4, 5, 6];
+  const sh = () => {
+    const i = +$('#sh').value; $('#sh-v').textContent = T[i] + ' s';
+    const a = D.hidden[desc].me[own[i]][0], b = D.hiddenShared[desc][i];
+    bars($('#sh-chart'), [{ label: 'own start (step 07)', value: Math.max(0, a), color: C.me, text: 'R² ' + fmt(a, 2) },
+      { label: 'one start for all', value: Math.max(0, b), color: '#b9532a', text: 'R² ' + fmt(b, 2) }], { domain: [0, 1], labelW: 200 });
+  };
+  $('#sh').addEventListener('input', sh); pressGroup($('#sh-desc'), d => { desc = d.d; sh(); });
+}
+function demoTrain() {
+  const draw = () => {
+    const pc = $('#tr-pc').checked, tc = $('#tr-tc').checked, k = pc && tc ? 'both' : pc ? 'critic' : tc ? 'curriculum' : 'base', v = D.train[k];
+    bars($('#tr-chart'), D.bankCols.map((c, j) => ({ label: c, value: v[j], color: j === 7 ? '#2c5b8f' : k === 'base' ? C.mp : BEST })), { labelW: 250 });
+    $('#tr-take').textContent = { base: 'The starting point: memory + PointNet on the stretched 256-tool bank, 82.1 %.', critic: 'The critic alone: 86.2 % on all 48 tools, +4.1.',
+      curriculum: 'The curriculum alone: 87.0 %, +4.9.', both: 'Both together: 89.4 %, +7.3, the best result of the project.' }[k];
+  };
+  $('#tr-pc').addEventListener('change', draw); $('#tr-tc').addEventListener('change', draw); draw();
+  pressGroup($('#tr-ci'), d => {
+    bars($('#tr-ci-chart'), D.trainCI.map(r => ({ label: r.label, value: r.d, color: r[d.k][0] > 0 ? BEST : C.grey, text: ci([r.d, ...r[d.k]]) })), { domain: [0, 14], w: 860, labelW: 210 });
+    $('#tr-ci-take').textContent = d.k === 'seeds' ? 'By the planned test, all three help: every interval excludes zero.'
+      : 'If the 48 tools are resampled too, only the combination stays clear of zero. Each change alone is a likely gain, not an established one.';
+  });
+  const fail = () => {
+    const on = $('#tr-fail-sw').checked;
+    bars($('#tr-fail'), D.trainFail.map(([l, a, b]) => ({ label: l, value: on ? b : a, color: on ? BEST : C.mp })), { domain: [0, 8], labelW: 260 });
+  };
+  $('#tr-fail-sw').addEventListener('change', fail); fail();
+  const L = [3.5, 3.25, 3, 2.75, 2.5]; let lv = 0;
+  const cur = () => {
+    const el = $('#cur-chart'), s = svg(760, 190, `Curriculum level ${lv} of 4: the limit is ${L[lv]} cm`);
+    add(s, 'rect', { x: 20, y: 80 - L[lv] * 18, width: 480, height: L[lv] * 36, rx: 8, fill: '#16313a' });
+    add(s, 'rect', { x: 20, y: 35, width: 480, height: 90, rx: 8, fill: 'none', stroke: C.rma, 'stroke-width': 2, 'stroke-dasharray': '6 5' });
+    add(s, 'line', { x1: 20, x2: 500, y1: 80, y2: 80, stroke: C.mp, 'stroke-width': 2 });
+    add(s, 'text', { x: 530, y: 74, 'font-size': 30, 'font-weight': 800, fill: C.mp }, `± ${L[lv]} cm`);
+    add(s, 'text', { x: 530, y: 100, 'font-size': 14, fill: C.muted }, `level ${lv} of 4`);
+    add(s, 'text', { x: 20, y: 176, 'font-size': 12, class: 'm', fill: C.muted }, 'shaded: this world’s limit · dashed: the 2.5 cm success rule');
+    el.replaceChildren(s);
+  };
+  $('#cur-ok').addEventListener('click', () => { lv = Math.min(4, lv + 1); cur(); });
+  $('#cur-bad').addEventListener('click', () => { lv = Math.max(0, lv - 1); cur(); }); cur();
+}
+function demoObjects() {
+  const O = D.objects;
+  buttons($('#obj-btn'), O.map(o => o.label), i => {
+    const o = O[i], s = svg(260, 220, `${o.label} from above, with the training disk dashed`);
+    footprint(s, o, 130, 100, 20, { fill: '#24384a', stroke: C.mp, 'stroke-width': 2 });
+    footprint(s, { r: 3 }, 130, 100, 20, { fill: 'none', stroke: C.me, 'stroke-width': 2, 'stroke-dasharray': '5 5' });
+    add(s, 'text', { x: 130, y: 212, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'dashed: the training disk');
+    $('#obj-sketch').replaceChildren(s);
+    bars($('#obj-chart'), POL.map(([, n, c], k) => ({ label: n, value: o.v[k], color: c })), { domain: [-46, 14], unit: 'pts', w: 620, labelW: 180 });
+    $('#obj-take').textContent = o.note;
+  });
+  const s = svg(880, 60 + O.length * 36, 'Heatmap of the change in success per object and policy');
+  POL.forEach(([, n], j) => add(s, 'text', { x: 265 + j * 155, y: 26, 'text-anchor': 'middle', 'font-size': 14 }, n));
+  O.forEach((o, i) => {
+    add(s, 'text', { x: 175, y: 64 + i * 36, 'text-anchor': 'end', 'font-size': 14 }, o.label);
+    o.v.forEach((v, j) => {
+      add(s, 'rect', { x: 190 + j * 155, y: 42 + i * 36, width: 150, height: 32, rx: 4, fill: v < 0 ? C.me : C.px, 'fill-opacity': 0.08 + 0.8 * Math.min(1, Math.abs(v) / 26) });
+      add(s, 'text', { x: 265 + j * 155, y: 64 + i * 36, 'text-anchor': 'middle', 'font-size': 14, class: 'm' }, pts(v));
+    });
+  });
+  $('#obj-heat').append(s);
+  bars($('#obj-mem'), D.objectMemory.map(([l, ...v]) => ({ label: l, value: v[0], color: v[1] > 0 || v[2] < 0 ? C.me : C.grey, text: ci(v) })), { domain: [-8, 4], w: 860, labelW: 240 });
+}
+const ARM = { 'v10 best': ['best policy (v10)', BEST], stretched: ['same, before v10', C.mp], pointnet64_xyz: ['PointNet64 xyz', C.px], memory: ['memory', C.me] };
+function demoNovel() {
+  const sec = $('#d-novel'), grid = $('#nov-grid'), info = $('#nov-info');
+  const picture = t => Object.assign(new Image(), { src: 'data:image/webp;base64,' + t.img, alt: `${t.name} (${t.seed})` });
+  const fams = new Map();
+  for (const t of novel) if (t.group !== 'Everyday tools') { const k = t.group === 'Control' ? 'ordinary' : t.name; if (!fams.has(k)) fams.set(k, t); }
+  novel.filter(t => t.group === 'Everyday tools').slice(0, 4).forEach(t => fams.set(t.name, t));
+  const fig = Object.assign(document.createElement('div'), { className: 'fams' });
+  fams.forEach((t, k) => {
+    const f = document.createElement('figure');
+    f.append(picture(t), Object.assign(document.createElement('figcaption'), { textContent: k })); fig.append(f);
+  });
+  $('#fig-novel').append(fig);
+  let last = '';
+  const btns = novel.map((t, i) => {
+    if (t.group !== last) grid.append(Object.assign(document.createElement('p'), { className: 'lab', textContent: (last = t.group) }));
+    const b = Object.assign(document.createElement('button'), { title: `${t.name} (${t.seed})` });
+    b.append(picture(t)); b.addEventListener('click', () => pick(i)); grid.append(b); return b;
+  });
+  function pick(i) {
+    const t = novel[i], c = Object.assign(document.createElement('div'), { className: 'chart' });
+    btns.forEach((b, j) => b.setAttribute('aria-pressed', i === j));
+    sec.dispatchEvent(new CustomEvent('tool', { detail: i }));
+    info.replaceChildren(Object.assign(document.createElement('h3'), { textContent: `${t.name} · tool ${t.seed}` }), c);
+    bars(c, Object.entries(ARM).map(([a, [n, color]]) => ({ label: n, value: 100 * R.per_tool[t.seed][a], color })), { w: 520, labelW: 170, rowH: 30, dec: 0 });
+  }
+  pick(0);
+  const pct = d => [d.difference, d.low, d.high].map(x => 100 * x);
+  buttons($('#nov-pol'), Object.values(ARM).map(a => a[0]), i => {
+    const [a, [n, color]] = Object.entries(ARM)[i];
+    bars($('#nov-group'), Object.entries(R.success[a]).map(([g, v]) => ({ label: g, value: 100 * v.mean, color: g === 'Control' ? C.grey : color })), { w: 520, labelW: 140 });
+    $('#nov-group-take').textContent = `${n}, each group minus the control (points, 95 % interval over seeds and tools). `
+      + Object.entries(R.drop[a]).map(([g, d]) => `${g}: ${ci(pct(d))}, ${d.high < 0 ? 'harder' : 'not clearly harder'}`).join('. ') + '.';
+  });
+  const G = Object.entries(R.comparison), planned = G.find(([k]) => k.startsWith('all'))[1];
+  bars($('#nov-gain'), G.map(([k, v]) => ({ label: k, value: 100 * v.seeds.difference, color: v.seeds.excludes_zero ? BEST : C.grey, text: ci(pct(v.seeds)) })), { domain: [-15, 35], w: 640, labelW: 140 });
+  $('#nov-gain-take').textContent = (planned.seeds.low > 0 ? 'The better training also helps on tools unlike the training ones' : 'The gain of the better training is not established on tools unlike the training ones')
+    + (planned.seeds_and_tools.low > 0 ? ', and this holds when the tools are resampled too.' : '; it is not robust to resampling the tools.')
+    + ' Shown: best policy minus the same policy before v10, points, 95 % interval over seeds.';
+  const s = svg(560, 330, 'Success of the best policy against the shape distance of each new tool'), mx = Math.max(...novel.map(t => t.distance)) * 1.05;
+  const X = v => 50 + v / mx * 490, Y = v => 270 - v * 250, GC = { Control: C.grey, 'New heads': C.geo, 'New structure': C.me, 'Everyday tools': C.rma };
+  [0, 0.5, 1].forEach(v => {
+    add(s, 'line', { x1: 50, x2: 550, y1: Y(v), y2: Y(v), stroke: v ? '#1a2631' : C.line });
+    add(s, 'text', { x: 44, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, 100 * v + ' %');
+  });
+  novel.forEach(t => {
+    const v = R.per_tool[t.seed]['v10 best'], c = add(s, 'circle', { cx: X(t.distance), cy: Y(v), r: 6, fill: GC[t.group], stroke: '#0b1016' });
+    add(c, 'title', {}, `${t.name} (${t.seed}): ${(100 * v).toFixed(0)} %`);
+  });
+  Object.entries(GC).forEach(([k, c], i) => {
+    add(s, 'circle', { cx: 60 + i * 130, cy: 316, r: 5, fill: c }); add(s, 'text', { x: 70 + i * 130, y: 320, 'font-size': 12 }, k);
+  });
+  add(s, 'text', { x: 550, y: 290, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, 'further from the training tools →');
+  $('#nov-dist').append(s);
+  const r = R.novelty['v10 best'];
+  $('#nov-dist-take').textContent = `Best policy, one dot per tool. Rank correlation between distance and success: ${fmt(r.rho, 2)} (p = ${r.p.toFixed(2)}). Being far from the training tools does not predict failure here.`;
+}
+/** Videos play only while their section is on screen. */
+function playVideos(sec) {
+  for (const v of $$('video')) if (v.closest('section') === sec && !reduce) v.play().catch(() => {}); else v.pause();
+}
+
 /* ================= start (last) ================= */
-figPath(); figThree(); figPointNet(); figBoth(); figConfirm(); figLit(); figTree();
-demoRule(); demoThree(); demoPointNet(); demoAblate(); demoBoth(); board(); demoConfirm(); demoLit(); demoScale(); demoUse(); demoTools(); checkB(); recap();
+figPath(); figThree(); figPointNet(); figBoth(); figConfirm(); figTree(); figPosture(); figTrain(); figObjects();
+demoRule(); demoThree(); demoPointNet(); demoAblate(); demoBoth(); board(); demoConfirm(); demoScale(); demoUse(); demoTools(); progress(); demoPosture(); demoTrain(); demoObjects(); demoNovel(); checkB(); recap();
 $$('[data-ev]').forEach(b => b.addEventListener('click', () => b.closest('section').dispatchEvent(new CustomEvent(b.dataset.ev))));
 const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && activate(e.target)), { rootMargin: '-50% 0px -50% 0px' });
 sections.forEach(s => io.observe(s));

@@ -61,12 +61,6 @@ export default {
     { label: 'hammers + hooks', v: [50.4, 2.9, 0.7, 5.9, 38.1, 2.0] },
     { label: 'forks', v: [59.0, 7.6, 3.4, 16.9, 11.2, 1.9] },
   ],
-  lit: [
-    { label: 'bottleneck', title: 'Too few training tools', hot: true, text: 'Prior unseen-tool work trains on 27 to 18,000 tools; every scaling study keeps improving well past 16.' },
-    { label: 'already right', title: 'The encoder and the protocol', text: 'Our PointNet matches the design that wins direct comparisons; few studies fix their analysis in advance.' },
-    { label: 'cheap upgrades', title: 'Data, losses, critic', text: 'Auxiliary prediction heads (contact point, lever arm), a better-informed critic, explicit tool descriptors.' },
-    { label: 'unlikely to help', title: 'Bigger machinery', text: 'Pretrained 3D encoders, equivariance, meta-RL or world models, wrist force sensing (signal below noise).' },
-  ],
   bankCols: ['all 48 test tools', 'held-out 200–207', 'unseen families 300–307', 'conf. held-out 400–415', 'conf. hammers/hooks 500–507', 'conf. forks 600–607', 'out of range (14 tools)', 'training tools 100–115'],
   bank: { // memory + PointNet by training bank
     t16: [59.0, 72.3, 56.4, 57.9, 50.4, 59.0, 30.8, 88.1],
@@ -104,6 +98,14 @@ export default {
     { head: 'prism', n: 16, v: [82.7, 86.3, 64.8] }, { head: 'pyramid', n: 17, v: [86.5, 88.8, 76.1] },
     { head: 'scoop', n: 14, v: [78.6, 85.0, 52.0] }, { head: 'sphere', n: 19, v: [86.7, 91.1, 69.2] },
   ],
+  rangeTakes: { // ranges in data/tools200.json
+    support: 'With a straight support, or none, all three are within 6 points. Any bend or curve costs memory alone 30–34 points. The shape alone has the highest mean except on curved supports, where the two shape policies are equal.',
+    length: 'Up to 8 cm the three are level. From 13 to 21 cm memory alone falls to about 50 %. Beyond 8 cm the shape alone and memory + PointNet cannot be told apart.',
+    lever: 'Up to 4 cm the three are level. The further the tool reaches sideways, the further memory falls behind: 17 points at 4–7 cm, 29 above 10 cm. Above 13 cm both shape policies drop to about 71 %.',
+    tip: 'The clearest divider. With the tip within 1.5 cm of the axis all three reach 89–92 %. Beyond 9 cm the shape policies reach about 70 %, memory alone 38 %.',
+    width: 'Tip width hardly changes the ranking: the shape policies lead in every range. Very wide tips (over 7 cm) are harder for all three.',
+    mass: 'The shape alone is highest up to 215 g. On the 22 heaviest tools memory + PointNet is 4 points ahead, which is not a clear difference.',
+  },
   hidden: { // out-of-fold R^2 at 0, 0.2, 0.6, 1, 2, 4, 9.8 s: [hidden state, observed state alone]
     length: {
       me: [[0.67, 0.66], [0.86, 0.06], [0.92, 0.95], [0.92, 0.97], [0.87, 0.96], [0.83, 0.90], [0.72, 0.70]],
@@ -125,8 +127,57 @@ export default {
     ['03', 'The ablation: resampling and the encoder help, normals hurt.', 'each policy fails on different tools'],
     ['04', 'Memory + PointNet: 72 % held-out, 56 % unseen families.', 'the choices were tuned on the test tools'],
     ['05', 'Confirmed on 32 fresh tools; it needs the shape and the memory.', 'we do not know what limits us'],
-    ['06', 'Literature: the limit is the 16 training tools.', 'only 16 training tools'],
-    ['07', '64+ tools: 59 → 78 %; longer tools fix long tools; the shape alone catches up.', 'why did the ranking change?'],
-    ['08', 'Half a second of history; the head of the tool; memory struggles with far-reaching tips.', 'does memory read the start posture? (step 09)'],
+    ['06', '64+ tools: 59 → 78 %; longer tools fix long tools (82 %); the shape alone catches up.', 'why did the ranking change?'],
+    ['07', 'Half a second of history; the head of the tool; memory struggles with far-reaching tips.', 'does memory read the tool from its start posture?'],
+    ['08', 'Every policy suffers from an unfamiliar start, memory alone the most; that it reads the height is not shown.', 'the best policy fails by small margins'],
+    ['09', 'A better-informed critic and a tolerance curriculum: 82 → 89 %.', 'it only ever pushed one disk'],
+    ['10', 'Larger and heavier disks are fine; a small one costs 21–26 points, a slippery one 11–13. Memory does not help.', 'every tool was one support with one head'],
+    ['11', '40 very different tools: the best policy reaches 87 %, against 93 % on ordinary ones. Rakes are the weak spot (69 %).', 'a real robot, and more varied objects'],
   ],
+  progress: [ // memory + PointNet on the 48 test tools
+    { label: '16 tools', step: '05', v: 59.0, note: '59 %: trained on 16 tools. It already beats being told only the shape (41 %) and memory alone (42 %), but fails on tools longer than those it trained with.' },
+    { label: '256 tools', step: '06', v: 76.0, note: '76 %: the same network, trained on 256 generated tools. 64 tools are already enough for this gain (78 %).' },
+    { label: '+ longer tools', step: '06', v: 82.1, note: '82 %: half of the 256 tools are longer, or reach further sideways, than any of the original 16.' },
+    { label: '+ better training', step: '09', v: 89.4, note: '89 %: a better-informed critic and a tolerance curriculum. What the policy sees at test time is unchanged.' },
+  ],
+  posture: { // [own start, shared start], all evaluated test tools
+    v7: { mp: [76.0, 46.5], px: [75.8, 28.1], me: [61.0, 11.8], note: 'Every policy falls sharply, the control as much as memory (−47.6 against −49.2). This start lies above every training start, so most of the loss is the unfamiliar height.' },
+    v8: { mp: [77.4, 56.3], px: [77.6, 52.0], me: [62.3, 20.0], note: 'Within the training range the control loses 26 points and memory 42: memory alone depends on its start beyond the control (−16.6 [−28.8, −5.7]). 46 tools; two that need a higher start are left out.' },
+  },
+  offsets: { // change in points [difference, low, high] for 3, 6, 9 cm
+    raise: {
+      px: [[0.0, -1.5, 1.0], [-6.6, -12.7, -1.4], [-26.0, -38.4, -15.2]], mp: [[-2.0, -5.5, 2.3], [-6.8, -13.7, -0.6], [-16.2, -27.4, -10.4]],
+      me: [[-21.6, -51.6, 1.7], [-21.8, -27.3, -12.3], [-37.9, -47.9, -30.0]],
+    },
+    back: {
+      px: [[-0.6, -1.8, 0.3], [-3.8, -9.7, 1.5], [-12.6, -21.9, -7.2]], mp: [[-0.4, -0.7, 0.1], [-4.7, -10.1, -1.6], [-10.5, -17.4, 1.9]],
+      me: [[-1.7, -5.0, 1.0], [-10.4, -17.2, -5.4], [-15.8, -18.3, -12.8]],
+    },
+  },
+  hiddenShared: { // memory, v8: out-of-fold R^2 from the hidden state at 0, 0.6, 1, 2, 4, 9.8 s
+    length: [-0.02, 0.29, 0.71, 0.76, 0.81, 0.66], lever: [-0.01, -0.06, 0.28, 0.32, 0.37, 0.28], tip: [-0.01, -0.01, 0.29, 0.33, 0.38, 0.29],
+  },
+  train: { // protocol v10, columns as bankCols
+    base: [82.1, 87.0, 76.7, 80.3, 85.6, 82.7, 73.3, 81.9], critic: [86.2, 92.5, 86.0, 84.6, 78.8, 90.4, 77.4, 90.4],
+    curriculum: [87.0, 94.0, 84.3, 87.1, 79.9, 89.8, 80.2, 90.4], both: [89.4, 94.4, 89.8, 88.1, 83.2, 92.7, 81.6, 92.3],
+  },
+  trainCI: [
+    { label: 'privileged critic', d: 4.1, seeds: [1.1, 8.3], both: [-1.2, 8.9] }, { label: 'tolerance curriculum', d: 4.9, seeds: [0.8, 9.2], both: [-0.1, 10.3] },
+    { label: 'both', d: 7.3, seeds: [3.8, 11.2], both: [2.3, 12.2] },
+  ],
+  trainFail: [ // share of all episodes: before, with both changes
+    ['near-miss, at most 3 cm off', 6.5, 3.9], ['other, up to 3.5 cm off', 4.4, 2.4], ['more than 3.5 cm off', 2.9, 1.9], ['stopped short', 2.8, 1.8], ['no stable finish', 1.3, 0.6],
+  ],
+  objects: [ // protocol v11, change in points: [memory + PointNet, PointNet64 xyz, memory, v10 best]; sizes in cm
+    { label: 'small disk (2 cm)', r: 2, v: [-21.0, -20.5, -20.8, -26.1], note: 'The largest loss of all, for every policy.' },
+    { label: 'large disk (4 cm)', r: 4, v: [-0.1, 1.4, 2.3, 1.7], note: 'No loss. 44 tools; four would already touch it at the start.' },
+    { label: 'light (50 g)', r: 3, v: [-3.7, -3.1, -3.1, -4.2], note: 'Half the weight costs a few points.' },
+    { label: 'heavy (300 g)', r: 3, v: [4.3, 2.0, 3.3, 4.0], note: 'Three times the weight helps every policy a little.' },
+    { label: 'slippery (0.4)', r: 3, v: [-12.2, -12.2, -12.9, -10.7], note: 'Friction 0.4: the second largest loss. A slippery disk may keep sliding after a push.' },
+    { label: 'grippy (1.5)', r: 3, v: [-3.8, -1.5, -5.8, -6.5], note: 'Friction 1.5: a small loss.' },
+    { label: 'square', w: 5.317, h: 5.317, v: [-4.4, -2.1, -3.5, -3.9], note: 'The same area as the disk. Unlike a disk, a box turns when pushed off-centre.' },
+    { label: 'rectangle 2:1', w: 7.52, h: 3.76, v: [-8.4, -3.9, -8.7, -5.4], note: 'The hardest shape. The two 256-tool policies with memory lose about twice as much as the shape-only policy.' },
+    { label: 'hexagon', hex: 3.299, v: [-1.4, -0.6, -2.3, -1.7], note: 'Nearly a disk, and nearly no loss.' },
+  ],
+  objectMemory: [['other shapes (main test)', -2.6, -3.2, -1.9], ['other sizes', -1.0, -4.7, 2.7], ['weight and friction', -0.1, -1.0, 0.7]],
 };
