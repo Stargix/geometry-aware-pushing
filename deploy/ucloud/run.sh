@@ -49,6 +49,11 @@ TOLERANCE_CURRICULUM="${TOLERANCE_CURRICULUM:-0}"
 # Protocol v13 (smoke/train): 1 gives each world its own disk (radius, mass, friction;
 # object_variation.ObjectRanges); run names get vo_. Evaluation is unchanged.
 VARY_OBJECTS="${VARY_OBJECTS:-0}"
+# Protocol v16 (starts/smoke/train): 1 trains on paths in other directions, longer and with
+# sharper bends (paths.VARIED_PATHS); run names get vp_. Its contact starts are recorded for
+# these paths, in a folder of their own. Evaluation is unchanged.
+VARY_PATHS="${VARY_PATHS:-0}"
+if [ "$VARY_PATHS" = 1 ]; then starts_dir=outputs/contact_starts_varied_paths; else starts_dir=outputs/contact_starts; fi
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 # Diagnostic probe at evaluation time (effector_geometry/probes.py: cloud_fixed,
@@ -68,7 +73,7 @@ SAVE_HIDDEN="${SAVE_HIDDEN:-}"
 START_POSTURE="${START_POSTURE:-}"
 SEEDS="${SEEDS:-1 2 3}"
 TOOL_SEED="${TOOL_SEED:-15}"
-STARTS_FILE="${STARTS_FILE:-outputs/contact_starts/tool${TOOL_SEED}_seed${STARTS_SEED}_n${STARTS_COUNT}.pt}"
+STARTS_FILE="${STARTS_FILE:-$starts_dir/tool${TOOL_SEED}_seed${STARTS_SEED}_n${STARTS_COUNT}.pt}"
 # Multi-tool training: generator seeds of the training tools (empty: one tool,
 # TOOL_SEED). NUM_ENVS must be a multiple of their number. Contact starts are
 # recorded per tool, with the tool's parts converted to meshes.
@@ -141,9 +146,11 @@ make_scenarios() {
 }
 
 tool_starts_file() {
-    echo "outputs/contact_starts/tool${1}_mesh_seed${STARTS_SEED}_n${STARTS_COUNT}.pt"
+    echo "$starts_dir/tool${1}_mesh_seed${STARTS_SEED}_n${STARTS_COUNT}.pt"
 }
 make_starts() {
+    starts_paths=()
+    if [ "$VARY_PATHS" = 1 ]; then starts_paths=(--vary-paths); fi
     if [ -n "$TRAIN_TOOLS" ]; then
         # Record every missing tool in one call: many tools per simulation, one file
         # per tool (the name tool_starts_file expects).
@@ -156,11 +163,12 @@ make_starts() {
             # recording hit CUDA error 700 unless launches blocked (v5 diagnostic job).
             CUDA_LAUNCH_BLOCKING=1 python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" \
                 --tool-seeds "${missing[@]}" --count "$STARTS_COUNT" --seed "$STARTS_SEED" \
-                --max-worlds 1024 --out-dir outputs/contact_starts
+                --max-worlds 1024 --out-dir "$starts_dir" ${starts_paths[@]+"${starts_paths[@]}"}
         fi
     elif [ ! -f "$STARTS_FILE" ]; then
         python scripts/make_contact_starts.py --panda-xml "$PANDA_XML" --tool-seed "$TOOL_SEED" \
-            --count "$STARTS_COUNT" --seed "$STARTS_SEED" --out "$STARTS_FILE"
+            --count "$STARTS_COUNT" --seed "$STARTS_SEED" --out "$STARTS_FILE" \
+            ${starts_paths[@]+"${starts_paths[@]}"}
     fi
 }
 # Tool and observation arguments shared by smoke and train.
@@ -174,6 +182,7 @@ fi
 [ "$PRIVILEGED_CRITIC" = 1 ] && tool_args+=(--privileged-critic)
 [ "$TOLERANCE_CURRICULUM" = 1 ] && tool_args+=(--tolerance-curriculum)
 [ "$VARY_OBJECTS" = 1 ] && tool_args+=(--vary-objects)
+[ "$VARY_PATHS" = 1 ] && tool_args+=(--vary-paths)
 tool_args+=(--policy "$POLICY")
 start_args=()
 if [ -n "$CONTACT_STARTS" ]; then

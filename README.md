@@ -66,7 +66,7 @@ Designs made with the older `legacy` or `coherent` generators are not supported.
 
 The study covers a Panda with a fixed low-level controller that pushes one object along straight and curved paths, with tools that differ in geometry only. The training and test tools are fixed in `src/effector_geometry/protocol.py` before the runs that use them; a new random seed alone does not establish out-of-distribution generalization, so the later test sets add head families and structures that the training generator never makes.
 
-Open points: training with varied objects (a smaller or a slippery disk costs 11-26 points), varied start postures, more training seeds (most results from protocol v5 on rest on three), and a real arm.
+Open points: training with varied objects (a smaller or a slippery disk costs 11-26 points) and varied paths (a path turned 45 degrees costs 34 points, and 90 degrees fails almost always), varied start postures, more training seeds (most results from protocol v5 on rest on three), and a real arm.
 
 Geometry validation checks compilation and structural properties, not reachability, pushing feasibility or learning. Compound collision pieces can overlap at joints, so computed mass and inertia are approximate.
 
@@ -944,6 +944,70 @@ effects of varied objects and of varied paths stay apart.
 - *Limits known now.* Paths towards the robot are not tested. A turned path also needs the
   tool at the side of the disk, so a loss there can come from the approach as well as from
   the push.
+
+**Protocol v15: the missing policy and more seeds for v13** (8 December, fixed before any
+v13 result). v13 cannot say how much the varied disks themselves changed the value of
+memory, because no policy without memory was trained on one disk with the critic and the
+curriculum, and its main comparison rests on three seeds. v15 adds both
+(`MORE_SEEDS_*`, `PROTOCOL_VERSION = 15`). It changes no training recipe.
+
+- *Runs.* "one disk, no memory": v13's policy without memory, trained on the standard disk
+  (seeds 1-3). Seeds 4 and 5 of "varied, memory" and of "one disk" (v10's best policy).
+  Together 7 runs. Evaluated like v13: final checkpoints, all 48 test tools, the protocol
+  paths, normally and under v11's nine object probes.
+- *Read-outs fixed now* (`scripts/analyze_varied_objects.py --study v15`; 95 % bootstrap over
+  each arm's seeds). v13's four questions again, the main comparison with five seeds per
+  arm. Varied training also helps without memory if "varied, no memory" minus "one disk, no
+  memory" is above zero on the six size and physics probes. Varied training makes memory
+  worth more if memory's advantage in the change from the standard disk to these probes is
+  larger after varied training than after training on one disk (the difference of the two
+  differences is above zero).
+- *Which answer counts.* v13 is analysed as planned with seeds 1-3. Where v15 asks the same
+  question with five seeds, its answer is the final one, whichever way it goes. No further
+  seeds follow from the result.
+
+**Protocol v16: training on varied paths** (8 December, after v14's results, fixed before any
+v16 run). v14 found that the best policy almost never follows a path turned by 90 degrees,
+loses 34 points at 45 degrees and 11 on long curves. v16 trains on such paths, alone and
+together with v13's varied disks (`--vary-paths`, run names `vp_`, `PROTOCOL_VERSION = 16`).
+
+- *Training paths* (`paths.VARIED_PATHS`), drawn anew every episode, half straight and half
+  curved, with the disk's start region unchanged:
+
+  | | Protocol paths | Varied, straight | Varied, curved |
+  |---|---|---|---|
+  | Direction | ahead | up to 90 degrees to either side | up to 45 degrees to either side |
+  | Length | 12-16 cm | 12-22 cm | 12-22 cm |
+  | Bend | 0 or 3.5-4.5 cm | 0 | 3.5-6.5 cm |
+
+  Curves turn less because a sharp bend already starts and ends up to 60 degrees off its
+  direction. Five of v14's six kinds lie inside these ranges. S-curves have two bends and
+  stay unseen.
+- *Contact starts* bring the path they were recorded for, so they are recorded again for
+  the varied paths, with the same controller, number and rules (`make_contact_starts.py
+  --vary-paths`, a folder of their own). Training refuses starts recorded for other paths.
+- *Arms.* v10's best recipe with memory, seeds 1-3: "varied paths" (standard disk) and
+  "varied disks and paths" (v13's disks too). "one path family" is v10's best policy, seeds
+  1-3. Final checkpoints, all 48 test tools, on the protocol paths and v14's six kinds; "varied
+  disks and paths" also under v11's object probes.
+- *Read-outs fixed now* (`scripts/analyze_varied_paths.py`; 95 % bootstrap over seeds and
+  tools, as in v14). Varied paths help if "varied paths" minus "one path family" is above
+  zero on the mean of the five trained kinds, carry over if it is above zero on the
+  S-curves, and have a cost if it is below zero on the protocol paths. v14's rule then says
+  which kinds are still weaknesses. Adding varied disks has a cost if "varied disks and
+  paths" minus "varied paths" is below zero on the trained kinds.
+- *Both together on other objects* (`scripts/analyze_varied_objects.py --study v16`; over
+  seeds, as in v13). The policy trained on both helps if it is above "one disk" on the six
+  size and physics probes. Adding varied paths has a cost if it is below "varied, memory".
+- *Check before any run, without a policy.* For 32 of the 256 training tools, inverse
+  kinematics looked for arm postures along the longest and sharpest training paths at 0, 45
+  and 90 degrees, from the outermost starts and within the limit on the mount's tilt. All of
+  them reach all paths. This shows that the arm can get there, not that a push succeeds.
+- *Limits known now.* A gain on the trained kinds is expected; the S-curves are the only
+  new kind, and the baseline is already good on them (85 %). The evaluation paths are fixed
+  directions inside the training range, not its full width. Training stays at 1,000
+  iterations, although varied paths may take longer to learn; `plot_training_curves.py`
+  shows whether the seeds still rise. Three seeds detect only large differences.
 
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
@@ -1919,6 +1983,42 @@ GPU-hours with the videos). The analysis ran in the same job
   0.15 cm, and 17 pushes on 14 tools differed by more than 1 cm (7001, 7006, 7007, 7101,
   7102, 7300, 7402, 7602, 7700, 7702, 7703, 7806, 7808, 7811). None of the four tools named
   above as weak is among them.
+
+### Study results (protocol v14)
+
+Job 28a on a 1/7 MIG slice on 8 December at `98ab6c3`: v10's best policy (critic +
+curriculum), seeds 1-3, on the six new kinds of path with all 48 test tools, scenario seed
+2002, 128 episodes per kind (144 evaluations, about 0.13 GPU-hours). The analysis ran in the
+same job (`outputs/analysis_v14/new_paths.txt`). Nothing was trained.
+
+| Kind | Success (%) | Compared with | Change (points) | Off the path | Not finished | No stable finish |
+| --- | --- | --- | --- | --- | --- | --- |
+| straight (protocol) | 89.3 ± 1.5 | | | 9 | 2 | 0 |
+| curve (protocol) | 89.5 ± 1.9 | | | 8 | 2 | 1 |
+| `turned_45` | 55.6 ± 6.0 | straight | **−33.7 [−41.4, −26.5]** | 24 | 19 | 2 |
+| `turned_90` | 0.1 ± 0.0 | straight | **−89.2 [−93.1, −83.8]** | 16 | 84 | 0 |
+| `long_straight` | 84.1 ± 2.0 | straight | −5.2 [−7.0, −3.7] | 12 | 3 | 1 |
+| `long_curve` | 78.4 ± 3.4 | curve | **−11.1 [−14.0, −8.1]** | 18 | 3 | 1 |
+| `sharp_curve` | 79.9 ± 1.6 | curve | −9.6 [−12.9, −6.5] | 15 | 2 | 3 |
+| `s_curve` | 85.0 ± 3.3 | `long_curve` | +6.6 [+2.8, +10.4] | 11 | 3 | 1 |
+
+Success is the mean ± sd over seeds, the change has a 95 % bootstrap over seeds and tools,
+and the failures are shares of all episodes (%). Bold: a weakness by the fixed read-out.
+
+- **Three kinds are weaknesses: `turned_45`, `turned_90` and `long_curve`.** By the rule
+  fixed in advance, training on varied paths is therefore proposed as a new version.
+- **Direction is the large gap.** The policy almost never completes a path that goes 90
+  degrees to the side, and at 45 degrees it loses 34 points. At 90 degrees, 84 % of the
+  episodes end without reaching every checkpoint and without leaving the path. Such a path
+  needs the tool at the side of the disk, which no training path asked for. Whether the
+  approach or the push fails was not analysed.
+- **Length and bends cost much less.** Longer and sharper paths lose 5-11 points, mostly by
+  leaving the path. `sharp_curve` stays just under the 10-point rule, so it does not count as a
+  weakness, but its loss is clear.
+- **Two opposite bends are not an extra difficulty.** The S-curve is 6.6 points easier than
+  the long curve. Its bends are also shallower (3-3.5 against 3.5-4.5 cm), so this is no
+  clean test of the change of direction.
+- **Limits.** One policy recipe with three seeds, and no paths towards the robot.
 
 ### Running on UCloud
 

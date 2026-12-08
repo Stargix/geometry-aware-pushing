@@ -87,6 +87,19 @@ class PathTaskCfg:
     lookahead: tuple[float, ...] = (0.02, 0.04, 0.06, 0.08)
     resolution: int = 65
     curve_probability: float = 0.5
+    curve_ranges: PathRanges | None = None
+    """Other ranges for the curves; None samples them from ``ranges`` too."""
+
+
+# Training paths of protocol v16. They cover the straight and single-bend kinds of
+# NEW_PATHS; S-curves stay unseen. A sharp bend already starts and ends up to 60 degrees
+# off the heading, so curves turn less than straight paths.
+VARIED_PATHS = PathTaskCfg(
+    ranges=PathRanges(heading=(-math.pi / 2, math.pi / 2), span=(0.12, 0.22)),
+    curve_ranges=PathRanges(
+        heading=(-math.pi / 4, math.pi / 4), span=(0.12, 0.22), offset=(0.035, 0.065)
+    ),
+)
 
 
 def _uniform(bounds, shape, generator, device):
@@ -101,10 +114,17 @@ def sample_paths(
     curve_probability: float = 0.5,
     generator: torch.Generator | None = None,
     device="cpu",
+    curve_ranges: PathRanges | None = None,
 ) -> torch.Tensor:
-    """Sample path parameters, mixing straight paths and curves bending either way."""
+    """Sample path parameters, mixing straight paths and curves bending either way.
+
+    ``curve_ranges`` samples the curves from other ranges than the straight paths.
+    """
     params = sample_bases(count, ranges, generator, device)
     curve = torch.rand(count, generator=generator, device=device) < curve_probability
+    if curve_ranges is not None:
+        curves = sample_bases(count, curve_ranges, generator, device)
+        params = torch.where(curve[:, None], curves, params)
     params[:, 4] *= curve
     return params
 

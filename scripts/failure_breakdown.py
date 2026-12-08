@@ -42,8 +42,9 @@ LABELS = {
 LIMIT, NEAR, FAR = 0.025, 0.030, 0.035  # m
 SEED = re.compile(r"_seed(\d+)$")
 BANK = re.compile(r"_tools(\d+)_")
-# Run-name tags of the training options from protocol v10 and v13.
-STEP4_TAGS = (("_pc_", "critic"), ("_tc_", "curriculum"), ("_vo_", "varied objects"))
+# Run-name tags of the training options from protocol v10, v13 and v16.
+STEP4_TAGS = (("_pc_", "critic"), ("_tc_", "curriculum"), ("_vo_", "varied objects"),
+              ("_vp_", "varied paths"))  # fmt: skip
 
 
 def category(success: bool, cross_track: float, completion: float) -> str:

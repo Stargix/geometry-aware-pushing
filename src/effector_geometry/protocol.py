@@ -63,13 +63,21 @@ Version 14 (8 December) trains nothing new: v10's best policy follows six kinds 
 it was not trained on (``paths.NEW_PATHS``: other directions, longer, sharper and
 S-shaped), which shows whether training on varied paths is worth a version of its own.
 It does not depend on version 13.
+
+Version 15 (8 December, before any v13 result) adds to v13 the policy it has no
+counterpart for, one disk without memory, and two more seeds for its main comparison
+(``MORE_SEEDS_*``). The training recipes are unchanged.
+
+Version 16 (8 December, after v14's results) trains on varied paths, alone and together
+with v13's varied disks (``VARIED_PATH_*``, ``paths.VARIED_PATHS``): v14 found other
+directions to be the best policy's largest weakness.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, NOVEL_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 from .novel_tools import EVERYDAY, STRUCTURES, everyday_tool, generate_structure
 
-PROTOCOL_VERSION = 14
+PROTOCOL_VERSION = 16
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -493,8 +501,36 @@ OFFSET_ARMS = ANALYSIS_ARMS
 # The test tools whose own start is the standard posture (validate_start passes; 30 of
 # POSTURE_EVAL_TOOLS, as in v8's shared-start JSON; checked by tests/test_multi_tool.py).
 OFFSET_EVAL_TOOLS = (
-    200, 201, 203, 206, 207, 300, 302, 303, 304, 305, 306, 307, 404, 406, 407, 410, 413,
-    414, 415, 501, 502, 503, 504, 505, 506, 507, 600, 603, 604, 606,
+    200,
+    201,
+    203,
+    206,
+    207,
+    300,
+    302,
+    303,
+    304,
+    305,
+    306,
+    307,
+    404,
+    406,
+    407,
+    410,
+    413,
+    414,
+    415,
+    501,
+    502,
+    503,
+    504,
+    505,
+    506,
+    507,
+    600,
+    603,
+    604,
+    606,
 )
 
 
@@ -584,9 +620,20 @@ VARIED_EVAL_TOOLS = SCALING_TEST_TOOLS
 # The probes inside the training ranges (their ends) and the shapes no policy trained on.
 VARIED_PROBE_SETS = {"seen kinds": OBJECT_PROBE_NAMES[:6], "new shapes": OBJECT_PROBE_NAMES[6:]}
 # Planned comparisons: does varied training help (success per probe set and on the
-# standard disk), and does memory help with an object that is not announced?
-VARIED_COMPARISON = ("varied, memory", "one disk")
-VARIED_MEMORY_PAIR = ("varied, memory", "varied, no memory")
+# standard disk), and does memory help with an object that is not announced? A contrast
+# weights the arms' mean over seeds of one measure: the "success", or its "change" from the
+# standard disk. A fixed read-out is a contrast whose 95 % interval lies above or below zero
+# in one condition (scripts/analyze_varied_objects.py; OBJECT_STUDIES below).
+VARIED_CONTRASTS = {
+    "varied training, with memory": ("success", {"varied, memory": 1, "one disk": -1}),
+    "memory, varied disks": ("change", {"varied, memory": 1, "varied, no memory": -1}),
+}
+VARIED_READ_OUTS = {
+    "helps on seen kinds": ("varied training, with memory", "seen kinds", "above"),
+    "carries over to new shapes": ("varied training, with memory", "new shapes", "above"),
+    "costs on the standard disk": ("varied training, with memory", "standard disk", "below"),
+    "memory helps with an unannounced object": ("memory, varied disks", "seen kinds", "above"),
+}
 
 
 # Protocol v14 (8 December, fixed before any v14 run): follow other kinds of path.
@@ -601,6 +648,116 @@ NEW_PATH_EVAL_TOOLS = SCALING_TEST_TOOLS
 # A kind of path is a weakness if the policy loses at least this much success on it,
 # compared with the kind it was made from, and the 95 % interval lies below zero.
 NEW_PATH_WEAKNESS = 0.10
+
+
+# Protocol v15 (8 December, fixed before any v13 result): the policy v13 has no counterpart
+# for, and more seeds for its main comparison. "one disk, no memory" is v13's policy without
+# memory trained on the standard disk only (seeds 1-3), so that v13's two changes, varied
+# disks and memory, are crossed. "varied, memory" and "one disk" get seeds 4 and 5. Evaluated
+# as in v13. v13's read-outs stay as they are on seeds 1-3; where v15 asks the same question
+# with five seeds, v15's answer is the one that counts.
+MORE_SEEDS_ARMS = VARIED_ARMS | {
+    "one disk, no memory": "stretch_path_limit_cs0.5_pc_tc_geo_pointnet64_xyz_ent0.002_tools256",
+}
+MORE_SEEDS = {
+    "varied, memory": (1, 2, 3, 4, 5),
+    "varied, no memory": (1, 2, 3),
+    "one disk": (1, 2, 3, 4, 5),
+    "one disk, no memory": (1, 2, 3),
+}
+MORE_SEEDS_CONTRASTS = VARIED_CONTRASTS | {
+    "varied training, without memory": (
+        "success", {"varied, no memory": 1, "one disk, no memory": -1}
+    ),
+    "memory, one disk": ("change", {"one disk": 1, "one disk, no memory": -1}),
+    "what varied training adds to memory": (
+        "change",
+        {"varied, memory": 1, "varied, no memory": -1, "one disk": -1, "one disk, no memory": 1},
+    ),
+}  # fmt: skip
+MORE_SEEDS_READ_OUTS = VARIED_READ_OUTS | {
+    "helps on seen kinds without memory": (
+        "varied training, without memory", "seen kinds", "above"
+    ),
+    "varied training makes memory worth more": (
+        "what varied training adds to memory", "seen kinds", "above"
+    ),
+}  # fmt: skip
+
+
+# Protocol v16 (8 December, after v14's results, fixed before any v16 run): train on varied
+# paths (paths.VARIED_PATHS, --vary-paths): straight paths up to 90 degrees to either side,
+# curves up to 45 degrees, 12-22 cm long, bends of 3.5-6.5 cm. Two arms of v10's best recipe,
+# seeds 1-3: varied paths with the standard disk, and varied paths with v13's varied disks.
+# Final checkpoints, all 48 test tools, on the protocol paths and v14's new paths; the arm
+# with varied disks also under v11's object probes.
+VARIED_PATH_ARMS = {
+    "varied paths": "stretch_path_limit_cs0.5_pc_tc_vp_geo_lstm_pointnet64_xyz_ent0.002_tools256",
+    "varied disks and paths": (
+        "stretch_path_limit_cs0.5_pc_tc_vo_vp_geo_lstm_pointnet64_xyz_ent0.002_tools256"
+    ),
+    "one path family": NEW_PATH_ARM,
+}
+VARIED_PATH_SEEDS = SCALING_SEEDS
+VARIED_PATH_EVAL_TOOLS = SCALING_TEST_TOOLS
+# v14's kinds inside the training ranges, and the one no policy trained on.
+VARIED_PATH_SETS = {
+    "protocol paths": ("straight", "curve"),
+    "trained kinds": ("turned_45", "turned_90", "long_straight", "long_curve", "sharp_curve"),
+    "S-curves": ("s_curve",),
+}
+# First minus second arm. A read-out is one difference whose 95 % interval (seeds and tools
+# resampled) lies above or below zero on one set. v14's rule for a weakness is applied to
+# each arm as well.
+VARIED_PATH_COMPARISONS = {
+    "varied paths": ("varied paths", "one path family"),
+    "varied disks and paths": ("varied disks and paths", "one path family"),
+    "disks on top of paths": ("varied disks and paths", "varied paths"),
+}
+VARIED_PATH_READ_OUTS = {
+    "varied paths help on the trained kinds": ("varied paths", "trained kinds", "above"),
+    "varied paths carry over to S-curves": ("varied paths", "S-curves", "above"),
+    "varied paths cost on the protocol paths": ("varied paths", "protocol paths", "below"),
+    "adding varied disks costs on the trained kinds": (
+        "disks on top of paths", "trained kinds", "below"
+    ),
+}  # fmt: skip
+# Does the policy trained on both keep what varied disks alone give?
+BOTH_ARMS = {
+    "varied disks and paths": VARIED_PATH_ARMS["varied disks and paths"],
+    "varied, memory": VARIED_ARMS["varied, memory"],
+    "one disk": VARIED_ARMS["one disk"],
+}
+BOTH_CONTRASTS = {
+    "both against one disk": ("success", {"varied disks and paths": 1, "one disk": -1}),
+    "both against varied disks": ("success", {"varied disks and paths": 1, "varied, memory": -1}),
+}
+BOTH_READ_OUTS = {
+    "both help on seen kinds": ("both against one disk", "seen kinds", "above"),
+    "adding varied paths costs on seen kinds": ("both against varied disks", "seen kinds", "below"),
+}
+
+# scripts/analyze_varied_objects.py --study
+OBJECT_STUDIES = {
+    "v13": {
+        "arms": VARIED_ARMS,
+        "seeds": {arm: VARIED_SEEDS for arm in VARIED_ARMS},
+        "contrasts": VARIED_CONTRASTS,
+        "read_outs": VARIED_READ_OUTS,
+    },
+    "v15": {
+        "arms": MORE_SEEDS_ARMS,
+        "seeds": MORE_SEEDS,
+        "contrasts": MORE_SEEDS_CONTRASTS,
+        "read_outs": MORE_SEEDS_READ_OUTS,
+    },
+    "v16": {
+        "arms": BOTH_ARMS,
+        "seeds": {arm: VARIED_PATH_SEEDS for arm in BOTH_ARMS},
+        "contrasts": BOTH_CONTRASTS,
+        "read_outs": BOTH_READ_OUTS,
+    },
+}
 
 
 def novel_tool(seed: int) -> Tool:

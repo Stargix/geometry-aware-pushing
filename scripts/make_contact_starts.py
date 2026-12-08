@@ -1,7 +1,7 @@
 """Record contact starts: arm states with the tool just behind the disk.
 
-Samples training paths (the base training ranges; never an evaluation seed) and
-places the tool behind the disk, facing the start of the path, without touching
+Samples training paths (the base training ranges, or protocol v16's varied paths with
+``--vary-paths``; never an evaluation seed) and places the tool behind the disk, facing the start of the path, without touching
 it. Any tool shape works: the controller uses the tool's sampled surface points,
 not a particular part. It moves the tool's forward-most point over a spot 1 cm
 behind the disk rim, lowers the tool to the floor margin (every other point is
@@ -39,7 +39,7 @@ from effector_geometry.contact_starts import front_point, rim_clearance, save_co
 from effector_geometry.geometry import sample_surface
 from effector_geometry.mjlab_scene import mesh_parts
 from effector_geometry.model import Tool
-from effector_geometry.paths import PathTaskCfg, point_at, sample_paths
+from effector_geometry.paths import VARIED_PATHS, PathTaskCfg, point_at, sample_paths
 from effector_geometry.protocol import check_training_tools
 from effector_geometry.pushing_task import pushing_cfg, tool_index, tool_points_world
 
@@ -61,6 +61,18 @@ def batches(seeds, per_tool, max_worlds):
     size = max(1, max_worlds // per_tool)
     seeds = list(seeds)
     return [seeds[i : i + size] for i in range(0, len(seeds), size)]
+
+
+def training_paths(args, seed):
+    """One tool's path rows, from its own generator."""
+    task = VARIED_PATHS if args.vary_paths else PathTaskCfg()
+    return sample_paths(
+        args.count,
+        task.ranges,
+        task.curve_probability,
+        generator=torch.Generator().manual_seed(seed),
+        curve_ranges=task.curve_ranges,
+    )
 
 
 def starts_file(out_dir, seed, path_seed, count):
@@ -192,6 +204,7 @@ def starts_info(args, tool, per_tool, mesh):
         "surface_points": SURFACE_POINTS,
         "tool_seed": tool.seed,
         "mesh_parts": mesh,
+        "vary_paths": args.vary_paths,
         "panda_xml": str(args.panda_xml),
     }
 
@@ -256,6 +269,12 @@ def main():
     )
     parser.add_argument("--count", type=int, default=4096, help="Starts to try (per tool)")
     parser.add_argument("--seed", type=int, default=3003, help="Path sampling seed")
+    parser.add_argument(
+        "--vary-paths",
+        action="store_true",
+        help="Sample protocol v16's varied training paths; needed for training with "
+        "--vary-paths. Use another --out-dir than for the protocol paths",
+    )
     parser.add_argument("--gap", type=float, default=0.003, help="Tool-to-disk gap (m)")
     parser.add_argument(
         "--min-valid",
@@ -283,7 +302,6 @@ def main():
         parser.error(f"--seed {args.seed} is reserved for evaluation scenarios")
     if args.count <= 0 or not 0.0 <= args.gap < 0.02 or args.max_worlds <= 0:
         parser.error("--count and --max-worlds must be positive and --gap in [0, 0.02)")
-    task = PathTaskCfg()
 
     if args.tool_seeds is None:
         if args.out is None:
@@ -297,8 +315,7 @@ def main():
             parser.error(str(error))
         if args.mesh_parts:
             tool = mesh_parts(tool)
-        generator = torch.Generator().manual_seed(args.seed)
-        params = sample_paths(args.count, task.ranges, task.curve_probability, generator=generator)
+        params = training_paths(args, args.seed)
         env, valid, index = record(args, [tool], params, args.count, args.mesh_parts)
         low = save(
             args, env, valid, index, [tool], params, args.count, lambda t: args.out, args.mesh_parts
@@ -330,17 +347,7 @@ def main():
     low = []
     for group in batches(todo, args.count, args.max_worlds):
         tools = [mesh_parts(generate(s)) for s in group]
-        params = torch.cat(
-            [
-                sample_paths(
-                    args.count,
-                    task.ranges,
-                    task.curve_probability,
-                    generator=torch.Generator().manual_seed(args.seed * 1_000_003 + t.seed),
-                )
-                for t in tools
-            ]
-        )
+        params = torch.cat([training_paths(args, args.seed * 1_000_003 + t.seed) for t in tools])
         env, valid, index = record(args, tools, params, args.count, True)
         low += save(
             args,
@@ -372,6 +379,7 @@ def child_command(args, group, low_out):
         "--device", args.device,
         "--out-dir", str(args.out_dir),
         "--low-out", str(low_out),
+        *(["--vary-paths"] if args.vary_paths else []),
     ]  # fmt: skip
 
 

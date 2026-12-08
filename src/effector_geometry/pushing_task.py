@@ -58,6 +58,7 @@ from .mjlab_scene import (
 from .model import Tool
 from .object_variation import STANDARD_OBJECT, ObjectRanges, disk_constants, sample_objects
 from .paths import (
+    VARIED_PATHS,
     PathRanges,
     PathTaskCfg,
     PathTracker,
@@ -552,7 +553,11 @@ class PathCommand(PushingGoalCommand):
             params = self.scenarios[env_ids % len(self.scenarios)]
         else:
             params = sample_paths(
-                n, self.task.ranges, self.task.curve_probability, device=self.device
+                n,
+                self.task.ranges,
+                self.task.curve_probability,
+                device=self.device,
+                curve_ranges=self.task.curve_ranges,
             )
             if self.starts is not None and len(self.start_counts) > 1:
                 # Each world draws from the starts recorded with its own tool.
@@ -856,8 +861,11 @@ LIMIT4_BEND_OFFSET = (0.0, 0.045)
 LIMIT4_CURVE_PROBABILITY = 0.75
 
 
-def training_path_cfg(path_reward: str = "base") -> PathTaskCfg:
+def training_path_cfg(path_reward: str = "base", vary_paths: bool = False) -> PathTaskCfg:
     """Path sampling for training. Frozen evaluation scenarios do not use it.
+
+    ``vary_paths`` (protocol v16) samples ``paths.VARIED_PATHS``: other directions, longer
+    paths and sharper bends.
 
     In job 11, a limit3 seed learned straight paths and then stopped exploring:
     straight paths all start along +x, while 3.5-4.5 cm bends start 30-50 degrees
@@ -865,6 +873,10 @@ def training_path_cfg(path_reward: str = "base") -> PathTaskCfg:
     zero so a straight-pushing policy can learn to steer step by step. More curves
     keep the share of evaluation-sized bends from falling too far.
     """
+    if vary_paths:
+        if path_reward == "limit4":
+            raise ValueError("limit4 samples its own bends; it does not combine with vary_paths")
+        return VARIED_PATHS
     if path_reward == "limit4":
         return PathTaskCfg(
             ranges=PathRanges(offset=LIMIT4_BEND_OFFSET),
@@ -894,6 +906,7 @@ def pushing_cfg(
     tolerance_curriculum: bool = False,
     pushed_object: PushedObject | None = None,
     object_ranges: ObjectRanges | None = None,
+    vary_paths: bool = False,
 ):
     """Build a fixed-disk pushing task with one tool, or several tools across worlds.
 
@@ -918,6 +931,10 @@ def pushing_cfg(
     whole run (``vary_objects``): another radius, mass and friction with the floor and
     the tool. The actor is not told; a privileged critic is (``object_properties``).
     Contact starts are moved so the tool is as close to the rim as it was recorded.
+
+    ``vary_paths`` (training, protocol v16) samples ``paths.VARIED_PATHS`` instead of the
+    protocol paths. Its contact starts must be recorded for these paths too
+    (``make_contact_starts.py --vary-paths``), because a start brings its path.
 
     ``task="goal"`` pushes the disk to a point goal. ``task="path"`` pushes it along
     a reference path from its reset position (issue #10); pass ``scenarios`` (path
@@ -979,6 +996,8 @@ def pushing_cfg(
         task != "path" or scenarios is not None or pushed_object is not None
     ):
         raise ValueError("object_ranges applies to path training with the standard disk only")
+    if vary_paths and (task != "path" or scenarios is not None or path is not None):
+        raise ValueError("vary_paths applies to path training only, without other paths")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     if tools is None:
         tools = [tool if tool is not None else protocol_tool(tool_seed)]
@@ -997,7 +1016,13 @@ def pushing_cfg(
         if len(files) != len(tools):
             raise ValueError("contact_starts needs one file per tool, in tool order")
         for file, each in zip(files, tools):
-            load_contact_starts(file, each.digest)  # Fail before building the scene.
+            # Fail before building the scene.
+            info = load_contact_starts(file, each.digest)["info"]
+            if info.get("vary_paths", False) != vary_paths:
+                raise ValueError(
+                    f"Contact starts in {file} were recorded for "
+                    f"{'protocol' if vary_paths else 'varied'} paths"
+                )
         if multi:
             contact_starts = tuple(str(f) for f in files)
         else:
@@ -1077,7 +1102,7 @@ def pushing_cfg(
         # short PPO runs, then freeze them with the success rule before training.
         goal = PathCommandCfg(
             **command_args,
-            path=path or training_path_cfg(path_reward),
+            path=path or training_path_cfg(path_reward, vary_paths),
             scenarios=tuple(map(tuple, scenarios)) if scenarios is not None else None,
             contact_starts=contact_starts,
             contact_starts_digest=tuple(t.digest for t in tools) if multi else tool.digest,

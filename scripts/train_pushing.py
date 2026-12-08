@@ -92,6 +92,13 @@ def main():
         help="Give each world its own disk for the run (radius, mass, friction with floor "
         "and tool; protocol v13), which only a privileged critic is told; run names get vo_",
     )
+    parser.add_argument(
+        "--vary-paths",
+        action="store_true",
+        help="Train on paths in other directions, up to 22 cm long and with sharper bends "
+        "(protocol v16; contact starts need make_contact_starts.py --vary-paths); run names "
+        "get vp_",
+    )
     parser.add_argument("--num-envs", type=int, default=128)
     parser.add_argument("--iterations", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
@@ -119,6 +126,8 @@ def main():
         parser.error("--tolerance-curriculum needs --path-reward limit or limit4")
     if args.vary_objects and args.task != "path":
         parser.error("--vary-objects applies to --task path only")
+    if args.vary_paths and (args.task != "path" or args.path_reward == "limit4"):
+        parser.error("--vary-paths applies to --task path only, and not with limit4")
     if args.contact_starts and not 0.0 < args.contact_start_probability <= 1.0:
         parser.error("--contact-start-probability must be in (0, 1]")
     if args.tool_seeds is not None:
@@ -190,6 +199,7 @@ def main():
         privileged_critic=args.privileged_critic,
         tolerance_curriculum=args.tolerance_curriculum,
         object_ranges=ObjectRanges() if args.vary_objects else None,
+        vary_paths=args.vary_paths,
     )
     agent = runner_cfg(args.policy)
     agent.experiment_name = "panda_pushing"
@@ -212,6 +222,8 @@ def main():
         prefix += "tc_"
     if args.vary_objects:
         prefix += "vo_"
+    if args.vary_paths:
+        prefix += "vp_"
     if args.geometry_obs:
         prefix += "geo_"
     if args.point_augmentation:

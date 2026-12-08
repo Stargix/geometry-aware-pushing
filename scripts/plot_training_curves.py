@@ -19,8 +19,9 @@ import numpy as np
 RUN = re.compile(r"Run name: (\S+)")
 ITERATION = re.compile(r"Learning iteration (\d+)/(\d+)")
 RISING = 0.03  # gain over the last 200 iterations that counts as still rising
-# Run-name tags of the training options from protocol v10 and v13.
-STEP4_TAGS = (("_pc_", "critic"), ("_tc_", "curriculum"), ("_vo_", "varied objects"))
+# Run-name tags of the training options from protocol v10, v13 and v16.
+STEP4_TAGS = (("_pc_", "critic"), ("_tc_", "curriculum"), ("_vo_", "varied objects"),
+              ("_vp_", "varied paths"))  # fmt: skip
 
 
 def policy_of(run: str) -> str:

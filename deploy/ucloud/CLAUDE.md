@@ -170,6 +170,9 @@ run names get `limit3_`; `limit2` was an earlier version
 whose pose reward stalled training: do not evaluate `limit2_` runs; `limit4` adds
 the end-point reward to `limit` and trains on gentler bends as well, run names get
 `limit4_`; its evaluation uses the same scenario files as every other setting),
+`VARY_OBJECTS=0` (1, smoke/train: each world has its own disk, protocol v13; run names get
+`vo_`), `VARY_PATHS=0` (1, starts/smoke/train: protocol v16's training paths; run names get
+`vp_`; its contact starts are recorded separately, in `outputs/contact_starts_varied_paths`),
 `TRAIN_TOOLS` empty (smoke/train; generator seeds of several training tools,
 e.g. `TRAIN_TOOLS="$(seq 100 115)"`, trains one multi-tool policy; `NUM_ENVS` must
 be a multiple of their number; with `CONTACT_STARTS`, starts are recorded per tool

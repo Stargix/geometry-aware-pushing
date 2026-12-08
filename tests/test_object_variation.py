@@ -271,41 +271,53 @@ def test_run_names_and_analyses_tell_varied_runs_apart():
         assert objects.arm_of(f"{setting}_abc123", VARIED_ARMS) == arm
 
 
-def test_the_analysis_answers_the_fixed_questions(tmp_path, capsys):
-    analysis = load("analyze_varied_objects")
-    from effector_geometry.protocol import (
-        OBJECT_PROBE_NAMES,
-        VARIED_ARMS,
-        VARIED_EVAL_TOOLS,
-        VARIED_PROBE_SETS,
-    )
+def object_summary(arms, seeds, success):
+    """Summary groups; ``success`` per arm: standard disk, seen kinds, new shapes."""
+    from effector_geometry.protocol import OBJECT_PROBE_NAMES, VARIED_EVAL_TOOLS, VARIED_PROBE_SETS
 
-    def entry(value):
-        values = [value - 0.01, value, value + 0.01]
-        return {"seeds": [1, 2, 3], "straight": {"success_per_seed": values},
+    def entry(arm, value):
+        n = len(seeds[arm])
+        values = [value + 0.01 * (i - (n - 1) / 2) for i in range(n)]
+        return {"seeds": list(seeds[arm]), "straight": {"success_per_seed": values},
                 "curve": {"success_per_seed": values}}  # fmt: skip
 
-    # Standard disk, seen kinds, new shapes.
-    success = {"varied, memory": (0.88, 0.86, 0.84), "varied, no memory": (0.80, 0.70, 0.75),
-               "one disk": (0.89, 0.70, 0.84)}  # fmt: skip
     groups = {}
-    for arm, setting in VARIED_ARMS.items():
+    for arm, setting in arms.items():
         for tool in VARIED_EVAL_TOOLS:
             label = f"{setting}_abc123 model_999"
-            groups[f"{label} on tool{tool}"] = entry(success[arm][0])
+            groups[f"{label} on tool{tool}"] = entry(arm, success[arm][0])
             for probe in OBJECT_PROBE_NAMES:
                 if probe == "object_disk_large" and tool == 600 and arm != "one disk":
                     continue  # left out for every arm, also where it was evaluated
                 value = success[arm][1 if probe in VARIED_PROBE_SETS["seen kinds"] else 2]
-                groups[f"{label} probe-{probe} on tool{tool}"] = entry(value)
-    summary, out = tmp_path / "summary.json", tmp_path / "out.json"
+                groups[f"{label} probe-{probe} on tool{tool}"] = entry(arm, value)
+    return groups
+
+
+def run_analysis(tmp_path, groups, study, name):
+    analysis = load("analyze_varied_objects")
+    summary, out = tmp_path / "summary.json", tmp_path / f"{name}.json"
     summary.write_text(json.dumps({"groups": groups}))
-    sys.argv = ["analyze_varied_objects.py", str(summary), "--out", str(out)]
+    sys.argv = ["analyze_varied_objects.py", str(summary), "--study", study, "--out", str(out)]
     analysis.main()
-    report = json.loads(out.read_text())
+    return json.loads(out.read_text())
+
+
+def test_the_analysis_answers_the_fixed_questions(tmp_path, capsys):
+    from effector_geometry.protocol import OBJECT_STUDIES, VARIED_EVAL_TOOLS
+
+    study = OBJECT_STUDIES["v13"]
+    success = {"varied, memory": (0.88, 0.86, 0.84), "varied, no memory": (0.80, 0.70, 0.75),
+               "one disk": (0.89, 0.70, 0.84)}  # fmt: skip
+    # "one disk" has five seeds once v15 has run; v13 still reads its own three.
+    groups = object_summary(study["arms"], study["seeds"] | {"one disk": (1, 2, 3, 4, 5)}, success)
+    report = run_analysis(tmp_path, groups, "v13", "out")
+    assert len(report["success"]["standard disk"]["one disk"]) == 3
     assert report["success"]["object_disk_large"]["tools"] == len(VARIED_EVAL_TOOLS) - 1
-    assert report["differences"]["seen kinds"]["difference"] == pytest.approx(0.16)
-    assert report["memory"]["seen kinds"]["difference"] == pytest.approx(0.08)
+    helps = report["contrasts"]["varied training, with memory"]["results"]
+    memory = report["contrasts"]["memory, varied disks"]["results"]
+    assert helps["seen kinds"]["difference"] == pytest.approx(0.17)  # seeds 1-3 of "one disk"
+    assert memory["seen kinds"]["difference"] == pytest.approx(0.08)
     assert report["read_outs"] == {
         "helps on seen kinds": True,
         "carries over to new shapes": False,
@@ -314,9 +326,52 @@ def test_the_analysis_answers_the_fixed_questions(tmp_path, capsys):
     }
     assert "Fixed read-outs" in capsys.readouterr().out
     with pytest.raises(SystemExit):  # never overwrites a result
-        analysis.main()
+        run_analysis(tmp_path, groups, "v13", "out")
     incomplete = {k: v for k, v in groups.items() if not k.endswith("on tool200")}
-    summary.write_text(json.dumps({"groups": incomplete}))
-    sys.argv[-1] = str(tmp_path / "other.json")
     with pytest.raises(SystemExit):
-        analysis.main()
+        run_analysis(tmp_path, incomplete, "v13", "other")
+
+
+def test_v15_crosses_varied_disks_with_memory_and_needs_every_seed(tmp_path):
+    from effector_geometry.protocol import OBJECT_STUDIES
+
+    study = OBJECT_STUDIES["v15"]
+    assert study["seeds"]["varied, memory"] == study["seeds"]["one disk"] == (1, 2, 3, 4, 5)
+    success = {"varied, memory": (0.88, 0.86, 0.84), "varied, no memory": (0.80, 0.70, 0.75),
+               "one disk": (0.89, 0.70, 0.84), "one disk, no memory": (0.82, 0.62, 0.77)}  # fmt: skip
+    groups = object_summary(study["arms"], study["seeds"], success)
+    report = run_analysis(tmp_path, groups, "v15", "out")
+    contrasts = {k: v["results"]["seen kinds"] for k, v in report["contrasts"].items()}
+    assert contrasts["varied training, without memory"]["difference"] == pytest.approx(0.08)
+    # Changes: varied -0.02 and -0.10, one disk -0.19 and -0.20.
+    assert contrasts["memory, one disk"]["difference"] == pytest.approx(0.01)
+    added = contrasts["what varied training adds to memory"]
+    assert added["difference"] == pytest.approx(0.08 - 0.01)
+    assert report["read_outs"]["varied training makes memory worth more"]
+    with pytest.raises(SystemExit):  # only three seeds of an arm that needs five
+        run_analysis(
+            tmp_path,
+            object_summary(study["arms"], study["seeds"] | {"one disk": (1, 2, 3)}, success),
+            "v15",
+            "other",
+        )
+
+
+def test_a_two_arm_contrast_is_the_planned_seed_bootstrap():
+    contrast = load("analyze_varied_objects").contrast
+    planned = load("summarize_path_evals").bootstrap_difference
+    a, b = [0.8, 0.85, 0.9], [0.7, 0.72, 0.8, 0.75, 0.74]
+    assert contrast({"a": a, "b": b}, {"a": 1, "b": -1}) == pytest.approx(planned(a, b))
+
+
+def test_the_studies_use_known_arms_and_conditions():
+    from effector_geometry.protocol import OBJECT_STUDIES, VARIED_PROBE_SETS
+
+    for study in OBJECT_STUDIES.values():
+        assert set(study["seeds"]) == set(study["arms"])
+        for measure, weights in study["contrasts"].values():
+            assert measure in ("success", "change") and set(weights) <= set(study["arms"])
+            assert sum(weights.values()) == 0
+        for label, condition, side in study["read_outs"].values():
+            assert label in study["contrasts"] and side in ("above", "below")
+            assert condition in (*VARIED_PROBE_SETS, "standard disk")
