@@ -10,7 +10,8 @@ The path runs from ``start`` for ``span`` metres along ``heading`` (radians from
 +x). A curve adds a single-bend lateral displacement ``offset * sin(pi * u)``,
 u in [0, 1], positive to the left of the heading. Straight paths have offset 0,
 so a straight path and a curve with the same first four parameters share both
-start and end positions.
+start and end positions. A row may have a sixth value, the number of bends (1 if
+absent): with 2, the displacement ``offset * sin(2 * pi * u)`` is an S-curve.
 """
 
 import json
@@ -37,6 +38,36 @@ class PathRanges:
     heading: tuple[float, float] = (0.0, 0.0)
     span: tuple[float, float] = (0.12, 0.16)
     offset: tuple[float, float] = (0.035, 0.045)
+
+
+@dataclass(frozen=True)
+class NewPath:
+    """A protocol v14 kind of path: an evaluation curve with one thing changed."""
+
+    compare_with: str
+    """The kind it differs from in one thing."""
+    straight: bool = False
+    """Without the curve's bend."""
+    turn: float = 0.0
+    """Heading in degrees, to the side the curve bends to (left and right occur)."""
+    longer: float = 0.0
+    """Added to the span (m)."""
+    offset: tuple[float, float] | None = None
+    """Another range for the size of the bend (m); None keeps the curve's own."""
+    bends: int = 1
+
+
+# No policy trains on these. All 48 test tools can follow them within the arm's reach:
+# spans of up to 22 cm from the farthest start, but not 24 cm. The S-curve's bends stay
+# above the 2.5 cm success rule, so pushing straight to its end fails.
+NEW_PATHS = {
+    "turned_45": NewPath("straight", straight=True, turn=45.0),
+    "turned_90": NewPath("straight", straight=True, turn=90.0),
+    "long_straight": NewPath("straight", straight=True, longer=0.06),
+    "long_curve": NewPath("curve", longer=0.06),
+    "sharp_curve": NewPath("curve", offset=(0.055, 0.065)),
+    "s_curve": NewPath("long_curve", longer=0.06, offset=(0.030, 0.035), bends=2),
+}
 
 
 @dataclass(frozen=True)
@@ -115,6 +146,30 @@ def paired_scenarios(count: int, seed: int, ranges: PathRanges = PathRanges()) -
     }
 
 
+def new_path_scenarios(count: int, seed: int, ranges: PathRanges = PathRanges()) -> dict:
+    """``NEW_PATHS`` made from the curves of ``paired_scenarios(count, seed, ranges)``.
+
+    Path i of every kind starts where the paired scenarios' path i starts, so each kind
+    can be compared with the evaluations on those scenarios. Rows have six values.
+    """
+    scenarios = paired_scenarios(count, seed, ranges)
+    curves = torch.tensor(scenarios["families"]["curve"])
+    side = torch.sign(curves[:, 4])
+    size = (curves[:, 4].abs() - ranges.offset[0]) / (ranges.offset[1] - ranges.offset[0])
+    families = {}
+    for name, kind in NEW_PATHS.items():
+        rows = torch.cat((curves, torch.full((count, 1), float(kind.bends))), dim=1)
+        rows[:, 2] += side * math.radians(kind.turn)
+        rows[:, 3] += kind.longer
+        if kind.straight:
+            rows[:, 4] = 0.0
+        elif kind.offset is not None:
+            low, high = kind.offset
+            rows[:, 4] = side * (low + (high - low) * size)
+        families[name] = rows.tolist()
+    return scenarios | {"families": families}
+
+
 def save_scenarios(scenarios: dict, path: Path) -> None:
     path = Path(path)
     if path.exists():
@@ -127,8 +182,8 @@ def load_scenarios(path: Path) -> dict:
     scenarios = json.loads(Path(path).read_text())
     if scenarios.get("format") != SCENARIO_FORMAT:
         raise ValueError(f"Unsupported scenario format in {path}")
-    if set(scenarios["families"]) != set(FAMILIES):
-        raise ValueError(f"Scenario file must define the families {FAMILIES}")
+    if set(scenarios["families"]) not in (set(FAMILIES), set(NEW_PATHS)):
+        raise ValueError(f"Scenario file must define the families {FAMILIES} or {tuple(NEW_PATHS)}")
     return scenarios
 
 
@@ -138,8 +193,10 @@ def path_points(params: torch.Tensor, resolution: int = 65) -> torch.Tensor:
     start, heading, span, offset = params[:, :2], params[:, 2], params[:, 3], params[:, 4]
     tangent = torch.stack((torch.cos(heading), torch.sin(heading)), dim=-1)
     normal = torch.stack((-tangent[:, 1], tangent[:, 0]), dim=-1)
+    bends = params[:, 5:6] if params.shape[1] > 5 else 1.0
     along = span[:, None, None] * u[None, :, None] * tangent[:, None, :]
-    across = (offset[:, None] * torch.sin(math.pi * u)[None, :])[..., None] * normal[:, None, :]
+    wave = torch.sin(math.pi * bends * u[None, :])
+    across = (offset[:, None] * wave)[..., None] * normal[:, None, :]
     return start[:, None, :] + along + across
 
 

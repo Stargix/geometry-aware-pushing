@@ -1,4 +1,5 @@
-"""Evaluate a path-tracking checkpoint on frozen straight and curve scenarios.
+"""Evaluate a path-tracking checkpoint on frozen straight and curve scenarios, or on
+protocol v14's new kinds of path (make_path_scenarios.py --new-paths).
 
 Every scenario runs once per family, all failed episodes included. Run this
 once per training seed with the same scenario file, then compare the JSON
@@ -30,7 +31,7 @@ from effector_geometry.geometry_encoder import (
 )
 from effector_geometry.mjlab_scene import mesh_parts, start_posture, validate_start
 from effector_geometry.model import Tool
-from effector_geometry.paths import FAMILIES, load_scenarios
+from effector_geometry.paths import load_scenarios
 from effector_geometry.policies import (
     POLICIES,
     RECURRENT_POINTNET_POLICIES,
@@ -333,10 +334,8 @@ def main():
         "pushed_object": asdict(pushed) if pushed is not None else None,
         "families": {},
     }
-    for family in FAMILIES:
-        result, trace, paths, lat_arr, hidden = evaluate_family(
-            args, tool, scenarios["families"][family]
-        )
+    for family, params in scenarios["families"].items():
+        result, trace, paths, lat_arr, hidden = evaluate_family(args, tool, params)
         report["families"][family] = result
         npz_payload = {"trace": trace, "path": paths}
         if lat_arr is not None:

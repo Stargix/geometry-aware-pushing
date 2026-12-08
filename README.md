@@ -902,6 +902,49 @@ worth more (`--vary-objects`, run names `vo_`, `PROTOCOL_VERSION = 13`).
   300 g disks at floor friction 1.5. These corners are rare in the sampled disks, so the
   ranges were kept.
 
+**Protocol v14: other kinds of path** (8 December, fixed before any v14 run). Every policy
+was trained and evaluated on one family of paths: ahead of the robot, 12-16 cm long,
+straight or with one bend of 3.5-4.5 cm. v14 trains nothing new. It asks whether the best
+policy follows other paths, and so whether training on varied paths is worth a version of
+its own (`paths.NEW_PATHS`, `PROTOCOL_VERSION = 14`). It does not depend on v13, so the
+effects of varied objects and of varied paths stay apart.
+
+- *Paths.* Each of the 128 evaluation paths is changed in one thing, so path i of every
+  kind starts where the protocol's path i starts. Turned paths go left and right, to the
+  side the original curve bends to.
+
+  | Kind | What changes | Compared with |
+  |---|---|---|
+  | `turned_45` | straight, 45 degrees to the side | protocol straight |
+  | `turned_90` | straight, 90 degrees to the side | protocol straight |
+  | `long_straight` | 18-22 cm instead of 12-16 cm | protocol straight |
+  | `long_curve` | 18-22 cm instead of 12-16 cm | protocol curve |
+  | `sharp_curve` | a bend of 5.5-6.5 cm instead of 3.5-4.5 cm | protocol curve |
+  | `s_curve` | 18-22 cm with two opposite bends of 3-3.5 cm | `long_curve` |
+
+- *What the policy sees* is unchanged: the goal and the path 2, 4, 6 and 8 cm ahead of the
+  disk. Nothing tells it the kind of path.
+- *Arm.* v10's best policy (critic + curriculum), seeds 1-3, final checkpoints, all 48 test
+  tools, the unchanged success rule and 10 s per episode. Its evaluations on the protocol
+  paths exist (v10).
+- *Read-outs fixed now* (`scripts/analyze_new_paths.py`). A kind of path is a weakness if the
+  policy loses at least 10 points against the kind it is compared with, and the 95 %
+  bootstrap interval of the difference, resampling the training seeds and the tools, lies
+  below zero. Training on varied paths is proposed as a new version if there is at least one
+  weakness. Everything else is descriptive, including why episodes failed.
+- *Checks before any run, without a policy.* For each of the 48 tools, inverse kinematics
+  looked for arm postures that put the tool behind the disk along the path, within the
+  task's limit on the mount's tilt, from the farthest start. All tools reach all six kinds.
+  At 24 cm, one or two tools no longer do, so the long paths stop at 22 cm. This shows that
+  the arm can get there, not that a push succeeds. A disk that follows its path exactly
+  passes the success rule for every kind, and one pushed straight to the end of a curve or
+  S-curve fails it (`tests/test_new_paths.py`). On the protocol paths, the best policy's
+  successful pushes on the held-out tools take 1.7-1.8 s (median; seed 1) and 99 % take at
+  most about 5 s, so 10 s leaves room for longer paths.
+- *Limits known now.* Paths towards the robot are not tested. A turned path also needs the
+  tool at the side of the disk, so a loss there can come from the approach as well as from
+  the push.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and
@@ -1919,7 +1962,8 @@ default 4096; `ITERATIONS`; `SEEDS`; `ENTROPY_COEF`; `PATH_REWARD`;
 `CONTACT_STARTS`, the share of contact-start episodes, recorded with `run.sh starts`
 or automatically before training;
 `CLIP_ACTIONS` and `PROBE` (a diagnostic probe, protocol v4) for evaluation;
-`EVAL_SEED`, default 1001; `EVAL_COUNT`, paths per type, default 32) and writes a
+`EVAL_SEED`, default 1001; `EVAL_COUNT`, paths per type, default 32; `NEW_PATHS=1`,
+protocol v14's kinds of path instead, `evaluate` only) and writes a
 log of each stage to `outputs/ucloud_logs`. For an unattended job, write the
 commands, one per line, to a plan file `plan.txt` next to the repository on
 `/work` and select `deploy/ucloud/batch.sh` as the batch script: it runs

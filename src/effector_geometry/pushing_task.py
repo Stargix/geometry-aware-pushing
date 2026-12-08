@@ -490,7 +490,9 @@ class PathCommand(PushingGoalCommand):
         super().__init__(cfg, env)
         task = cfg.path
         self.task = task
-        self.params = torch.zeros(self.num_envs, 5, device=self.device)
+        # Frozen scenarios may have a sixth value, the number of bends (paths.path_points).
+        width = len(cfg.scenarios[0]) if cfg.scenarios else 5
+        self.params = torch.zeros(self.num_envs, width, device=self.device)
         self.points = torch.zeros(self.num_envs, task.resolution, 2, device=self.device)
         self.lengths = torch.zeros(self.num_envs, task.resolution, device=self.device)
         self.tracker = PathTracker(self.num_envs, task.success, device=self.device)

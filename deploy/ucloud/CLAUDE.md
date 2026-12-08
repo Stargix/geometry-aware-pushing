@@ -161,7 +161,8 @@ Other settings are environment variables in front of the command, for example
 `NUM_ENVS=2048 ITERATIONS=1500 bash deploy/ucloud/run.sh train`. Defaults:
 `NUM_ENVS=4096`, `ITERATIONS=1000`, `SEEDS="1 2 3"`, `EVAL_SEED=1001`,
 `EVAL_COUNT=32` (paths per type; with another value the scenario file is
-`path_eval_seed<EVAL_SEED>_n<EVAL_COUNT>.json`), `TASK=path`, `ENTROPY_COEF` empty (runner default 0.005;
+`path_eval_seed<EVAL_SEED>_n<EVAL_COUNT>.json`), `NEW_PATHS=0` (1, evaluate only: protocol v14's
+kinds of path, scenario file `new_paths_...`, read by `scripts/analyze_new_paths.py`), `TASK=path`, `ENTROPY_COEF` empty (runner default 0.005;
 runs with another value get `ent<value>_` in their run name), `PATH_REWARD=base`
 (`limit` adds reward terms aimed at the 2.5 cm rule; run names get `limit_`;
 `limit3` trains with a 5 mm margin and adds end-point and pushing-pose shaping;

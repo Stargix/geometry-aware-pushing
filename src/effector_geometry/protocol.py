@@ -58,13 +58,18 @@ Version 13 (8 December) trains v10's best recipe on disks that differ from world
 world (``VARIED_*``, ``object_variation.ObjectRanges``), with and without memory, and
 evaluates it under v11's object probes: v11 found the object to be the policies'
 largest known weakness, and every policy had been trained on one disk.
+
+Version 14 (8 December) trains nothing new: v10's best policy follows six kinds of path
+it was not trained on (``paths.NEW_PATHS``: other directions, longer, sharper and
+S-shaped), which shows whether training on varied paths is worth a version of its own.
+It does not depend on version 13.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, NOVEL_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 from .novel_tools import EVERYDAY, STRUCTURES, everyday_tool, generate_structure
 
-PROTOCOL_VERSION = 13
+PROTOCOL_VERSION = 14
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -582,6 +587,20 @@ VARIED_PROBE_SETS = {"seen kinds": OBJECT_PROBE_NAMES[:6], "new shapes": OBJECT_
 # standard disk), and does memory help with an object that is not announced?
 VARIED_COMPARISON = ("varied, memory", "one disk")
 VARIED_MEMORY_PAIR = ("varied, memory", "varied, no memory")
+
+
+# Protocol v14 (8 December, fixed before any v14 run): follow other kinds of path.
+# Evaluation only. Every policy trained and was evaluated on one family of paths: ahead
+# of the robot, 12-16 cm long, straight or with one bend of 3.5-4.5 cm. paths.NEW_PATHS
+# changes one thing at a time, starting from the same evaluation paths
+# (EVALUATION_PATH_SEED, EVALUATION_PATHS_PER_TYPE per kind). v10's best policy, seeds
+# 1-3, final checkpoints, all 48 test tools; its normal evaluations are the existing ones.
+NEW_PATH_ARM = VARIED_ARMS["one disk"]
+NEW_PATH_SEEDS = SCALING_SEEDS
+NEW_PATH_EVAL_TOOLS = SCALING_TEST_TOOLS
+# A kind of path is a weakness if the policy loses at least this much success on it,
+# compared with the kind it was made from, and the 95 % interval lies below zero.
+NEW_PATH_WEAKNESS = 0.10
 
 
 def novel_tool(seed: int) -> Tool:

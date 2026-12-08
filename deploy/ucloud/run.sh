@@ -90,10 +90,14 @@ EVAL_SEED="${EVAL_SEED:-1001}"
 # Paths per type in the evaluation set. 32 gives about +/-8 points of sampling noise on
 # a success rate near 75 %; 128 about +/-4. Keep one set per comparison.
 EVAL_COUNT="${EVAL_COUNT:-32}"
+# 1 (evaluate only): protocol v14's new kinds of path, made from the same evaluation set;
+# scripts/analyze_new_paths.py reads the results, not the summarize stage.
+NEW_PATHS="${NEW_PATHS:-0}"
+if [ "$NEW_PATHS" = 1 ]; then scenario_set=new_paths; else scenario_set=path_eval; fi
 if [ "$EVAL_COUNT" = 32 ]; then
-    default_scenarios="outputs/scenarios/path_eval_seed${EVAL_SEED}.json"
+    default_scenarios="outputs/scenarios/${scenario_set}_seed${EVAL_SEED}.json"
 else
-    default_scenarios="outputs/scenarios/path_eval_seed${EVAL_SEED}_n${EVAL_COUNT}.json"
+    default_scenarios="outputs/scenarios/${scenario_set}_seed${EVAL_SEED}_n${EVAL_COUNT}.json"
 fi
 SCENARIOS="${SCENARIOS:-$default_scenarios}"
 # Extra check_path_push.py arguments for the gate, e.g. the best sweep settings:
@@ -108,6 +112,10 @@ BENCH_ARGS="${BENCH_ARGS:-}"
 SWEEP_ARGS="${SWEEP_ARGS:---lookahead 0.015 0.02 0.03 --gain 0 1 2 --speed 0.5 0.7 1.0 --reposition 35 180}"
 
 stage="${1:?usage: run.sh check|sweep|starts|smoke|train|rma TEACHER...|evaluate CHECKPOINT...|summarize|contacts|benchmark|render ARGS...}"
+if [ "$NEW_PATHS" = 1 ] && [ "$stage" != evaluate ]; then
+    echo "NEW_PATHS=1 applies to the evaluate stage only" >&2
+    exit 2
+fi
 cd "$REPO"
 # New containers lack the EGL loader MuJoCo imports; setup.sh installs it per job.
 if ! ldconfig -p | grep -q libEGL.so.1; then
@@ -125,8 +133,10 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 
 make_scenarios() {
     if [ ! -f "$SCENARIOS" ]; then
+        new_paths=()
+        if [ "$NEW_PATHS" = 1 ]; then new_paths=(--new-paths); fi
         python scripts/make_path_scenarios.py --seed "$EVAL_SEED" --count "$EVAL_COUNT" \
-            --out "$SCENARIOS"
+            ${new_paths[@]+"${new_paths[@]}"} --out "$SCENARIOS"
     fi
 }
 
