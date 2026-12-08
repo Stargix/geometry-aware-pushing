@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
+import mujoco
 import numpy as np
 import torch
 from mjlab.entity import EntityCfg
@@ -16,7 +17,7 @@ from mjlab.managers import (
     RewardTermCfg,
     TerminationTermCfg,
 )
-from mjlab.managers.event_manager import EventTermCfg
+from mjlab.managers.event_manager import EventTermCfg, requires_model_fields
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.scene import SceneCfg
 from mjlab.sim import MujocoCfg, SimulationCfg
@@ -28,7 +29,12 @@ from mjlab.terrains import TerrainEntityCfg
 from mjlab.utils.lab_api.math import quat_apply
 
 from . import generate  # noqa: F401
-from .contact_starts import choose_contact_starts, choose_tool_starts, load_contact_starts
+from .contact_starts import (
+    choose_contact_starts,
+    choose_tool_starts,
+    load_contact_starts,
+    shift_for_radius,
+)
 from .descriptors import tool_descriptors
 from .geometry import sample_surface
 from .geometry_encoder import (
@@ -40,6 +46,7 @@ from .geometry_encoder import (
     tool_point_cloud_features,
 )
 from .mjlab_scene import (
+    DISK,
     PushedObject,
     disk_spec,
     mesh_parts,
@@ -49,6 +56,7 @@ from .mjlab_scene import (
     validate_start,
 )
 from .model import Tool
+from .object_variation import STANDARD_OBJECT, ObjectRanges, disk_constants, sample_objects
 from .paths import (
     PathRanges,
     PathTaskCfg,
@@ -287,6 +295,93 @@ def set_start_postures(env, env_ids, postures):
     robot.write_joint_state_to_sim(positions, torch.zeros_like(positions))
 
 
+def object_table(env):
+    """Each world's disk (N, 4) (``OBJECT_COLUMNS``), or None when all have the standard one."""
+    return env.__dict__.setdefault("_effector_cache", {}).get("objects")
+
+
+@requires_model_fields(
+    "geom_size",
+    "geom_rbound",
+    "geom_aabb",
+    "geom_friction",
+    "body_mass",
+    "body_inertia",
+    "body_subtreemass",
+    "body_invweight0",
+    "dof_invweight0",
+)
+def vary_objects(env, env_ids, ranges, max_radius):
+    """Startup event (training, protocol v13): give each world its own disk for the run.
+
+    ``max_radius`` holds each tool's largest disk (``largest_start_radius``). MuJoCo
+    takes the larger friction of two touching surfaces, so the sampled floor and tool
+    frictions are written to the floor and the tool, and the disk gets the smaller of
+    the two. The constants MuJoCo derives from size and mass are written with them
+    (``disk_constants``), so no recomputation over the whole robot is needed.
+    """
+    if env_ids is not None and len(env_ids) != env.num_envs:
+        raise ValueError("vary_objects sets every world at once, at startup")
+    limits = per_world(env, max_radius)
+    tools = tool_index(env) if len(limits) > 1 else torch.zeros(env.num_envs, dtype=torch.long)
+    objects = sample_objects(
+        env.num_envs, ranges, limits[tools.to(limits.device)], device=env.device
+    )
+    radius, mass, floor_friction, tool_friction = objects.unbind(-1)
+    constants = disk_constants(radius, mass, DISK_HEIGHT)
+    disk, robot = env.scene["disk"], env.scene["robot"]
+    model, mj = env.sim.model, env.sim.mj_model
+
+    geom, body = int(disk.indexing.geom_ids[0]), int(disk.indexing.root_body_id)
+    model.geom_size[:, geom, 0] = radius
+    model.geom_rbound[:, geom] = constants["rbound"]
+    model.geom_aabb[:, geom, 1] = constants["half"]
+    model.body_subtreemass[:, 0] += mass - model.body_mass[:, body]  # the world's total
+    model.body_subtreemass[:, body] = mass
+    model.body_mass[:, body] = mass
+    model.body_inertia[:, body] = constants["inertia"]
+    model.body_invweight0[:, body] = constants["invweight"]
+    dofs = disk.indexing.free_joint_v_adr.long()
+    model.dof_invweight0[:, dofs] = constants["invweight"].repeat_interleave(3, dim=1)
+
+    floor = np.flatnonzero(mj.geom_type == mujoco.mjtGeom.mjGEOM_PLANE)
+    tool_body = int(robot.indexing.body_ids[robot.find_bodies("tool")[0][0]])
+    parts = np.flatnonzero(mj.geom_bodyid == tool_body)
+    if len(floor) != 1 or len(parts) == 0:
+        raise RuntimeError(f"Expected one floor and the tool's parts, got {floor} and {parts}")
+    model.geom_friction[:, int(floor[0]), 0] = floor_friction
+    for part in parts:
+        model.geom_friction[:, int(part), 0] = tool_friction
+    model.geom_friction[:, geom, 0] = torch.minimum(floor_friction, tool_friction)
+    env.__dict__.setdefault("_effector_cache", {})["objects"] = objects
+
+
+def object_properties(env):
+    """Privileged critic: each world's disk, relative to the standard one."""
+    standard = torch.tensor(STANDARD_OBJECT, device=env.device)
+    objects = object_table(env)
+    if objects is None:  # while the managers are built, before the startup event
+        return torch.ones(env.num_envs, len(standard), device=env.device)
+    return objects / standard
+
+
+def largest_start_radius(panda_xml, tool, posture, ranges, step: float = 0.0025):
+    """The largest disk radius in ``ranges`` that ``tool``'s start leaves room for.
+
+    Larger disks need a wider free region around the start (``validate_start``). The
+    standard disk always fits; 255 of the 256 tools of the stretched bank have room
+    for the 4 cm disk too.
+    """
+    radius = ranges.radius[1]
+    while radius > DISK.size[0] + 1e-9:
+        try:
+            validate_start(panda_xml, tool, posture, PushedObject(size=(radius,)))
+            return radius
+        except ValueError:
+            radius -= step
+    return min(DISK.size[0], ranges.radius[1])
+
+
 def tool_points_world(env, points):
     """Tool surface points given in the mount frame, in world coordinates (B, P, 3)."""
     robot = env.scene["robot"]
@@ -474,7 +569,11 @@ class PathCommand(PushingGoalCommand):
                 )
             if use_start is not None:
                 # A contact start brings the path it was recorded for.
-                params = torch.where(use_start[:, None], self.starts["params"][index], params)
+                recorded = self.starts["params"][index]
+                objects = object_table(self._env)
+                if objects is not None:
+                    recorded = shift_for_radius(recorded, objects[env_ids, 0])
+                params = torch.where(use_start[:, None], recorded, params)
                 self.metrics["contact_start"][env_ids] = use_start.float()
         origins = self._env.scene.env_origins[env_ids]
         points = path_points(params, self.task.resolution) + origins[:, None, :2]
@@ -792,6 +891,7 @@ def pushing_cfg(
     privileged_critic: bool = False,
     tolerance_curriculum: bool = False,
     pushed_object: PushedObject | None = None,
+    object_ranges: ObjectRanges | None = None,
 ):
     """Build a fixed-disk pushing task with one tool, or several tools across worlds.
 
@@ -811,6 +911,11 @@ def pushing_cfg(
     ``pushed_object`` (evaluation, the protocol v11 object probes) replaces the
     training disk with another object (``mjlab_scene.PushedObject``); the entity and
     every observation, reward and success term stay the same.
+
+    ``object_ranges`` (training, protocol v13) gives each world its own disk for the
+    whole run (``vary_objects``): another radius, mass and friction with the floor and
+    the tool. The actor is not told; a privileged critic is (``object_properties``).
+    Contact starts are moved so the tool is as close to the rim as it was recorded.
 
     ``task="goal"`` pushes the disk to a point goal. ``task="path"`` pushes it along
     a reference path from its reset position (issue #10); pass ``scenarios`` (path
@@ -868,6 +973,10 @@ def pushing_cfg(
         raise ValueError("privileged_critic applies to the path task only")
     if tolerance_curriculum and (path_reward not in ("limit", "limit4") or scenarios is not None):
         raise ValueError("tolerance_curriculum needs path training with the limit or limit4 reward")
+    if object_ranges is not None and (
+        task != "path" or scenarios is not None or pushed_object is not None
+    ):
+        raise ValueError("object_ranges applies to path training with the standard disk only")
     robot = SceneEntityCfg("robot", site_names=("tool_mount",))
     if tools is None:
         tools = [tool if tool is not None else protocol_tool(tool_seed)]
@@ -1058,6 +1167,14 @@ def pushing_cfg(
         events["tool_start_postures"] = EventTermCfg(
             func=set_start_postures, mode="startup", params={"postures": postures}
         )
+    if object_ranges is not None:
+        limits = [largest_start_radius(panda_xml, t, p, object_ranges)
+                  for t, p in zip(tools, postures, strict=True)]  # fmt: skip
+        events["objects"] = EventTermCfg(
+            func=vary_objects,
+            mode="startup",
+            params={"ranges": object_ranges, "max_radius": limits},
+        )
     critic = dict(observations)
     if privileged_critic:
         # The PointNet models read the cloud from the trailing entries, so it stays last.
@@ -1073,6 +1190,8 @@ def pushing_cfg(
             ),
             "tool_to_disk": ObservationTermCfg(func=tool_disk_offset, params={"points": points}),
         }
+        if object_ranges is not None:
+            critic["object"] = ObservationTermCfg(func=object_properties)
         if cloud is not None:
             critic["tool_geometry"] = cloud
     return ManagerBasedRlEnvCfg(

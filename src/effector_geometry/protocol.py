@@ -53,13 +53,18 @@ memory helps with an unannounced object.
 Version 12 (6 December) trains nothing new: existing checkpoints push with 48 new tools
 (``NOVEL_*``), most of them unlike anything the training generator makes: new head
 families, new structures (two arms, closed loops) and simplified everyday tools.
+
+Version 13 (8 December) trains v10's best recipe on disks that differ from world to
+world (``VARIED_*``, ``object_variation.ObjectRanges``), with and without memory, and
+evaluates it under v11's object probes: v11 found the object to be the policies'
+largest known weakness, and every policy had been trained on one disk.
 """
 
 from .generator import generate
 from .model import CONFIRMATION_SHAPES, NOVEL_SHAPES, UNSEEN_SHAPES, GeneratorConfig, Tool
 from .novel_tools import EVERYDAY, STRUCTURES, everyday_tool, generate_structure
 
-PROTOCOL_VERSION = 12
+PROTOCOL_VERSION = 13
 
 # Generator seeds (default ``GeneratorConfig`` for training and seen-distribution
 # held-out tools; ``UNSEEN_SHAPES`` for out-of-distribution unseen-family tools).
@@ -553,6 +558,30 @@ NOVEL_ARMS = {
 NOVEL_SEEDS = SCALING_SEEDS
 # Does v10's gain hold on tools unlike the training ones (all groups but the control)?
 NOVEL_COMPARISON = ("v10 best", "stretched")
+
+
+# Protocol v13 (8 December, fixed before any v13 run): train on disks that differ from
+# world to world. The recipe is v10's best (stretched 256-tool bank, privileged critic,
+# tolerance curriculum) plus --vary-objects: each world keeps one disk for the run, with
+# radius 2-4 cm, mass 50-300 g and friction 0.4-1.5 with the floor and with the tool
+# (object_variation.ObjectRanges; the ends are v11's size and physics probes). The actor
+# is not told the disk, the critic is. Two policies, seeds 1-3: with memory
+# (lstm_pointnet64_xyz) and without (pointnet64_xyz). Final checkpoints, all 48 test
+# tools, the protocol paths, normally and under v11's nine object probes. "one disk" is
+# v10's best with its existing evaluations (v10, v11).
+VARIED_ARMS = {
+    "varied, memory": "stretch_path_limit_cs0.5_pc_tc_vo_geo_lstm_pointnet64_xyz_ent0.002_tools256",
+    "varied, no memory": "stretch_path_limit_cs0.5_pc_tc_vo_geo_pointnet64_xyz_ent0.002_tools256",
+    "one disk": "stretch_path_limit_cs0.5_pc_tc_geo_lstm_pointnet64_xyz_ent0.002_tools256",
+}
+VARIED_SEEDS = SCALING_SEEDS
+VARIED_EVAL_TOOLS = SCALING_TEST_TOOLS
+# The probes inside the training ranges (their ends) and the shapes no policy trained on.
+VARIED_PROBE_SETS = {"seen kinds": OBJECT_PROBE_NAMES[:6], "new shapes": OBJECT_PROBE_NAMES[6:]}
+# Planned comparisons: does varied training help (success per probe set and on the
+# standard disk), and does memory help with an object that is not announced?
+VARIED_COMPARISON = ("varied, memory", "one disk")
+VARIED_MEMORY_PAIR = ("varied, memory", "varied, no memory")
 
 
 def novel_tool(seed: int) -> Tool:

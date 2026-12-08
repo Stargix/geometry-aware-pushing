@@ -12,6 +12,8 @@ from pathlib import Path
 
 import torch
 
+from .paths import arc_lengths, path_points, point_at
+
 CONTACT_STARTS_FORMAT = 1
 
 
@@ -85,6 +87,24 @@ def rim_clearance(points, heights, centre, top, radius):
     """
     distance = torch.linalg.vector_norm(points - centre[:, None], dim=-1) - radius
     return torch.where(heights < top, distance, torch.full_like(distance, torch.inf)).amin(dim=-1)
+
+
+def shift_for_radius(params, radius, recorded_radius: float = 0.03):
+    """Contact-start paths (n, 5) for disks of another ``radius`` (n,) than the recorded one.
+
+    The arm state was recorded with the tool a few millimetres behind the rim of a
+    disk of ``recorded_radius``, in the direction of the path's first 2 cm. Moving
+    the disk, and the path with it, along that direction by the difference in radius
+    keeps the rim where it was: a larger disk does not start inside the tool, a
+    smaller one not further away.
+    """
+    points = path_points(params)
+    ahead = torch.full((len(params), 1), 0.02, device=params.device, dtype=params.dtype)
+    direction = point_at(points, arc_lengths(points), ahead)[:, 0] - points[:, 0]
+    direction = direction / torch.linalg.vector_norm(direction, dim=-1, keepdim=True)
+    shifted = params.clone()
+    shifted[:, :2] += direction * (radius - recorded_radius)[:, None]
+    return shifted
 
 
 def choose_tool_starts(tools, probability, offsets, counts, generator=None):

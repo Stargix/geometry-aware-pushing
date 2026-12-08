@@ -858,6 +858,50 @@ which `check_training_tools` refuses for training.
   new heads, 0.31 new structure, 0.18 everyday tools. 15 of the 40 new tools are further
   away than 90 % of the earlier test tools.
 
+**Protocol v13: training on varied disks** (8 December, after v12's results, fixed
+before any v13 run). The object is the largest known weakness of the best policy: with
+a 2 cm disk it loses 26 points and with a slippery one 11 (v11). Every policy was
+trained on one disk, and in v11 memory did not help with an unannounced object. v13
+trains on disks that differ, and asks whether that helps and whether memory is then
+worth more (`--vary-objects`, run names `vo_`, `PROTOCOL_VERSION = 13`).
+
+- *Disks* (`object_variation.ObjectRanges`). Each of the 16,384 worlds keeps one disk
+  for the whole run, as it keeps one tool: radius 2-4 cm (uniform), mass 50-300 g,
+  friction 0.4-1.5 with the floor and, drawn separately, 0.4-1.5 with the tool (all
+  log-uniform). The ends are v11's size and physics probes, and the standard disk (3 cm,
+  100 g, 1.0 and 0.7) lies inside. Height and shape never change, so v11's square,
+  rectangle and hexagon stay unseen. One of the 256 tools (1085) starts too close to the
+  disk for a 4 cm radius and gets disks of up to 3.25 cm.
+- *Who knows the disk.* The actor's observations are unchanged: it can notice a disk only
+  through how it moves. The privileged critic is told radius, mass and both frictions.
+- *Contact starts* were recorded with the 3 cm disk. The disk and its path are moved
+  along the first 2 cm of the path by the difference in radius, so the tool starts as
+  close to the rim as it was recorded (`contact_starts.shift_for_radius`).
+- *Arms.* v10's best recipe (stretched 256-tool bank, critic, curriculum, the v5 settings
+  otherwise) with varied disks, seeds 1-3: `memory_pointnet` ("varied, memory") and
+  `pointnet64_xyz` ("varied, no memory"). v10's best policy is the baseline ("one disk").
+  Final checkpoints, all 48 test tools, the protocol paths, normally and under v11's
+  nine object probes; the baseline's evaluations exist (v10, v11).
+- *Read-outs fixed now* (`scripts/analyze_varied_objects.py`; 95 % bootstrap over each
+  arm's seeds). Varied training helps if "varied, memory" minus "one disk" is above zero
+  on the six size and physics probes. These lie at the ends of the training ranges, so a
+  gain there is expected; it carries over to new objects only if the difference on the
+  three new shapes is above zero too. It has a cost if the difference on the standard disk
+  is below zero. Memory helps with an unannounced object if the change from the standard
+  disk to the six probes is better with memory than without (v11's measure).
+- *Limits known now.* There is no one-disk policy without memory trained with the critic
+  and the curriculum, so v13 shows whether memory helps under varied training, not how
+  much the variation itself changed that. Three seeds detect only large differences.
+- *Training length.* 1,000 iterations, as before. Varied disks may take longer to learn;
+  `plot_training_curves.py` shows whether the seeds still rise over the last 200
+  iterations. More iterations would be a new protocol version, not an extension of v13.
+- *Physics check before any run* (native MuJoCo, a flat pusher whose lowest point is
+  2 or 2.5 cm above the floor, 72 combinations of the ranges' ends and the standard
+  friction). One disk tipped beyond the success rule's limit (2 cm, 50 g, floor 1.5, tool
+  0.4, touched at 2.5 cm); the others stayed upright. The seven slowest pushes were all
+  300 g disks at floor friction 1.5. These corners are rare in the sampled disks, so the
+  ranges were kept.
+
 **Evaluation.** The final checkpoint of every run; no checkpoint is selected by
 held-out performance. Each checkpoint is evaluated on every held-out tool with
 the frozen path set (scenario seed 2002, 128 straight and 128 curved paths) and

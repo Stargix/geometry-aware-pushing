@@ -46,6 +46,9 @@ RUN_TAG="${RUN_TAG:-}"
 # 2.5 cm as it succeeds (limit or limit4 reward; run names get tc_).
 PRIVILEGED_CRITIC="${PRIVILEGED_CRITIC:-0}"
 TOLERANCE_CURRICULUM="${TOLERANCE_CURRICULUM:-0}"
+# Protocol v13 (smoke/train): 1 gives each world its own disk (radius, mass, friction;
+# object_variation.ObjectRanges); run names get vo_. Evaluation is unchanged.
+VARY_OBJECTS="${VARY_OBJECTS:-0}"
 # Action limit at evaluation time; empty keeps the training limit (1.0).
 CLIP_ACTIONS="${CLIP_ACTIONS:-}"
 # Diagnostic probe at evaluation time (effector_geometry/probes.py: cloud_fixed,
@@ -160,6 +163,7 @@ fi
 [ -n "$RUN_TAG" ] && tool_args+=(--run-tag "$RUN_TAG")
 [ "$PRIVILEGED_CRITIC" = 1 ] && tool_args+=(--privileged-critic)
 [ "$TOLERANCE_CURRICULUM" = 1 ] && tool_args+=(--tolerance-curriculum)
+[ "$VARY_OBJECTS" = 1 ] && tool_args+=(--vary-objects)
 tool_args+=(--policy "$POLICY")
 start_args=()
 if [ -n "$CONTACT_STARTS" ]; then

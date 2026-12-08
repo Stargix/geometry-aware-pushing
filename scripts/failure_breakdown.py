@@ -42,6 +42,8 @@ LABELS = {
 LIMIT, NEAR, FAR = 0.025, 0.030, 0.035  # m
 SEED = re.compile(r"_seed(\d+)$")
 BANK = re.compile(r"_tools(\d+)_")
+# Run-name tags of the training options from protocol v10 and v13.
+STEP4_TAGS = (("_pc_", "critic"), ("_tc_", "curriculum"), ("_vo_", "varied objects"))
 
 
 def category(success: bool, cross_track: float, completion: float) -> str:
@@ -68,8 +70,8 @@ def arm_of(report: dict) -> str:
 
 
 def step4_variant(run: str) -> str:
-    """", critic+curriculum" etc. for protocol step 4 runs (pc_, tc_), else ""."""
-    parts = [name for tag, name in (("_pc_", "critic"), ("_tc_", "curriculum")) if tag in run]
+    """", critic+curriculum" etc. for runs with these training options, else ""."""
+    parts = [name for tag, name in STEP4_TAGS if tag in run]
     return f", {'+'.join(parts)}" if parts else ""
 
 

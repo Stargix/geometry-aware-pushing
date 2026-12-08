@@ -19,6 +19,8 @@ import numpy as np
 RUN = re.compile(r"Run name: (\S+)")
 ITERATION = re.compile(r"Learning iteration (\d+)/(\d+)")
 RISING = 0.03  # gain over the last 200 iterations that counts as still rising
+# Run-name tags of the training options from protocol v10 and v13.
+STEP4_TAGS = (("_pc_", "critic"), ("_tc_", "curriculum"), ("_vo_", "varied objects"))
 
 
 def policy_of(run: str) -> str:
@@ -38,8 +40,7 @@ def arm_of(run: str) -> str:
     if m is None:
         return policy
     bank = f"stretched {m[1]}" if "stretch" in run else f"{m[1]} tools"
-    # Protocol step 4 runs: privileged critic (pc_) and tolerance curriculum (tc_).
-    parts = [name for tag, name in (("_pc_", "critic"), ("_tc_", "curriculum")) if tag in run]
+    parts = [name for tag, name in STEP4_TAGS if tag in run]
     return f"{policy}, {bank}" + (f", {'+'.join(parts)}" if parts else "")
 
 
