@@ -115,8 +115,10 @@ TRAIN_TOOLS="$(seq 100 115)" NUM_ENVS=16384 SEEDS="1 2 3" bash deploy/ucloud/run
 stops at the first failing one and ends the job either way. It writes
 `outputs/ucloud_logs/pipeline_latest.status`: `RUNNING <k>/<n>: <command>`
 while working, then `DONE <n>/<n>` or `FAILED <k>/<n> (exit <code>): <command>`.
-Its own log is `outputs/ucloud_logs/pipeline_<timestamp>.log`; each command
-still writes its stage log as usual.
+Its own log and status are `outputs/ucloud_logs/pipeline_<timestamp>-<pid>.log`
+and `.status`; each command still writes its stage log as usual. When several
+jobs run at once, `pipeline_latest.status` shows only the last one to write:
+read each job's own `.status` instead.
 
 - **Batch job:** `batch.sh` claims `/work/<folder>/plan.txt`, or else the first
   `/work/<folder>/plans/*.txt` in name order, by renaming it to

@@ -13,8 +13,8 @@
 # repository (e.g. /work/<folder>/plan.txt) so writing it changes no code.
 #
 # setup.sh runs first (SKIP_SETUP=1 skips it). Progress goes to
-# outputs/ucloud_logs/pipeline_<timestamp>.log and the status to
-# outputs/ucloud_logs/pipeline_<timestamp>.status, copied to pipeline_latest.status:
+# outputs/ucloud_logs/pipeline_<timestamp>-<pid>.log and the status to
+# outputs/ucloud_logs/pipeline_<timestamp>-<pid>.status, copied to pipeline_latest.status:
 # "RUNNING <k>/<n>: <command>" while working, then "DONE <n>/<n>" or
 # "FAILED <k>/<n> (exit <code>): <command>". Both are on the persistent /work mount.
 #
@@ -36,7 +36,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 cd "$REPO"
 mkdir -p outputs/ucloud_logs
-stamp="$(date +%Y%m%d-%H%M%S)"
+# The process ID keeps two jobs that start in the same second from sharing a log.
+stamp="$(date +%Y%m%d-%H%M%S)-$$"
 log="outputs/ucloud_logs/pipeline_${stamp}.log"
 status_file="outputs/ucloud_logs/pipeline_${stamp}.status"
 latest="outputs/ucloud_logs/pipeline_latest.status"
