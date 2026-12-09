@@ -1984,6 +1984,73 @@ GPU-hours with the videos). The analysis ran in the same job
   7102, 7300, 7402, 7602, 7700, 7702, 7703, 7806, 7808, 7811). None of the four tools named
   above as weak is among them.
 
+### Study results (protocol v13)
+
+Trainings: jobs 12497621 ("varied, memory") and 12497626 ("varied, no memory") on full
+B200s on 8-9 December at `98ab6c3`, seeds 1-3, 1,000 iterations, 16,384 worlds (about 2.8
+and 2.5 GPU-hours). Evaluations: jobs 33a and 33b on 1/7 MIG slices on 9 December at
+`36ea944`, final checkpoints, all 48 test tools, scenario seed 2002, 128 episodes per path
+type, normally and under v11's nine object probes (about 0.45 GPU-hours each). The
+analysis ran in job 33b (`outputs/analysis_v13/objects.txt`). The baseline ("one disk") is
+v10's best policy, with its existing evaluations.
+
+**Success per condition** (%, both path types, mean ± sd over seeds)
+
+| Condition | Tools | Varied, memory | Varied, no memory | One disk |
+| --- | --- | --- | --- | --- |
+| standard disk | 48 | 87.7 ± 1.4 | 89.9 ± 1.9 | 89.4 ± 1.7 |
+| six size and physics probes | 44 | 81.1 ± 1.0 | 83.5 ± 2.8 | 82.4 ± 1.9 |
+| three new shapes | 46 | 82.3 ± 1.5 | 84.3 ± 3.7 | 85.7 ± 1.6 |
+| `disk_small` | 48 | 65.5 ± 1.8 | 68.1 ± 3.5 | 63.3 ± 2.8 |
+| `disk_large` | 44 | 89.6 ± 1.2 | 91.2 ± 2.6 | 90.8 ± 2.2 |
+| `light` | 48 | 84.3 ± 1.2 | 86.2 ± 2.2 | 85.1 ± 0.9 |
+| `heavy` | 48 | 91.4 ± 0.7 | 92.3 ± 2.7 | 93.4 ± 1.1 |
+| `slippery` | 48 | 75.8 ± 2.0 | 81.2 ± 3.3 | 78.7 ± 2.7 |
+| `grippy` | 48 | 80.1 ± 1.3 | 82.1 ± 4.0 | 82.9 ± 2.3 |
+| `square` | 48 | 81.5 ± 1.5 | 84.2 ± 3.4 | 85.5 ± 1.0 |
+| `rectangle` | 46 | 79.4 ± 2.0 | 81.2 ± 5.1 | 83.9 ± 2.3 |
+| `hexagon` | 47 | 85.9 ± 0.9 | 87.6 ± 2.7 | 87.7 ± 1.6 |
+
+Fewer than 48 tools: a probe's object would touch these tools at the start, so they are
+skipped (v11). Every comparison uses the tools common to all three arms.
+
+**The two contrasts** (points, 95 % bootstrap over each arm's seeds)
+
+| Condition | Varied, memory minus one disk | Memory with varied disks (change from the standard disk, memory minus no memory) |
+| --- | --- | --- |
+| standard disk | −1.7 [−3.8, +0.3] | |
+| six size and physics probes | −1.3 [−3.1, +0.6] | −0.3 [−1.2, +0.5] |
+| three new shapes | **−3.5 [−5.5, −1.5]** | −0.2 [−2.1, +1.4] |
+| `disk_small` | +2.2 [−1.0, +5.2] | −0.4 [−2.3, +1.6] |
+| `disk_large` | −1.3 [−3.5, +1.1] | −0.2 [−1.1, +0.6] |
+| `light` | −0.9 [−2.2, +0.6] | +0.3 [−0.3, +1.0] |
+| `heavy` | **−2.0 [−3.1, −0.8]** | +1.3 [−0.8, +3.5] |
+| `slippery` | −2.9 [−5.9, +0.2] | **−3.2 [−5.3, −1.1]** |
+| `grippy` | **−2.8 [−5.4, −0.5]** | +0.2 [−2.6, +2.9] |
+| `square` | **−4.1 [−5.8, −2.4]** | −0.5 [−2.3, +0.8] |
+| `rectangle` | **−4.6 [−7.2, −1.9]** | −0.2 [−3.5, +2.6] |
+| `hexagon` | **−1.7 [−3.4, −0.1]** | +0.3 [−0.8, +1.2] |
+
+Bold: the interval excludes zero.
+
+- **All four fixed read-outs are no.** Varied training does not help on the six size and
+  physics probes, it does not carry over to the new shapes, it has no established cost on
+  the standard disk, and memory does not help with an unannounced object.
+- **Varied disks did not make the memory policy more robust; if anything, less.** It is
+  2-5 points below the one-disk policy on the new shapes and on `heavy`, `grippy`,
+  `square`, `rectangle` and `hexagon`. The only probe where it is ahead is the small disk,
+  v11's largest weakness (+2.2), and that interval includes zero. The small disk still
+  costs about 22 points against the standard disk.
+- **Memory is still worth nothing with an unknown object.** With memory, the change from
+  the standard disk to the probes is the same as without it, and on the slippery disk
+  memory loses 3.2 points more.
+- **The policy without memory scores highest in most point estimates**, but its seeds
+  spread two to three times as much, and v13 has no one-disk policy without memory to
+  compare it with (see the protocol's limits).
+- **Limits.** Three seeds per arm detect only large differences. Protocol v15 repeats
+  these comparisons with five seeds and adds the missing arm; where both ask the same
+  question, v15's answer counts.
+
 ### Study results (protocol v14)
 
 Job 28a on a 1/7 MIG slice on 8 December at `98ab6c3`: v10's best policy (critic +
