@@ -2087,6 +2087,69 @@ and the failures are shares of all episodes (%). Bold: a weakness by the fixed r
   clean test of the change of direction.
 - **Limits.** One policy recipe with three seeds, and no paths towards the robot.
 
+### Study results (protocol v16, paths)
+
+Trainings: plans 32a ("varied paths") and 32b ("varied disks and paths") on full B200s on
+9 December at `36ea944`, after a pilot (31a, `98ab6c3`). Seeds 1-3, 1,000 iterations, 16,384
+worlds, about 2.8 GPU-hours each. Evaluations: jobs 36a and 36b on 1/7 MIG slices on
+9 December at `36ea944`, final checkpoints, all 48 test tools, scenario seed 2002, 128
+episodes per kind, on the protocol paths and v14's six kinds (about 0.18 GPU-hours each).
+The analysis ran in job 36b (`outputs/analysis_v16_paths/paths.txt`). "One path family" is
+v10's best policy, with v14's evaluations. The object probes of "varied disks and paths" are
+reported separately.
+
+**Success per kind** (%, 48 tools, mean ± sd over seeds)
+
+| Kind | Varied paths | Varied disks and paths | One path family |
+| --- | --- | --- | --- |
+| straight (protocol) | 84.8 ± 2.5 | 65.4 ± 4.3 | 89.3 ± 1.5 |
+| curve (protocol) | 87.3 ± 1.4 | 68.0 ± 3.5 | 89.5 ± 1.9 |
+| `turned_45` | 92.3 ± 1.7 | 71.7 ± 3.4 | 55.6 ± 6.0 |
+| `turned_90` | 66.5 ± 14.7 | 41.9 ± 9.7 | 0.1 ± 0.0 |
+| `long_straight` | 79.6 ± 2.2 | 61.9 ± 2.2 | 84.1 ± 2.0 |
+| `long_curve` | 80.3 ± 1.9 | 63.7 ± 1.6 | 78.4 ± 3.4 |
+| `sharp_curve` | 88.1 ± 2.2 | 67.4 ± 2.8 | 79.9 ± 1.6 |
+| `s_curve` (unseen) | 84.4 ± 0.8 | 65.1 ± 2.9 | 85.0 ± 3.3 |
+| protocol paths | 86.0 ± 1.9 | 66.7 ± 3.9 | 89.4 ± 1.7 |
+| five trained kinds | 81.4 ± 3.2 | 61.3 ± 2.0 | 59.6 ± 1.9 |
+
+**Differences** (points, 95 % bootstrap over seeds and tools)
+
+| Kind | Varied paths minus one path family | Varied disks and paths minus one path family | Varied disks and paths minus varied paths |
+| --- | --- | --- | --- |
+| straight | **−4.5 [−8.9, −0.7]** | **−23.9 [−33.8, −14.6]** | **−19.4 [−29.3, −10.0]** |
+| curve | −2.2 [−5.9, +1.0] | **−21.5 [−30.6, −13.1]** | **−19.3 [−28.2, −11.2]** |
+| `turned_45` | **+36.7 [+29.2, +44.7]** | **+16.1 [+5.5, +26.0]** | **−20.6 [−29.7, −12.3]** |
+| `turned_90` | **+66.5 [+51.0, +78.8]** | **+41.8 [+30.7, +53.7]** | **−24.6 [−40.9, −6.3]** |
+| `long_straight` | **−4.6 [−9.2, −0.5]** | **−22.2 [−31.7, −13.6]** | **−17.6 [−26.6, −9.3]** |
+| `long_curve` | +1.9 [−3.4, +6.1] | **−14.7 [−24.2, −6.1]** | **−16.6 [−25.1, −8.8]** |
+| `sharp_curve` | **+8.2 [+4.0, +12.6]** | **−12.5 [−22.3, −3.4]** | **−20.8 [−30.1, −12.1]** |
+| `s_curve` | −0.6 [−4.8, +3.7] | **−19.9 [−29.4, −11.2]** | **−19.2 [−28.2, −11.1]** |
+| protocol paths | **−3.4 [−7.2, −0.3]** | **−22.7 [−32.3, −13.9]** | **−19.3 [−28.6, −10.7]** |
+| five trained kinds | **+21.7 [+17.0, +25.7]** | +1.7 [−6.8, +9.3] | **−20.1 [−28.4, −12.1]** |
+
+Bold: the interval excludes zero.
+
+- **Varied paths fix direction.** On the five trained kinds they gain **21.7** points
+  (read-out: helps, yes). A path turned by 90 degrees goes from 0.1 to 66.5 % and one turned
+  by 45 degrees from 55.6 to 92.3 %; `sharp_curve` gains 8 points.
+- **They cost a little on the protocol paths** (−3.4 points; read-out: a cost, yes), most on
+  the straight and long straight paths (about −4.5 each).
+- **They do not carry over to S-curves** (−0.6 points; read-out: no). The baseline was
+  already at 85 % there, so there was little to gain.
+- **`turned_90` is still a weakness by v14's rule** for both policies (−18.2 points from
+  straight with varied paths, −23.5 with varied disks and paths), and its seeds spread
+  widely (± 14.7). The other kinds are no longer weaknesses.
+- **Adding varied disks costs about 20 points on every kind** (read-out: a cost, yes),
+  including the protocol paths. This looks like slower learning rather than a limit
+  specific to some kind. In training (`plot_training_curves.py`, `path_success`, contact
+  starts included), "varied disks and paths" reached 0.14 at iterations 400-499, against 0.42
+  for "varied paths" and 0.54 for v13's "varied, memory". It ended at 0.68 against 0.83, and
+  gained 8.8 points over the last 200 iterations, more than either (5.6 and 1.9); two of
+  three seeds were still rising. Longer training would be a new protocol version.
+- **Limits.** Three seeds, 1,000 iterations, and evaluation directions fixed at 45 and 90
+  degrees, not the full training range.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results
