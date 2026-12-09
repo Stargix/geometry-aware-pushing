@@ -307,11 +307,18 @@ export default {
     ],
   },
   'd-vdisks/0': {
-    how: [['Push a', 'Chooses the object. The bars show the two robots that practised with varied disks next to the final robot, which practised with one.']],
+    how: [['Push a', 'Chooses the object. The bars show the two robots that practised with varied disks next to the final robot and shape alone, which practised with one.']],
     cases: [
-      { t: 'the target', set: [['#vd-btn', 1]], say: 'The small disk: about 2 points better, which may be chance.' },
-      { t: 'a slippery disk', set: [['#vd-btn', 5]], say: 'Shape alone does best here; the memory robot does worst.' },
-      { t: 'a new shape', set: [['#vd-btn', 8]], say: 'The rectangle, never practised: varied practice is 4.5 points behind.' },
+      { t: 'the target', set: [['#vd-btn', 1]], say: 'The small disk: about 2 points better with memory, which may be chance.' },
+      { t: 'a slippery disk', set: [['#vd-btn', 5]], say: 'Shape alone with varied disks does best; with one disk it does worst.' },
+      { t: 'a new shape', set: [['#vd-btn', 8]], say: 'The rectangle, never practised: varied practice with memory is 4.3 points behind.' },
+    ],
+  },
+  'd-vdisks/1': {
+    how: [['Compare', 'Switches between the robot with memory and shape alone: each practised with varied disks, minus the same robot practised with one disk.']],
+    cases: [
+      { t: 'with memory', set: [['#vd-cmp', 0]], say: 'No gain anywhere; the new shapes are harder.' },
+      { t: 'without memory', set: [['#vd-cmp', 1]], say: 'About +5 points nearly everywhere.' },
     ],
   },
   'd-vpaths/0': {

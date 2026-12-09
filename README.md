@@ -2087,6 +2087,89 @@ and the failures are shares of all episodes (%). Bold: a weakness by the fixed r
   clean test of the change of direction.
 - **Limits.** One policy recipe with three seeds, and no paths towards the robot.
 
+### Study results (protocol v15)
+
+Trainings: jobs 12497683 ("one disk, no memory", seeds 1-3, about 2.4 GPU-hours) and
+12497689 (seeds 4 and 5 of "varied, memory" and of "one disk", about 3.7 GPU-hours) on full
+B200s on 9 December at `98ab6c3`, 1,000 iterations, 16,384 worlds. Evaluations: jobs 34a and
+34b on 1/7 MIG slices on 9 December at `36ea944`, set up like v13's. The analysis in job 34b
+stopped because a training tool in the summary lacked seeds 4 and 5; the script now checks
+only the test tools it uses (`0577f52`), and the analysis ran again in job 37a
+(`outputs/analysis_v15/objects_fixed.txt`). The read-outs and their rules are unchanged.
+"Varied, no memory" is v13's arm, seeds 1-3.
+
+**Success per condition** (%, both path types, mean ± sd over seeds)
+
+| Condition | Tools | Varied, memory (5 seeds) | Varied, no memory (3) | One disk (5) | One disk, no memory (3) |
+| --- | --- | --- | --- | --- | --- |
+| standard disk | 48 | 87.9 ± 1.3 | 89.9 ± 1.9 | 89.0 ± 1.6 | 84.8 ± 2.4 |
+| six size and physics probes | 44 | 81.1 ± 1.2 | 83.5 ± 2.8 | 81.7 ± 2.0 | 78.7 ± 3.8 |
+| three new shapes | 46 | 82.6 ± 1.1 | 84.3 ± 3.7 | 85.2 ± 1.4 | 80.4 ± 3.4 |
+| `disk_small` | 48 | 64.7 ± 2.1 | 68.1 ± 3.5 | 62.4 ± 3.2 | 61.4 ± 4.5 |
+| `disk_large` | 44 | 89.7 ± 1.2 | 91.2 ± 2.6 | 90.3 ± 1.8 | 85.4 ± 4.4 |
+| `light` | 48 | 84.1 ± 1.0 | 86.2 ± 2.2 | 84.8 ± 1.2 | 81.4 ± 3.1 |
+| `heavy` | 48 | 91.8 ± 1.2 | 92.3 ± 2.7 | 93.1 ± 0.9 | 88.3 ± 2.5 |
+| `slippery` | 48 | 75.8 ± 3.2 | 81.2 ± 3.3 | 77.4 ± 3.3 | 75.7 ± 5.6 |
+| `grippy` | 48 | 80.3 ± 1.1 | 82.1 ± 4.0 | 82.5 ± 2.6 | 80.0 ± 3.9 |
+| `square` | 48 | 82.1 ± 1.4 | 84.2 ± 3.4 | 85.0 ± 1.2 | 80.5 ± 3.3 |
+| `rectangle` | 46 | 79.4 ± 1.5 | 81.2 ± 5.1 | 83.7 ± 1.7 | 77.6 ± 4.7 |
+| `hexagon` | 47 | 86.2 ± 1.0 | 87.6 ± 2.7 | 87.1 ± 1.5 | 83.0 ± 2.3 |
+
+**Varied training, with and without memory** (success, points, 95 % bootstrap over each
+arm's seeds)
+
+| Condition | Varied, memory minus one disk | Varied, no memory minus one disk, no memory |
+| --- | --- | --- |
+| standard disk | −1.1 [−2.6, +0.6] | **+5.1 [+2.5, +7.8]** |
+| six size and physics probes | −0.7 [−2.5, +1.2] | **+4.8 [+0.7, +9.2]** |
+| three new shapes | **−2.7 [−4.1, −1.3]** | +3.9 [−0.4, +8.3] |
+| `disk_small` | +2.3 [−0.8, +5.3] | **+6.7 [+1.5, +11.9]** |
+| `disk_large` | −0.6 [−2.3, +1.1] | **+5.8 [+1.5, +10.7]** |
+| `light` | −0.7 [−1.9, +0.6] | **+4.7 [+1.3, +8.3]** |
+| `heavy` | **−1.3 [−2.5, −0.1]** | **+4.0 [+0.6, +7.4]** |
+| `slippery` | −1.5 [−5.1, +2.1] | +5.5 [−0.4, +11.5] |
+| `grippy` | **−2.1 [−4.4, −0.0]** | +2.2 [−2.7, +7.0] |
+| `square` | **−2.8 [−4.4, −1.4]** | +3.7 [−0.5, +7.9] |
+| `rectangle` | **−4.3 [−6.0, −2.4]** | +3.6 [−2.5, +9.6] |
+| `hexagon` | −0.9 [−2.4, +0.5] | **+4.6 [+1.5, +7.7]** |
+
+**What memory is worth** (change from the standard disk to each probe, memory minus no
+memory, points, 95 % bootstrap)
+
+| Condition | After varied disks | After one disk | Difference (what varied training adds to memory) |
+| --- | --- | --- | --- |
+| six size and physics probes | −0.6 [−1.5, +0.2] | −1.2 [−2.6, +0.4] | +0.6 [−1.1, +2.3] |
+| three new shapes | +0.0 [−1.9, +1.6] | +0.7 [−0.4, +1.8] | −0.7 [−2.9, +1.4] |
+| `disk_small` | −1.4 [−3.4, +0.8] | **−3.2 [−5.8, −0.6]** | +1.7 [−1.5, +5.1] |
+| `disk_large` | −0.1 [−0.7, +0.6] | +0.4 [−1.6, +2.3] | −0.5 [−2.4, +1.5] |
+| `light` | −0.1 [−0.9, +0.7] | −0.8 [−1.8, +0.1] | +0.7 [−0.5, +2.0] |
+| `heavy` | +1.4 [−0.4, +3.5] | +0.6 [−0.3, +1.5] | +0.8 [−1.3, +3.1] |
+| `slippery` | **−3.5 [−5.8, −1.0]** | −2.5 [−6.4, +0.8] | −0.9 [−5.1, +3.5] |
+| `grippy` | +0.2 [−2.4, +2.8] | −1.7 [−3.6, +0.3] | +1.8 [−1.4, +5.0] |
+| `square` | −0.1 [−1.8, +1.4] | +0.3 [−1.1, +1.4] | −0.3 [−2.5, +1.8] |
+| `rectangle` | −0.2 [−3.4, +2.6] | **+1.9 [+0.1, +4.3]** | −2.2 [−6.0, +1.5] |
+| `hexagon` | +0.4 [−0.6, +1.2] | −0.1 [−0.6, +0.4] | +0.5 [−0.6, +1.5] |
+
+Bold: the interval excludes zero.
+
+- **Fixed read-outs.** With memory, varied training does not help on the six size and
+  physics probes, does not carry over to the new shapes and has no established cost on the
+  standard disk; memory does not help with an unannounced object. Without memory, varied
+  training helps (yes). It does not make memory worth more (no). These answers replace
+  v13's, which agreed on the four shared questions.
+- **Varied disks help only the policy without memory.** Without memory they add 4-7 points
+  on the standard disk and on most probes. With memory they add nothing, and on the new
+  shapes, `square` and `rectangle` they cost 3-4 points.
+- **Memory and varied disks seem to do the same job.** Each one alone lifts the policy
+  without memory to about the same level (87.9-89.9 % on the standard disk, 81-84 % on the
+  probes); together they give no more. Memory's value with an unusual object stays near zero
+  whichever disk the policy was trained on.
+- **The best policy is unchanged.** "One disk" (v10's best policy) is within 1-3 points of
+  every other arm and the most consistent across seeds; "varied, no memory" has the highest
+  means but spreads two to three times as much.
+- **Limits.** The two arms without memory have three seeds, so their intervals are wide. The
+  small disk stays about 22-27 points below the standard disk for every arm.
+
 ### Study results (protocol v16, paths)
 
 Trainings: plans 32a ("varied paths") and 32b ("varied disks and paths") on full B200s on

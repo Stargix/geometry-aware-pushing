@@ -147,7 +147,7 @@ export default {
     ['10', 'Bigger and heavier is fine. A small disk costs 21–26 points, a slippery one 11–13.', 'How strange may a tool be?'],
     ['11', '87 % with 40 unusual tools, against 93 % with ordinary ones. Rakes are the weak spot (69 %).', 'Does it follow other kinds of path?'],
     ['12', 'Longer and sharper paths cost 5–11 points. Paths turned to the side fail: 56 % at 45°, 0 % at 90°.', 'Does practising with more variety fix the weak spots?'],
-    ['13', 'Varied disks did not help: the small disk still costs 22 points, and memory still does not help with a strange object.', 'Do varied paths fix the turned ones?'],
+    ['13', 'Varied disks did not help the robot with memory (five runs each). They lift shape alone by about 5 points, to the same level, so memory and variety seem to do the same job. The small disk still costs 22–27 points.', 'Do varied paths fix the turned ones?'],
     ['14', 'Yes: 0 → 67 % at 90°, 56 → 92 % at 45°, 3 points less on the usual paths. With varied disks as well, 20 points lower everywhere, and still learning.', 'Does longer practice close that gap, and does it work on a real robot?'],
   ],
   progress: [ // memory + PointNet on the 48 test tools
@@ -208,25 +208,30 @@ export default {
     { k: 'sharp_curve', label: 'sharp curve', path: [0, 14, 6, 1], ok: [79.9, 1.6], vs: 'curve', d: [-9.6, -12.9, -6.5], fail: [15, 2, 3], note: 'A bend of 5.5–6.5 cm: just under 10 points lost.' },
     { k: 's_curve', label: 'S-curve', path: [0, 20, 3.25, 2], ok: [85.0, 3.3], vs: 'long curve', d: [6.6, 2.8, 10.4], fail: [11, 3, 1], note: 'Two opposite bends: easier than the long curve, but its bends are shallower too.' },
   ],
-  // Step 13 (protocol v13): success %, mean ± sd over 3 seeds: [shape + memory, varied disks; shape alone, varied disks; final robot (one disk)]
+  // Step 13 (protocols v13 and v15): success %, mean ± sd over seeds:
+  // [shape + memory, varied disks (5 runs); shape alone, varied disks (3); final robot, one disk (5); shape alone, one disk (3)]
   varyDisks: [
-    { label: 'training disk', tools: 48, v: [[87.7, 1.4], [89.9, 1.9], [89.4, 1.7]] },
-    { label: 'small disk', tools: 48, v: [[65.5, 1.8], [68.1, 3.5], [63.3, 2.8]] },
-    { label: 'large disk', tools: 44, v: [[89.6, 1.2], [91.2, 2.6], [90.8, 2.2]] },
-    { label: 'light disk', tools: 48, v: [[84.3, 1.2], [86.2, 2.2], [85.1, 0.9]] },
-    { label: 'heavy disk', tools: 48, v: [[91.4, 0.7], [92.3, 2.7], [93.4, 1.1]] },
-    { label: 'slippery disk', tools: 48, v: [[75.8, 2.0], [81.2, 3.3], [78.7, 2.7]] },
-    { label: 'grippy disk', tools: 48, v: [[80.1, 1.3], [82.1, 4.0], [82.9, 2.3]] },
-    { label: 'square', tools: 48, v: [[81.5, 1.5], [84.2, 3.4], [85.5, 1.0]] },
-    { label: 'rectangle', tools: 46, v: [[79.4, 2.0], [81.2, 5.1], [83.9, 2.3]] },
-    { label: 'hexagon', tools: 47, v: [[85.9, 0.9], [87.6, 2.7], [87.7, 1.6]] },
+    { label: 'training disk', tools: 48, v: [[87.9, 1.3], [89.9, 1.9], [89.0, 1.6], [84.8, 2.4]] },
+    { label: 'small disk', tools: 48, v: [[64.7, 2.1], [68.1, 3.5], [62.4, 3.2], [61.4, 4.5]] },
+    { label: 'large disk', tools: 44, v: [[89.7, 1.2], [91.2, 2.6], [90.3, 1.8], [85.4, 4.4]] },
+    { label: 'light disk', tools: 48, v: [[84.1, 1.0], [86.2, 2.2], [84.8, 1.2], [81.4, 3.1]] },
+    { label: 'heavy disk', tools: 48, v: [[91.8, 1.2], [92.3, 2.7], [93.1, 0.9], [88.3, 2.5]] },
+    { label: 'slippery disk', tools: 48, v: [[75.8, 3.2], [81.2, 3.3], [77.4, 3.3], [75.7, 5.6]] },
+    { label: 'grippy disk', tools: 48, v: [[80.3, 1.1], [82.1, 4.0], [82.5, 2.6], [80.0, 3.9]] },
+    { label: 'square', tools: 48, v: [[82.1, 1.4], [84.2, 3.4], [85.0, 1.2], [80.5, 3.3]] },
+    { label: 'rectangle', tools: 46, v: [[79.4, 1.5], [81.2, 5.1], [83.7, 1.7], [77.6, 4.7]] },
+    { label: 'hexagon', tools: 47, v: [[86.2, 1.0], [87.6, 2.7], [87.1, 1.5], [83.0, 2.3]] },
   ],
-  // [label, varied disks + memory minus final robot, memory minus no memory in the change from the training disk]; [difference, low, high]
+  // [label, varied disks + memory minus final robot, memory minus no memory in the change from the training disk (both varied disks),
+  //  shape alone: varied disks minus one disk]; [difference, low, high], bootstrap over seeds (protocol v15)
   varyDiskDiffs: [
-    ['training disk', [-1.7, -3.8, 0.3], null], ['six sizes, weights, grips', [-1.3, -3.1, 0.6], [-0.3, -1.2, 0.5]], ['three new shapes', [-3.5, -5.5, -1.5], [-0.2, -2.1, 1.4]],
-    ['small disk', [2.2, -1.0, 5.2], [-0.4, -2.3, 1.6]], ['large disk', [-1.3, -3.5, 1.1], [-0.2, -1.1, 0.6]], ['light disk', [-0.9, -2.2, 0.6], [0.3, -0.3, 1.0]],
-    ['heavy disk', [-2.0, -3.1, -0.8], [1.3, -0.8, 3.5]], ['slippery disk', [-2.9, -5.9, 0.2], [-3.2, -5.3, -1.1]], ['grippy disk', [-2.8, -5.4, -0.5], [0.2, -2.6, 2.9]],
-    ['square', [-4.1, -5.8, -2.4], [-0.5, -2.3, 0.8]], ['rectangle', [-4.6, -7.2, -1.9], [-0.2, -3.5, 2.6]], ['hexagon', [-1.7, -3.4, -0.1], [0.3, -0.8, 1.2]],
+    ['training disk', [-1.1, -2.6, 0.6], null, [5.1, 2.5, 7.8]], ['six sizes, weights, grips', [-0.7, -2.5, 1.2], [-0.6, -1.5, 0.2], [4.8, 0.7, 9.2]],
+    ['three new shapes', [-2.7, -4.1, -1.3], [0.0, -1.9, 1.6], [3.9, -0.4, 8.3]],
+    ['small disk', [2.3, -0.8, 5.3], [-1.4, -3.4, 0.8], [6.7, 1.5, 11.9]], ['large disk', [-0.6, -2.3, 1.1], [-0.1, -0.7, 0.6], [5.8, 1.5, 10.7]],
+    ['light disk', [-0.7, -1.9, 0.6], [-0.1, -0.9, 0.7], [4.7, 1.3, 8.3]], ['heavy disk', [-1.3, -2.5, -0.1], [1.4, -0.4, 3.5], [4.0, 0.6, 7.4]],
+    ['slippery disk', [-1.5, -5.1, 2.1], [-3.5, -5.8, -1.0], [5.5, -0.4, 11.5]], ['grippy disk', [-2.1, -4.4, -0.04], [0.2, -2.4, 2.8], [2.2, -2.7, 7.0]],
+    ['square', [-2.8, -4.4, -1.4], [-0.1, -1.8, 1.4], [3.7, -0.5, 7.9]], ['rectangle', [-4.3, -6.0, -2.4], [-0.2, -3.4, 2.6], [3.6, -2.5, 9.6]],
+    ['hexagon', [-0.9, -2.4, 0.5], [0.4, -0.6, 1.2], [4.6, 1.5, 7.7]],
   ],
   // Step 14 (protocol v16): success %, mean ± sd over 3 seeds: [varied paths, varied disks and paths, final robot]; keys as newPaths
   varyPaths: {

@@ -1146,18 +1146,28 @@ function demoPaths() {
   bars($('#np-fail'), N.map(p => ({ label: p.label, value: p.fail[0] + p.fail[1] + p.fail[2], color: practised(p.k) ? C.mp : C.me,
     text: `${p.fail[0]} off the path · ${p.fail[1]} not finished · ${p.fail[2]} no stable finish` })), { w: 880, labelW: 140, unit: '%' });
 }
-const VD = [['shape + memory, varied disks', C.mp], ['shape alone, varied disks', C.px], ['final robot, one disk', BEST]];
+const VD = [['shape + memory, varied disks', C.mp], ['shape alone, varied disks', C.px], ['final robot, one disk', BEST], ['shape alone, one disk', C.grey]];
 function demoVDisks() {
   const O = D.varyDisks;
   buttons($('#vd-btn'), O.map(o => o.label), i => {
     const o = O[i];
     bars($('#vd-chart'), VD.map(([n, c], j) => ({ label: n, value: o.v[j][0], color: c, text: sd(o.v[j]) })), { w: 760, labelW: 230 });
-    const [m, , f] = o.v.map(v => v[0]);
+    const [m, a, f, g] = o.v.map(v => v[0]);
     $('#vd-take').textContent = (i ? `${o.label}: ` : 'The disk every earlier robot practised with: ')
-      + (m >= f ? `varied practice is ${pts(m - f)} points ahead of the final robot` : `varied practice is ${fmt(f - m)} points behind the final robot`)
+      + (m >= f ? `with memory, varied practice is ${pts(m - f)} points ahead of the final robot` : `with memory, varied practice is ${fmt(f - m)} points behind the final robot`)
+      + `; without memory, ${a >= g ? pts(a - g) + ' points ahead of' : fmt(g - a) + ' points behind'} shape alone practised with one disk`
       + (o.tools < 48 ? `. ${48 - o.tools} of the 48 tools would touch this object at the start, so they are left out.` : '.');
   });
-  bars($('#vd-diff'), D.varyDiskDiffs.map(([l, d]) => ({ label: l, value: d[0], color: d[1] > 0 || d[2] < 0 ? C.me : C.grey, text: ci(d) })), { domain: [-13, 6], w: 880, labelW: 220, rowH: 32 });
+  const TAKE = {
+    1: 'Shape + memory practised with varied disks, minus the final robot that practised with one (five training runs each). Coloured: the range excludes zero. No object is clearly easier; the new shapes are clearly harder.',
+    3: 'Shape alone practised with varied disks, minus shape alone practised with one disk (three runs each). It gains 4–7 points on the training disk and most objects.',
+  };
+  pressGroup($('#vd-cmp'), dd => {
+    const k = +dd.k;
+    bars($('#vd-diff'), D.varyDiskDiffs.map(r => ({ label: r[0], value: r[k][0], color: r[k][1] > 0 || r[k][2] < 0 ? (k === 1 ? C.mp : C.px) : C.grey, text: ci(r[k]) })),
+      { domain: k === 1 ? [-13, 9] : [-6, 20], w: 880, labelW: 220, rowH: 32 });
+    $('#vd-diff-take').textContent = TAKE[k];
+  });
   bars($('#vd-mem'), D.varyDiskDiffs.filter(r => r[2]).map(([l, , d]) => ({ label: l, value: d[0], color: d[1] > 0 || d[2] < 0 ? C.me : C.grey, text: ci(d) })), { domain: [-10, 4], w: 880, labelW: 220, rowH: 32 });
 }
 const VPN = [['varied paths', VPC.vp], ['varied disks and paths', VPC.both], ['final robot', BEST]];
