@@ -145,7 +145,10 @@ export default {
     ['08', 'Every robot suffers from an unfamiliar start, memory alone the most. That it reads the height is not shown.', 'Can it become more exact?'],
     ['09', 'A better-informed coach and a rule that tightens: 82 → 89 %.', 'Can it push something else?'],
     ['10', 'Bigger and heavier is fine. A small disk costs 21–26 points, a slippery one 11–13.', 'How strange may a tool be?'],
-    ['11', '87 % with 40 unusual tools, against 93 % with ordinary ones. Rakes are the weak spot (69 %).', 'Would it work on a real robot, with more varied objects?'],
+    ['11', '87 % with 40 unusual tools, against 93 % with ordinary ones. Rakes are the weak spot (69 %).', 'Does it follow other kinds of path?'],
+    ['12', 'Longer and sharper paths cost 5–11 points. Paths turned to the side fail: 56 % at 45°, 0 % at 90°.', 'Does practising with more variety fix the weak spots?'],
+    ['13', 'Varied disks did not help: the small disk still costs 22 points, and memory still does not help with a strange object.', 'Do varied paths fix the turned ones?'],
+    ['14', 'Yes: 0 → 67 % at 90°, 56 → 92 % at 45°, 3 points less on the usual paths. With varied disks as well, 20 points lower everywhere, and still learning.', 'Does longer practice close that gap, and does it work on a real robot?'],
   ],
   progress: [ // memory + PointNet on the 48 test tools
     { label: '16 training tools', step: '05', v: 59.0, note: '59 %: trained with 16 tools. That already beats being told only the shape (41 %) and having only a memory (42 %), but tools bigger than the training ones mostly fail.' },
@@ -193,6 +196,51 @@ export default {
     { label: 'hexagon', hex: 3.299, v: [-1.4, -0.6, -2.3, -1.7], note: 'Nearly a disk, and nearly no loss.' },
   ],
   objectMemory: [['other shapes (main test)', -2.6, -3.2, -1.9], ['other sizes', -1.0, -4.7, 2.7], ['other weight or grip', -0.1, -1.0, 0.7]],
+  // Step 12 (protocol v14): the final robot on other kinds of path. Path: heading (deg), span (cm), bend (cm), bends.
+  // ok: success mean, sd; vs: compared kind; d: change [difference, low, high] (bootstrap over seeds and tools); fail: % of episodes [off the path, not finished, no stable finish]
+  newPaths: [
+    { k: 'straight', label: 'straight', path: [0, 14, 0, 1], ok: [89.3, 1.5], fail: [9, 2, 0], note: 'The kind it practised: 12–16 cm straight ahead.' },
+    { k: 'curve', label: 'curve', path: [0, 14, 4, 1], ok: [89.5, 1.9], fail: [8, 2, 1], note: 'The other kind it practised: one bend of 3.5–4.5 cm.' },
+    { k: 'turned_45', label: 'turned 45°', path: [45, 14, 0, 1], ok: [55.6, 6.0], vs: 'straight', d: [-33.7, -41.4, -26.5], fail: [24, 19, 2], note: 'Straight, but 45° to the side. A third of the pushes are lost.' },
+    { k: 'turned_90', label: 'turned 90°', path: [90, 14, 0, 1], ok: [0.1, 0.0], vs: 'straight', d: [-89.2, -93.1, -83.8], fail: [16, 84, 0], note: 'Straight to the side: almost never completed. Most pushes neither finish nor leave the path.' },
+    { k: 'long_straight', label: 'long straight', path: [0, 20, 0, 1], ok: [84.1, 2.0], vs: 'straight', d: [-5.2, -7.0, -3.7], fail: [12, 3, 1], note: '18–22 cm instead of 12–16 cm: a small loss.' },
+    { k: 'long_curve', label: 'long curve', path: [0, 20, 4, 1], ok: [78.4, 3.4], vs: 'curve', d: [-11.1, -14.0, -8.1], fail: [18, 3, 1], note: 'A longer curve: 11 points lost, mostly by leaving the path.' },
+    { k: 'sharp_curve', label: 'sharp curve', path: [0, 14, 6, 1], ok: [79.9, 1.6], vs: 'curve', d: [-9.6, -12.9, -6.5], fail: [15, 2, 3], note: 'A bend of 5.5–6.5 cm: just under 10 points lost.' },
+    { k: 's_curve', label: 'S-curve', path: [0, 20, 3.25, 2], ok: [85.0, 3.3], vs: 'long curve', d: [6.6, 2.8, 10.4], fail: [11, 3, 1], note: 'Two opposite bends: easier than the long curve, but its bends are shallower too.' },
+  ],
+  // Step 13 (protocol v13): success %, mean ± sd over 3 seeds: [shape + memory, varied disks; shape alone, varied disks; final robot (one disk)]
+  varyDisks: [
+    { label: 'training disk', tools: 48, v: [[87.7, 1.4], [89.9, 1.9], [89.4, 1.7]] },
+    { label: 'small disk', tools: 48, v: [[65.5, 1.8], [68.1, 3.5], [63.3, 2.8]] },
+    { label: 'large disk', tools: 44, v: [[89.6, 1.2], [91.2, 2.6], [90.8, 2.2]] },
+    { label: 'light disk', tools: 48, v: [[84.3, 1.2], [86.2, 2.2], [85.1, 0.9]] },
+    { label: 'heavy disk', tools: 48, v: [[91.4, 0.7], [92.3, 2.7], [93.4, 1.1]] },
+    { label: 'slippery disk', tools: 48, v: [[75.8, 2.0], [81.2, 3.3], [78.7, 2.7]] },
+    { label: 'grippy disk', tools: 48, v: [[80.1, 1.3], [82.1, 4.0], [82.9, 2.3]] },
+    { label: 'square', tools: 48, v: [[81.5, 1.5], [84.2, 3.4], [85.5, 1.0]] },
+    { label: 'rectangle', tools: 46, v: [[79.4, 2.0], [81.2, 5.1], [83.9, 2.3]] },
+    { label: 'hexagon', tools: 47, v: [[85.9, 0.9], [87.6, 2.7], [87.7, 1.6]] },
+  ],
+  // [label, varied disks + memory minus final robot, memory minus no memory in the change from the training disk]; [difference, low, high]
+  varyDiskDiffs: [
+    ['training disk', [-1.7, -3.8, 0.3], null], ['six sizes, weights, grips', [-1.3, -3.1, 0.6], [-0.3, -1.2, 0.5]], ['three new shapes', [-3.5, -5.5, -1.5], [-0.2, -2.1, 1.4]],
+    ['small disk', [2.2, -1.0, 5.2], [-0.4, -2.3, 1.6]], ['large disk', [-1.3, -3.5, 1.1], [-0.2, -1.1, 0.6]], ['light disk', [-0.9, -2.2, 0.6], [0.3, -0.3, 1.0]],
+    ['heavy disk', [-2.0, -3.1, -0.8], [1.3, -0.8, 3.5]], ['slippery disk', [-2.9, -5.9, 0.2], [-3.2, -5.3, -1.1]], ['grippy disk', [-2.8, -5.4, -0.5], [0.2, -2.6, 2.9]],
+    ['square', [-4.1, -5.8, -2.4], [-0.5, -2.3, 0.8]], ['rectangle', [-4.6, -7.2, -1.9], [-0.2, -3.5, 2.6]], ['hexagon', [-1.7, -3.4, -0.1], [0.3, -0.8, 1.2]],
+  ],
+  // Step 14 (protocol v16): success %, mean ± sd over 3 seeds: [varied paths, varied disks and paths, final robot]; keys as newPaths
+  varyPaths: {
+    straight: [[84.8, 2.5], [65.4, 4.3], [89.3, 1.5]], curve: [[87.3, 1.4], [68.0, 3.5], [89.5, 1.9]], turned_45: [[92.3, 1.7], [71.7, 3.4], [55.6, 6.0]],
+    turned_90: [[66.5, 14.7], [41.9, 9.7], [0.1, 0.0]], long_straight: [[79.6, 2.2], [61.9, 2.2], [84.1, 2.0]], long_curve: [[80.3, 1.9], [63.7, 1.6], [78.4, 3.4]],
+    sharp_curve: [[88.1, 2.2], [67.4, 2.8], [79.9, 1.6]], s_curve: [[84.4, 0.8], [65.1, 2.9], [85.0, 3.3]],
+  },
+  // [label, varied paths minus final robot, varied disks and paths minus varied paths]; bootstrap over seeds and tools
+  varyPathDiffs: [
+    ['usual paths', [-3.4, -7.2, -0.3], [-19.3, -28.6, -10.7]], ['five practised kinds', [21.7, 17.0, 25.7], [-20.1, -28.4, -12.1]], ['S-curve (never practised)', [-0.6, -4.8, 3.7], [-19.2, -28.2, -11.1]],
+    ['turned 45°', [36.7, 29.2, 44.7], [-20.6, -29.7, -12.3]], ['turned 90°', [66.5, 51.0, 78.8], [-24.6, -40.9, -6.3]], ['sharp curve', [8.2, 4.0, 12.6], [-20.8, -30.1, -12.1]],
+  ],
+  // training success (contact starts included), mean over 3 seeds per 100 rounds: [rounds 400-499, 700-799, last 100]
+  practice: [['varied disks (step 13)', [54, 84, 86], 1.9], ['varied paths', [42, 78, 83], 5.6], ['varied disks and paths', [14, 59, 68], 8.8]],
   terms: [
     ['learns by trial and error', 'reinforcement learning with PPO, 16,384 parallel worlds in MuJoCo Warp (mjlab); Franka Panda arm'],
     ['robot (shape alone, memory alone …)', 'policy: a neural network that maps observations to arm actions'],

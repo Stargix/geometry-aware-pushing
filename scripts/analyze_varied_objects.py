@@ -34,11 +34,15 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
-def check_seeds(data: dict, seeds: dict) -> None:
-    """Every evaluated tool needs every seed of its arm: a missing one is an error, not a gap."""
+def check_seeds(data: dict, seeds: dict, tools) -> None:
+    """Every evaluated test tool needs every seed of its arm: a missing one is an error, not a
+    gap. Other tools in the summary (an arm's earlier evaluations on its training tools, with
+    fewer seeds) are not used and not checked."""
     for arm, probes in data.items():
         for probe, table in probes.items():
             for tool, values in table.items():
+                if tool not in tools:
+                    continue
                 if missing := sorted(set(seeds[arm]) - set(values)):
                     raise ValueError(f"{arm}, {probe or 'normal'}, tool {tool}: no seeds {missing}")
 
@@ -122,7 +126,7 @@ def main():
         left = sorted(set(VARIED_EVAL_TOOLS) - set(normal_tools))
         parser.error(f"The normal evaluation is incomplete: tools {left}")
     try:
-        check_seeds(data, seeds)
+        check_seeds(data, seeds, set(VARIED_EVAL_TOOLS))
     except ValueError as error:
         parser.error(str(error))
     normal = {a: per_seed(data[a][None], normal_tools, seeds[a]) for a in arms}

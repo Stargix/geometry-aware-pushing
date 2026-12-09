@@ -47,7 +47,7 @@
 <!-- ================= MAP ================= -->
 <section id="map" class="sec" data-rail="Map">
   <div class="copy">
-    <h2>Twelve steps, six acts</h2>
+    <h2>Fifteen steps, seven acts</h2>
     <p class="lede wide-lede">Every step answers a question that the step before left open.</p>
   </div>
   <ol class="map-grid">
@@ -70,6 +70,10 @@
     <li class="act">ACT VI · WHERE DOES IT BREAK?</li>
     <li><a href="#t-objects"><span class="tag">10</span> Same tools, other objects<small>Can it push something else?</small></a></li>
     <li><a href="#t-novel"><span class="tag">11</span> Tools unlike any before<small>How strange may a tool be?</small></a></li>
+    <li><a href="#t-paths"><span class="tag">12</span> Other kinds of path<small>Does it follow other paths?</small></a></li>
+    <li class="act">ACT VII · DOES MORE VARIETY HELP?</li>
+    <li><a href="#t-vdisks"><span class="tag">13</span> Practise with varied disks<small>Does it remove the weak spot with objects?</small></a></li>
+    <li><a href="#t-vpaths"><span class="tag">14</span> Practise with varied paths<small>Do varied paths fix the turned ones?</small></a></li>
   </ol>
 </section>
 
@@ -715,6 +719,129 @@
 </section>
 <!--/IFVIDEO-->
 
+<!-- ================= STEP 12 ================= -->
+<section id="t-paths" class="sec theory" data-rail="12">
+  <div class="copy">
+    <h2><span class="tag">12</span> Other kinds of path</h2>
+    <p class="lede">Every robot practised one kind of path: <b>12–16 cm straight ahead</b>, or with one gentle bend. Now the final robot gets six other kinds, without practising them: turned 45° or 90° to the side, longer, a sharper bend, and an S-curve with two bends. It sees the path ahead as before; nothing tells it the kind.</p>
+    <p class="lede">Longer and sharper paths cost 5–11 points. Paths turned to the side are the real gap: <b>56 %</b> at 45° and <b>0 %</b> at 90°.</p>
+  </div>
+  <div class="figure" id="fig-paths"></div>
+</section>
+
+<section id="d-paths" class="sec demo flat" data-rail="12·">
+  <header>
+    <h2><span class="tag">12</span> Which paths can it follow?</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Pick a path</button>
+      <button role="tab" aria-selected="false">2 How the pushes fail</button>
+      <button role="tab" aria-selected="false">3 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl" id="np-btn"><span class="lab">path</span></div>
+      <div class="sketch"><div class="chart" id="np-sketch"></div><div class="chart" id="np-chart"></div></div>
+      <p class="take" id="np-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="chart" id="np-fail"></div>
+      <p class="take">Share of all pushes that failed, and how. At 90° most pushes neither finish nor leave the path: the disk stalls.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <p class="take warm">A path to the side needs the tool <i>beside</i> the disk, a place no practice push ever asked for. Whether the robot fails to get there or fails to push from there was not analysed.</p>
+      <p class="take">We had fixed beforehand: a kind of path that costs at least 10 points, for sure, is a weak spot. Three kinds are: turned 45°, turned 90° and the long curve. → Steps 13 and 14 practise with more variety.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 13 ================= -->
+<section id="t-vdisks" class="sec theory" data-rail="13">
+  <div class="copy">
+    <h2><span class="tag">13</span> Practise with varied disks</h2>
+    <p class="lede">The small and the slippery disk were the largest losses of step 10. So we train again, with the final robot’s recipe, but every practice world gets its <b>own disk</b>: 2–4 cm wide, 50–300 g, and more or less grip. The robot is still not told which disk it pushes. Only the coach knows.</p>
+    <p class="lede">Two robots practise this way: shape + memory, and shape alone. Did the variety help, and is the memory now worth more?</p>
+  </div>
+  <div class="figure" id="fig-vdisks"></div>
+</section>
+
+<section id="d-vdisks" class="sec demo flat" data-rail="13·">
+  <header>
+    <h2><span class="tag">13</span> Did varied disks help?</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Pick an object</button>
+      <button role="tab" aria-selected="false">2 Varied against one disk</button>
+      <button role="tab" aria-selected="false">3 Is memory worth more now?</button>
+      <button role="tab" aria-selected="false">4 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl" id="vd-btn"><span class="lab">push a</span></div>
+      <div class="chart" id="vd-chart"></div>
+      <p class="take" id="vd-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="chart" id="vd-diff"></div>
+      <p class="take">Shape + memory practised with varied disks, minus the final robot that practised with one. Coloured: the range excludes zero. No object is clearly easier. Five are clearly harder, and so are the new shapes as a group.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="chart" id="vd-mem"></div>
+      <p class="take">How much more the robot with memory loses than shape alone, going from the training disk to each object, both practised with varied disks. Only the slippery disk differs clearly, and against memory.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <p class="take warm">The variety did not make the robot more robust. The small disk, the target, gains 2 points, which may be chance, and still costs 22 points against the training disk.</p>
+      <p class="take">The robot without memory scores highest on most objects, but its three training runs disagree more. Its fair rival, shape alone trained with one disk and the same recipe, is being tested now, with two more training runs for the main comparison.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= STEP 14 ================= -->
+<section id="t-vpaths" class="sec theory" data-rail="14">
+  <div class="copy">
+    <h2><span class="tag">14</span> Practise with varied paths</h2>
+    <p class="lede">Now every practice push gets a new path: straight up to <b>90°</b> to either side, curves up to 45°, 12–22 cm long, bends up to 6.5 cm. Five of step 12’s six kinds lie inside this range; the S-curve stays new. One robot practises with the usual disk, one with varied disks as well.</p>
+    <p class="lede">Varied paths fix direction: <b>0 → 67 %</b> at 90° and 56 → 92 % at 45°, for 3 points less on the usual paths.</p>
+  </div>
+  <div class="figure" id="fig-vpaths"></div>
+</section>
+
+<section id="d-vpaths" class="sec demo flat" data-rail="14·">
+  <header>
+    <h2><span class="tag">14</span> Did varied paths help?</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true">1 Pick a path</button>
+      <button role="tab" aria-selected="false">2 Gains and costs</button>
+      <button role="tab" aria-selected="false">3 How practice went</button>
+      <button role="tab" aria-selected="false">4 Wait, what?</button>
+    </div>
+  </header>
+  <div class="panels">
+    <div class="panel" role="tabpanel">
+      <div class="ctrl" id="vp-btn"><span class="lab">path</span></div>
+      <div class="chart" id="vp-chart"></div>
+      <p class="take" id="vp-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="ctrl" id="vp-cmp">
+        <button class="btn" data-k="1" aria-pressed="true">varied paths − final robot</button>
+        <button class="btn" data-k="2" aria-pressed="false">adding varied disks</button>
+      </div>
+      <div class="chart" id="vp-diff"></div>
+      <p class="take" id="vp-diff-take"></p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <div class="chart" id="vp-practice"></div>
+      <p class="take">Success during practice, averaged over three training runs. With varied disks and paths together, the robot learns late and is still improving most at the end: practice stopped after 1,000 rounds, as fixed beforehand.</p>
+      <p class="note">These numbers include practice pushes that start with the tool already at the disk, so they read higher than the tests.</p>
+    </div>
+    <div class="panel" role="tabpanel" hidden>
+      <p class="take warm">The S-curve, the one kind never practised, gains nothing. But the final robot already managed 85 % there, so there was little to gain.</p>
+      <p class="take">90° to the side is still a weak spot: 67 %, and the three training runs range widely (± 15 points). Varied disks on top cost about 20 points on every path, which looks like too little practice rather than a limit. Longer practice would be a new, separate test.</p>
+    </div>
+  </div>
+</section>
+
 <!-- ================= CLOSING ================= -->
 <section id="recap" class="sec" data-rail="Recap">
   <div class="copy">
@@ -730,7 +857,9 @@
   <div class="cards">
     <div class="card hot"><h3>Simulation only</h3><p class="note">No real robot has tried this yet. The shape of the tool comes from its exact model. In step 05, a blurry scan, a crooked mount or a one-sided view cost at most about 2 points.</p></div>
     <div class="card"><h3>Three training runs</h3><p class="note">Most results from step 06 on rest on three training runs per robot. Large effects are clear, differences of a few points are not.</p></div>
-    <div class="card"><h3>One object to practise with</h3><p class="note">Every robot trained with a single 3 cm disk. A smaller or a slippery one costs 11–26 points.</p></div>
+    <div class="card"><h3>Small objects stay hard</h3><p class="note">A smaller or a slippery disk costs 11–26 points. Practising with varied disks did not change that (step 13).</p></div>
+    <div class="card"><h3>Paths to the side</h3><p class="note">Without practice, 0 % at 90°. With varied paths 67 %, still the weakest kind. Paths towards the robot were never tested.</p></div>
+    <div class="card"><h3>Practice was short</h3><p class="note">Every robot practised 1,000 rounds. With varied disks and paths together it was still improving when it stopped.</p></div>
     <div class="card"><h3>Familiar starts</h3><p class="note">Starting 9 cm away from the usual pose costs 10–38 points.</p></div>
     <div class="card"><h3>Test tools were reused</h3><p class="note">The robot never trained with the 48 new tools, but we tested with them in many steps. Only the 48 tools of step 11 were fresh for the final robot.</p></div>
     <div class="card"><h3>Some tools still fail</h3><p class="note">Two of the four rakes reach only 48 % and 55 % with the final robot, the hoe and the squeegee 73 %.</p></div>
@@ -743,10 +872,10 @@
     <h2>What we would do next</h2>
   </div>
   <div class="cards">
-    <div class="card hot"><h3>Practise with varied objects</h3><p class="note">Vary the size and the grip of the disk during training, or tell the robot how big the object is. This targets the largest loss we measured.</p></div>
+    <div class="card hot"><h3>Tell the robot the object</h3><p class="note">Practising with varied disks did not remove the loss with a small disk (step 13). Telling the robot the size, as it is told the tool’s shape, was not tried.</p></div>
+    <div class="card"><h3>Practise longer</h3><p class="note">With varied disks and paths together the robot was still improving after 1,000 rounds (step 14). Does longer practice close the 20-point gap?</p></div>
     <div class="card"><h3>Practise varied starts</h3><p class="note">Change the starting pose during training, so that an unfamiliar start stops being a weakness.</p></div>
-    <div class="card"><h3>More training runs</h3><p class="note">Enough to say whether the coach or the tightening rule matters more, and whether memory still adds anything to the shape.</p></div>
-    <div class="card"><h3>Shape alone, trained well</h3><p class="note">With 256 tools, shape alone was as good as shape + memory. Would it also reach 89 % with the better practice?</p></div>
+    <div class="card"><h3>Shape alone, trained well</h3><p class="note">Trained with varied disks and the better practice, shape alone reached 90 % (step 13). Its rival trained with one disk is being tested now, with more training runs.</p></div>
     <div class="card"><h3>A real arm</h3><p class="note">Scan a real tool, give the robot its dots, and push.</p></div>
   </div>
 </section>

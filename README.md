@@ -2150,6 +2150,66 @@ Bold: the interval excludes zero.
 - **Limits.** Three seeds, 1,000 iterations, and evaluation directions fixed at 45 and 90
   degrees, not the full training range.
 
+### Study results (protocol v16, objects)
+
+Job 36c on a 1/7 MIG slice on 9 December at `36ea944`: "varied disks and paths", seeds 1-3,
+final checkpoints, all 48 test tools, the protocol paths, scenario seed 2002, 128 episodes per
+path type, under v11's nine object probes (1,275 evaluations; tools whose start would touch a
+larger object are skipped, as in v11; about 0.4 GPU-hours). Its normal evaluations come from
+job 36b. "Varied, memory" and "one disk" are v13's arms, seeds 1-3, with their existing
+evaluations. The analysis ran in job 36c (`outputs/analysis_v16_objects/objects.txt`).
+
+**Success per condition** (%, both path types, mean ± sd over seeds)
+
+| Condition | Tools | Varied disks and paths | Varied, memory | One disk |
+| --- | --- | --- | --- | --- |
+| standard disk | 48 | 66.7 ± 3.9 | 87.7 ± 1.4 | 89.4 ± 1.7 |
+| six size and physics probes | 44 | 63.0 ± 3.1 | 81.1 ± 1.0 | 82.4 ± 1.9 |
+| three new shapes | 46 | 65.5 ± 3.0 | 82.3 ± 1.5 | 85.7 ± 1.6 |
+| `disk_small` | 48 | 52.3 ± 1.9 | 65.5 ± 1.8 | 63.3 ± 2.8 |
+| `disk_large` | 44 | 70.6 ± 3.8 | 89.6 ± 1.2 | 90.8 ± 2.2 |
+| `light` | 48 | 64.3 ± 3.0 | 84.3 ± 1.2 | 85.1 ± 0.9 |
+| `heavy` | 48 | 70.0 ± 4.2 | 91.4 ± 0.7 | 93.4 ± 1.1 |
+| `slippery` | 48 | 56.2 ± 3.0 | 75.8 ± 2.0 | 78.7 ± 2.7 |
+| `grippy` | 48 | 64.6 ± 3.4 | 80.1 ± 1.3 | 82.9 ± 2.3 |
+| `square` | 48 | 65.9 ± 3.3 | 81.5 ± 1.5 | 85.5 ± 1.0 |
+| `rectangle` | 46 | 64.1 ± 2.3 | 79.4 ± 2.0 | 83.9 ± 2.3 |
+| `hexagon` | 47 | 66.7 ± 3.6 | 85.9 ± 0.9 | 87.7 ± 1.6 |
+
+**Differences** (points, 95 % bootstrap over each arm's seeds)
+
+| Condition | Varied disks and paths minus one disk | Varied disks and paths minus varied, memory |
+| --- | --- | --- |
+| standard disk | **−22.7 [−26.2, −18.6]** | **−21.0 [−24.3, −17.1]** |
+| six size and physics probes | **−19.4 [−22.6, −16.1]** | **−18.1 [−20.7, −15.2]** |
+| three new shapes | **−20.2 [−23.1, −16.8]** | **−16.7 [−19.6, −13.5]** |
+| `disk_small` | **−11.0 [−14.2, −8.0]** | **−13.2 [−15.7, −10.7]** |
+| `disk_large` | **−20.2 [−24.1, −15.8]** | **−18.9 [−22.1, −15.0]** |
+| `light` | **−20.8 [−23.2, −17.8]** | **−20.0 [−22.6, −17.2]** |
+| `heavy` | **−23.4 [−26.5, −19.2]** | **−21.4 [−24.2, −17.0]** |
+| `slippery` | **−22.5 [−26.2, −18.8]** | **−19.6 [−22.9, −16.3]** |
+| `grippy` | **−18.3 [−21.9, −14.6]** | **−15.5 [−18.6, −12.1]** |
+| `square` | **−19.7 [−22.4, −16.3]** | **−15.6 [−18.5, −12.0]** |
+| `rectangle` | **−19.8 [−22.5, −17.1]** | **−15.3 [−17.9, −12.6]** |
+| `hexagon` | **−21.0 [−24.3, −17.4]** | **−19.2 [−22.1, −15.4]** |
+
+Bold: the interval excludes zero.
+
+- **Both fixed read-outs go against the combined policy.** It does not help on the six size
+  and physics probes (−19.4 points against one disk; read-out: helps, no), and adding varied
+  paths costs there (−18.1 against varied disks alone; read-out: a cost, yes).
+- **The loss is the same on every object as on the standard disk.** The combined policy is
+  11-23 points below one disk everywhere, and 21-23 on the standard disk itself. Training on
+  both did not make it more robust to the object; it is weaker overall.
+- **The gap is smallest on the small disk** (−11.0 against one disk), the probe where every
+  policy is weak. Its drop from the standard disk (14 points) is smaller than the one-disk
+  policy's (26), but from a much lower level.
+- **This matches the paths study.** The combined policy lost about 20 points on every kind of
+  path as well, and its training success was still rising at 1,000 iterations. Whether longer
+  training would close the gap was not tested; it would be a new protocol version.
+- **Limits.** Three seeds per arm. The baselines were evaluated in earlier jobs on the same
+  scenario file, so GPU contact simulation adds a little noise between jobs.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results

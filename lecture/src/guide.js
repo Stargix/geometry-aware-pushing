@@ -297,4 +297,36 @@ export default {
   'd-novel/3': {
     how: [['Dots', 'Every dot is one tool. Hold the mouse over it to read its name and success.']],
   },
+  'd-paths/0': {
+    how: [['Path', 'Chooses a kind of path. The drawing shows it with the 2.5 cm band, the bars the final robot’s success, next to the practised kind it differs from.']],
+    cases: [
+      { t: 'what it practised', set: [['#np-btn', 0]], say: '89 % on the straight path it knows.' },
+      { t: 'a little to the side', set: [['#np-btn', 2]], say: '45° to the side: 34 points lost.' },
+      { t: 'fully to the side', set: [['#np-btn', 3]], say: '90° to the side: almost never completed.' },
+      { t: 'longer is fine', set: [['#np-btn', 4]], say: '6 cm longer: only 5 points lost.' },
+    ],
+  },
+  'd-vdisks/0': {
+    how: [['Push a', 'Chooses the object. The bars show the two robots that practised with varied disks next to the final robot, which practised with one.']],
+    cases: [
+      { t: 'the target', set: [['#vd-btn', 1]], say: 'The small disk: about 2 points better, which may be chance.' },
+      { t: 'a slippery disk', set: [['#vd-btn', 5]], say: 'Shape alone does best here; the memory robot does worst.' },
+      { t: 'a new shape', set: [['#vd-btn', 8]], say: 'The rectangle, never practised: varied practice is 4.5 points behind.' },
+    ],
+  },
+  'd-vpaths/0': {
+    how: [['Path', 'Chooses a kind of path. The bars compare the two robots that practised varied paths with the final robot.']],
+    cases: [
+      { t: 'the big gap', set: [['#vp-btn', 3]], say: '90° to the side: from 0 to 67 %.' },
+      { t: 'the usual path', set: [['#vp-btn', 0]], say: 'The price: 4.5 points on the straight path.' },
+      { t: 'never practised', set: [['#vp-btn', 7]], say: 'The S-curve: no gain.' },
+    ],
+  },
+  'd-vpaths/1': {
+    how: [['Compare', 'Switches between the gain of varied paths and the cost of adding varied disks.']],
+    cases: [
+      { t: 'the gain', set: [['#vp-cmp', 0]], say: '+22 points on the five practised kinds.' },
+      { t: 'the cost', set: [['#vp-cmp', 1]], say: 'About −20 points everywhere.' },
+    ],
+  },
 };

@@ -348,6 +348,11 @@ def test_v15_crosses_varied_disks_with_memory_and_needs_every_seed(tmp_path):
     added = contrasts["what varied training adds to memory"]
     assert added["difference"] == pytest.approx(0.08 - 0.01)
     assert report["read_outs"]["varied training makes memory worth more"]
+    # v10 also evaluated "one disk" seeds 1-3 on a training tool; the analysis does not use it.
+    three = {"success_per_seed": [0.9, 0.9, 0.9]}
+    extra = {f"{study['arms']['one disk']}_abc123 model_999 on tool100": {
+        "seeds": [1, 2, 3], "straight": three, "curve": three}}  # fmt: skip
+    assert run_analysis(tmp_path, groups | extra, "v15", "with_training_tool") == report
     with pytest.raises(SystemExit):  # only three seeds of an arm that needs five
         run_analysis(
             tmp_path,

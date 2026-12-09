@@ -1075,9 +1075,126 @@ function playVideos(sec) {
   for (const v of $$('video')) if (v.closest('section') === sec && !reduce) v.play().catch(() => {}); else v.pause();
 }
 
+/* ================= steps 12-14 ================= */
+const VPC = { vp: C.rma, both: C.geo };
+/** A path from above: [heading deg, span cm, bend cm, bends] as in paths.py; ahead = up, left = left. Returns the end point. */
+function drawPath(s, [hd, span, off, bends], cx, cy, k, attrs) {
+  const h = hd * Math.PI / 180, P = [];
+  for (let i = 0; i <= 48; i++) {
+    const u = i / 48, a = span * u, l = off * Math.sin(bends * Math.PI * u);
+    const x = a * Math.cos(h) - l * Math.sin(h), y = a * Math.sin(h) + l * Math.cos(h);
+    P.push([cx - y * k, cy - x * k]);
+  }
+  add(s, 'polyline', { points: P.map(p => p.join(',')).join(' '), fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...attrs });
+  return P[P.length - 1];
+}
+const practised = k => k === 'straight' || k === 'curve';
+function figPaths() {
+  const s = svg(560, 400, 'The eight kinds of path from above, all starting at the disk: the two practised kinds and six new ones');
+  D.newPaths.forEach((p, i) => {
+    const x = (i % 4) * 140, y = Math.floor(i / 4) * 195, cx = x + 92, cy = y + 150;
+    drawPath(s, p.path, cx, cy, 5, { stroke: practised(p.k) ? C.mp : C.me, 'stroke-width': 3 });
+    add(s, 'circle', { cx, cy, r: 6, fill: C.ink });
+    add(s, 'text', { x: x + 70, y: y + 180, 'text-anchor': 'middle', 'font-size': 13 }, p.label);
+  });
+  add(s, 'text', { x: 280, y: 396, 'text-anchor': 'middle', 'font-size': 12, class: 'm', fill: C.muted }, 'from above, robot below · blue: practised · orange: new');
+  $('#fig-paths').append(s);
+}
+function figVDisks() {
+  const s = svg(560, 360, 'Practice disks: 2 to 4 cm radius, 50 to 300 g, grip with the table and with the tool from 0.4 to 1.5');
+  [[2, 90], [3, 250], [4, 440]].forEach(([r, x]) => {
+    add(s, 'circle', { cx: x, cy: 130, r: r * 20, fill: r === 3 ? C.me : '#24384a', stroke: r === 3 ? C.me : C.mp, 'stroke-width': 2 });
+    add(s, 'text', { x, y: 240, 'text-anchor': 'middle', 'font-size': 14 }, r + ' cm' + (r === 3 ? ' · the old disk' : ''));
+  });
+  [['size', '2–4 cm radius'], ['weight', '50–300 g'], ['grip', '0.4–1.5, with the table and with the tool']].forEach(([a, b], i) => {
+    add(s, 'text', { x: 30, y: 285 + i * 24, 'font-size': 14, class: 'm', fill: C.muted }, a);
+    add(s, 'text', { x: 110, y: 285 + i * 24, 'font-size': 14 }, b);
+  });
+  $('#fig-vdisks').append(s);
+}
+function figVPaths() {
+  const s = svg(560, 380, 'Practice paths before, straight ahead only, and in step 14, up to 90 degrees to either side and up to 22 cm long');
+  const cx = 280, cy = 250, k = 9;
+  for (let h = -90; h <= 90; h += 15) drawPath(s, [h, 22, 0, 1], cx, cy, k, { stroke: C.rma, 'stroke-width': 2, opacity: 0.45 });
+  [-45, 45].forEach(h => [-6.5, 6.5].forEach(o => drawPath(s, [h, 22, o, 1], cx, cy, k, { stroke: C.rma, 'stroke-width': 2, opacity: 0.45 })));
+  drawPath(s, [0, 14, 0, 1], cx, cy, k, { stroke: C.mp, 'stroke-width': 5 });
+  [-4, 4].forEach(o => drawPath(s, [0, 14, o, 1], cx, cy, k, { stroke: C.mp, 'stroke-width': 5 }));
+  add(s, 'circle', { cx, cy, r: 3 * k, fill: C.me });
+  add(s, 'text', { x: 280, y: 335, 'text-anchor': 'middle', 'font-size': 14, fill: C.mp }, 'thick: the paths of every earlier step');
+  add(s, 'text', { x: 280, y: 357, 'text-anchor': 'middle', 'font-size': 14, fill: C.rma }, 'thin: a sample of the practice paths of step 14');
+  $('#fig-vpaths').append(s);
+}
+const sd = ([m, s]) => `${m.toFixed(1)} ± ${s.toFixed(1)} %`;
+function pathSketch(el, p) {
+  const s = svg(260, 240, `${p.label} from above, with the 2.5 cm band the disk must stay in`);
+  const end = drawPath(s, p.path, 170, 200, 7, { stroke: '#16313a', 'stroke-width': 35 });
+  drawPath(s, p.path, 170, 200, 7, { stroke: practised(p.k) ? C.mp : C.me, 'stroke-width': 3 });
+  add(s, 'circle', { cx: 170, cy: 200, r: 21, fill: 'none', stroke: C.ink, 'stroke-width': 2 });
+  add(s, 'circle', { cx: end[0], cy: end[1], r: 4, fill: C.ink });
+  el.replaceChildren(s);
+}
+function demoPaths() {
+  const N = D.newPaths;
+  buttons($('#np-btn'), N.map(p => p.label), i => {
+    const p = N[i];
+    pathSketch($('#np-sketch'), p);
+    const rows = [{ label: p.label, value: p.ok[0], color: practised(p.k) ? C.mp : BEST, text: sd(p.ok) }];
+    if (p.vs) { const q = N.find(n => n.label === p.vs); rows.push({ label: q.label, value: q.ok[0], color: C.grey, text: sd(q.ok) }); }
+    bars($('#np-chart'), rows, { w: 620, labelW: 140 });
+    $('#np-take').textContent = p.note + (p.d ? ` Change against the ${p.vs}: ${ci(p.d)} points.` : '');
+  });
+  bars($('#np-fail'), N.map(p => ({ label: p.label, value: p.fail[0] + p.fail[1] + p.fail[2], color: practised(p.k) ? C.mp : C.me,
+    text: `${p.fail[0]} off the path · ${p.fail[1]} not finished · ${p.fail[2]} no stable finish` })), { w: 880, labelW: 140, unit: '%' });
+}
+const VD = [['shape + memory, varied disks', C.mp], ['shape alone, varied disks', C.px], ['final robot, one disk', BEST]];
+function demoVDisks() {
+  const O = D.varyDisks;
+  buttons($('#vd-btn'), O.map(o => o.label), i => {
+    const o = O[i];
+    bars($('#vd-chart'), VD.map(([n, c], j) => ({ label: n, value: o.v[j][0], color: c, text: sd(o.v[j]) })), { w: 760, labelW: 230 });
+    const [m, , f] = o.v.map(v => v[0]);
+    $('#vd-take').textContent = (i ? `${o.label}: ` : 'The disk every earlier robot practised with: ')
+      + (m >= f ? `varied practice is ${pts(m - f)} points ahead of the final robot` : `varied practice is ${fmt(f - m)} points behind the final robot`)
+      + (o.tools < 48 ? `. ${48 - o.tools} of the 48 tools would touch this object at the start, so they are left out.` : '.');
+  });
+  bars($('#vd-diff'), D.varyDiskDiffs.map(([l, d]) => ({ label: l, value: d[0], color: d[1] > 0 || d[2] < 0 ? C.me : C.grey, text: ci(d) })), { domain: [-13, 6], w: 880, labelW: 220, rowH: 32 });
+  bars($('#vd-mem'), D.varyDiskDiffs.filter(r => r[2]).map(([l, , d]) => ({ label: l, value: d[0], color: d[1] > 0 || d[2] < 0 ? C.me : C.grey, text: ci(d) })), { domain: [-10, 4], w: 880, labelW: 220, rowH: 32 });
+}
+const VPN = [['varied paths', VPC.vp], ['varied disks and paths', VPC.both], ['final robot', BEST]];
+function demoVPaths() {
+  const N = D.newPaths;
+  buttons($('#vp-btn'), N.map(p => p.label), i => {
+    const p = N[i], v = D.varyPaths[p.k];
+    bars($('#vp-chart'), VPN.map(([n, c], j) => ({ label: n, value: v[j][0], color: c, text: sd(v[j]) })), { w: 760, labelW: 210 });
+    const d = v[0][0] - v[2][0];
+    $('#vp-take').textContent = `${cap(p.label)}${practised(p.k) ? ', a path every robot practised' : p.k === 's_curve' ? ', never practised' : ', now practised'}: varied paths ${d >= 0 ? pts(d) : '−' + fmt(-d)} points against the final robot.`
+      + (p.k === 'turned_90' ? ' The three training runs range widely here.' : '');
+  });
+  const TAKE = { 1: 'Large gains on the turned paths, a small cost on the usual ones, and nothing on the S-curve, which no robot practised.', 2: 'Varied disks on top of varied paths cost about 20 points on every kind of path, practised or not.' };
+  pressGroup($('#vp-cmp'), dd => {
+    const k = +dd.k;
+    bars($('#vp-diff'), D.varyPathDiffs.map(r => ({ label: r[0], value: r[k][0], color: r[k][1] > 0 || r[k][2] < 0 ? (k === 1 ? VPC.vp : VPC.both) : C.grey, text: ci(r[k]) })),
+      { domain: k === 1 ? [-45, 100] : [-50, 5], w: 880, labelW: 230 });
+    $('#vp-diff-take').textContent = TAKE[k];
+  });
+  const s = svg(880, 300, D.practice.map(([l, v]) => `${l}: ${v.join(', ')} percent`).join('; ')), X = [110, 330, 550], Y = v => 250 - v * 2.2;
+  [0, 25, 50, 75, 100].forEach(v => {
+    add(s, 'line', { x1: 80, x2: 560, y1: Y(v), y2: Y(v), stroke: v ? '#1a2631' : C.line });
+    add(s, 'text', { x: 72, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 12, class: 'm', fill: C.muted }, v + ' %');
+  });
+  ['rounds 400–499', 'rounds 700–799', 'last 100 rounds'].forEach((t, i) => add(s, 'text', { x: X[i], y: 285, 'text-anchor': 'middle', 'font-size': 13 }, t));
+  D.practice.forEach(([l, v, gain], j) => {
+    const c = [C.mp, VPC.vp, VPC.both][j];
+    add(s, 'polyline', { points: v.map((y, i) => `${X[i]},${Y(y)}`).join(' '), fill: 'none', stroke: c, 'stroke-width': 2 });
+    v.forEach((y, i) => add(s, 'circle', { cx: X[i], cy: Y(y), r: 5, fill: c }));
+    add(s, 'text', { x: 570, y: Y(v[2]) + 5 + (j === 0 ? -8 : j === 1 ? 8 : 0), 'font-size': 13, fill: C.ink }, `${l} · +${gain.toFixed(1)} in the last 200`);
+  });
+  $('#vp-practice').append(s);
+}
+
 /* ================= start (last) ================= */
-figPath(); figThree(); figPointNet(); figBoth(); figConfirm(); figTree(); figPosture(); figTrain(); figObjects();
-demoRule(); demoThree(); demoPointNet(); demoAblate(); demoBoth(); board(); demoConfirm(); demoScale(); demoUse(); demoTools(); progress(); demoPosture(); demoTrain(); demoObjects(); demoNovel(); checkB(); recap(); cast(); guides();
+figPath(); figThree(); figPointNet(); figBoth(); figConfirm(); figTree(); figPosture(); figTrain(); figObjects(); figPaths(); figVDisks(); figVPaths();
+demoRule(); demoThree(); demoPointNet(); demoAblate(); demoBoth(); board(); demoConfirm(); demoScale(); demoUse(); demoTools(); progress(); demoPosture(); demoTrain(); demoObjects(); demoNovel(); demoPaths(); demoVDisks(); demoVPaths(); checkB(); recap(); cast(); guides();
 for (const s of sections) if (['toolcloud', 'resample', 'regions', 'novel'].includes(s.dataset.scene)) viewSwitch($('.stage', s));
 $$('[data-ev]').forEach(b => b.addEventListener('click', () => b.closest('section').dispatchEvent(new CustomEvent(b.dataset.ev))));
 // The slide across the middle of the window is the current one. Not an IntersectionObserver: its rootMargin is ignored when the page runs in a frame of another site (claude.ai).
