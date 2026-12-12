@@ -1,16 +1,16 @@
-"""Generate high-contrast, at-a-glance vector SVG charts for the A0 IROS/ICRA poster.
+"""Generate high-contrast vector SVG figures in formal IEEE ICRA/IROS style.
 
-Design philosophy (Tufte / Storytelling-with-Data for 2-3 m poster viewing):
-- Muted cool gray (#cbd5e1 / #94a3b8) for baselines, controls, and non-focal context.
-- Consistent modality colors ONLY when contrasting the 3 core paradigms:
-    * Memory-Only (History): Teal (#0d9488)
-    * Shape-Only (PointNet): Vivid Orange (#ea580c)
-    * Ours (Memory + Shape / v10 Best): Deep Royal Indigo (#4338ca)
-- Semantic outcome colors for ablations, causal probes, and failure rescues:
-    * Positive / Robust / Rescued: Emerald Green (#16a34a)
-    * Negative / Broken / Collapse: Crimson Red (#dc2626)
-    * Partial / Warning: Amber (#d97706)
-- Zero 16-to-20-bar rainbow clusters; large bold data labels directly on focal marks.
+All values correspond directly to the pre-registered experiments in README.md
+(Protocols v2-v16). Uses a disciplined semantic palette:
+- Muted slate/gray (#cbd5e1 / #64748b) for baselines and reference stages.
+- Consistent modality encoding:
+    * History-Only (LSTM): Teal (#0d9488)
+    * Shape-Only (PointNet64-XYZ): Orange (#ea580c)
+    * Joint Conditioning (PointNet + LSTM): Indigo (#4338ca)
+- Semantic outcome encoding for ablations and perturbations:
+    * Statistically significant gain / robust: Emerald (#16a34a)
+    * Moderate sensitivity: Amber (#d97706)
+    * Statistically significant degradation / failure: Crimson (#dc2626)
 
 Run with:
     MPLCONFIGDIR=/tmp/mpl python3 -E poster/generate_charts.py
@@ -44,14 +44,14 @@ GRAY_BAR = "#cbd5e1"
 GRAY_DARK = "#64748b"
 GRID = "#e2e8f0"
 
-C_MEM = "#0d9488"  # Teal: Memory-Only
-C_SHAPE = "#ea580c"  # Vivid Orange: Shape-Only (PointNet64-XYZ)
-C_OURS = "#4338ca"  # Royal Indigo: Ours (Memory + Shape / v10 Best)
-C_OURS_LT = "#818cf8"  # Soft Indigo: intermediate Memory+Shape stage
+C_MEM = "#0d9488"  # Teal: History-Only (LSTM)
+C_SHAPE = "#ea580c"  # Orange: Shape-Only (PointNet64-XYZ)
+C_OURS = "#4338ca"  # Indigo: Joint Shape + History (PointNet + LSTM)
+C_OURS_LT = "#818cf8"  # Soft Indigo: intermediate stage
 
-C_GAIN = "#16a34a"  # Emerald: positive delta / robust / rescued
-C_WARN = "#d97706"  # Amber: moderate drop / warning
-C_FAIL = "#dc2626"  # Crimson: failure / hurts / collapses
+C_GAIN = "#16a34a"  # Emerald: positive delta / robust
+C_WARN = "#d97706"  # Amber: partial degradation
+C_FAIL = "#dc2626"  # Crimson: severe degradation / failure
 
 
 def clean_ax(ax, grid_axis="y"):
@@ -72,20 +72,20 @@ def save_svg(fig, name: str):
 
 
 # =============================================================================
-# CHART 1: Task Pass-vs-Fail Corridor + Focal Policy Architecture Table
+# CHART 1: Task Geometry & Policy Architecture Overview
 # =============================================================================
 def chart1_task_and_arch():
     fig, (ax1, ax2) = plt.subplots(
         1, 2, figsize=(10.5, 3.45), gridspec_kw={"width_ratios": [1.0, 1.38]}
     )
 
-    ax1.set_xlim(-2.3, 17.3)
+    ax1.set_xlim(-2.3, 17.4)
     ax1.set_ylim(-3.7, 8.1)
     ax1.set_aspect("equal")
     ax1.axis("off")
     ax1.set_title(
-        "Success Rule: ≤ 2.5 cm Corridor & 4 Checkpoints",
-        fontsize=11.3,
+        "Evaluation Metric: ≤ 2.5 cm Cross-Track Corridor",
+        fontsize=11.2,
         fontweight="bold",
         color=INK,
         loc="left",
@@ -120,19 +120,19 @@ def chart1_task_and_arch():
     ax1.text(
         s_fail[-1] + 0.4,
         y_fail[-1] + 0.2,
-        "Fail (>2.5 cm)",
-        fontsize=8.2,
+        "Excursion > 2.5 cm",
+        fontsize=8.0,
         fontweight="bold",
         color=C_FAIL,
         va="center",
     )
-    ax1.text(8.7, 0.35, "Valid push (Pass)", fontsize=8.3, fontweight="bold", color=C_GAIN)
+    ax1.text(8.1, 0.35, "Compliant trajectory", fontsize=8.1, fontweight="bold", color=C_GAIN)
 
     for frac, lbl, ox, oy in [
         (0.25, "25%", -0.3, 1.4),
         (0.50, "50%", 0.0, -1.65),
         (0.75, "75%", 0.3, 1.35),
-        (1.00, "100% + 0.3s stop", 0.3, -1.75),
+        (1.00, "100% (0.3 s hold)", 0.1, -1.75),
     ]:
         idx = int(frac * (len(s) - 1))
         cx, cy = s[idx], y_ref[idx]
@@ -151,7 +151,7 @@ def chart1_task_and_arch():
             lbl,
             ha="center",
             va="center",
-            fontsize=8.1,
+            fontsize=8.0,
             fontweight="bold",
             color=INK,
         )
@@ -185,10 +185,10 @@ def chart1_task_and_arch():
     ax1.text(
         -1.4,
         -1.8,
-        "Unseen\ntool",
+        "Mounted\ntool",
         ha="center",
         va="top",
-        fontsize=7.9,
+        fontsize=7.8,
         fontweight="bold",
         color=C_OURS,
     )
@@ -197,8 +197,8 @@ def chart1_task_and_arch():
     ax2.set_ylim(0, 6.5)
     ax2.axis("off")
     ax2.set_title(
-        "Policy Spectrum (Same Budget: 16,384 Worlds × 1,000 PPO Iters)",
-        fontsize=11.3,
+        "Evaluated Policy Architectures (16,384 Envs × 1,000 PPO Iterations)",
+        fontsize=11.2,
         fontweight="bold",
         color=INK,
         loc="left",
@@ -208,7 +208,7 @@ def chart1_task_and_arch():
     rows = [
         (
             5.22,
-            "Blind (MLP)",
+            "Blind MLP",
             r"State $s_t$ only",
             "Feed-forward MLP",
             GRAY_DARK,
@@ -228,7 +228,7 @@ def chart1_task_and_arch():
         ),
         (
             2.82,
-            "Memory-Only",
+            "History Only",
             r"History $s_{\leq t}$",
             "256-unit LSTM (end-to-end)",
             C_MEM,
@@ -238,7 +238,7 @@ def chart1_task_and_arch():
         ),
         (
             1.62,
-            "Shape-Only",
+            "Shape Only",
             r"64 XYZ + $s_t$",
             "PointNet64 → MLP",
             C_SHAPE,
@@ -248,7 +248,7 @@ def chart1_task_and_arch():
         ),
         (
             0.32,
-            "Memory + Shape",
+            "Shape + History",
             r"64 XYZ + $s_{\leq t}$",
             "PointNet64 + LSTM (+v10)",
             C_OURS,
@@ -260,10 +260,10 @@ def chart1_task_and_arch():
     ax2.text(
         10.1,
         6.18,
-        "Unseen Test\n(16t → 256t+)",
+        "48-Tool Test\n(16 → 256+ tools)",
         ha="right",
         va="center",
-        fontsize=7.9,
+        fontsize=7.8,
         fontweight="bold",
         color=SUB,
     )
@@ -290,7 +290,7 @@ def chart1_task_and_arch():
             name,
             ha="center",
             va="center",
-            fontsize=8.9 if is_ours else 8.5,
+            fontsize=8.8 if is_ours else 8.4,
             fontweight="bold",
             color="white",
         )
@@ -323,7 +323,7 @@ def chart1_task_and_arch():
             arch,
             ha="center",
             va="center",
-            fontsize=8.3,
+            fontsize=8.2,
             fontweight="bold",
             color=INK,
         )
@@ -346,7 +346,7 @@ def chart1_task_and_arch():
             score,
             ha="right",
             va="center",
-            fontsize=9.5 if is_ours else 8.6,
+            fontsize=9.4 if is_ours else 8.5,
             fontweight="bold",
             color=col,
         )
@@ -356,7 +356,7 @@ def chart1_task_and_arch():
 
 
 # =============================================================================
-# CHART 2: 16-Tool Focal Policy Comparison + Semantic Green/Red Ablation
+# CHART 2: 16-Tool Policy Comparison & Controlled 4-Factor PointNet Ablation
 # =============================================================================
 def chart2_ablation_and_v3():
     fig, (ax1, ax2) = plt.subplots(
@@ -364,12 +364,12 @@ def chart2_ablation_and_v3():
     )
 
     policies = [
-        "Blind (MLP)",
+        "Blind MLP",
         "Raw 64-pt MLP",
-        "RMA-XYZ (Student)",
-        "Memory-Only (LSTM)",
-        "Shape-Only (PointNet)",
-        "Ours: Memory + Shape",
+        "RMA-XYZ (Distilled)",
+        "LSTM (History Only)",
+        "PointNet (64-XYZ)",
+        "PointNet + LSTM",
     ]
     unseen_fam = [13.6, 18.0, 32.5, 39.9, 42.1, 56.4]
     held_out = [18.1, 44.4, 44.7, 54.3, 51.8, 72.3]
@@ -391,12 +391,12 @@ def chart2_ablation_and_v3():
         edgecolor=INK,
         lw=1.8,
         zorder=5,
-        label="Dot = Held-out seen kinds (200–207)",
+        label="Marker: Held-out seen families (200–207)",
     )
-    ax1.barh([], [], color=C_OURS, label="Bar = Unseen hammers/hooks (300–307)")
+    ax1.barh([], [], color=C_OURS, label="Bar: Unseen hammer/hook families (300–307)")
 
     for i, (uf, ho) in enumerate(zip(unseen_fam, held_out)):
-        sz = 9.8 if i == 5 else 8.6
+        sz = 9.6 if i == 5 else 8.5
         if ho - uf < 11.0:
             ax1.text(
                 ho + 1.8,
@@ -428,36 +428,36 @@ def chart2_ablation_and_v3():
             )
 
     ax1.annotate(
-        "+14–21 pts over\neither parent!",
+        "+14.3 to +20.5 pp\nvs. single modality",
         xy=(72.3, 4.86),
-        xytext=(65.0, 2.10),
-        arrowprops=dict(arrowstyle="->", color=C_OURS, lw=1.9),
-        fontsize=8.8,
+        xytext=(63.0, 2.10),
+        arrowprops=dict(arrowstyle="->", color=C_OURS, lw=1.8),
+        fontsize=8.6,
         fontweight="bold",
         color=C_OURS,
         bbox=dict(boxstyle="round,pad=0.26", facecolor="#eef2ff", edgecolor=C_OURS, lw=1.1),
     )
 
-    ax1.set_yticks(y, policies, fontsize=9.3)
+    ax1.set_yticks(y, policies, fontsize=9.2)
     ax1.get_yticklabels()[-1].set_fontweight("bold")
     ax1.get_yticklabels()[-1].set_color(C_OURS)
-    ax1.set_xlim(0, 102)
-    ax1.set_xlabel("Push Success Rate (%, 10 seeds)", fontsize=9.2, color=SUB)
+    ax1.set_xlim(0, 103)
+    ax1.set_xlabel("Trajectory Success Rate (%, 10 seeds)", fontsize=9.1, color=SUB)
     ax1.set_title(
-        "16-Tool Regime: Combining Shape + Memory Wins",
-        fontsize=11.2,
+        "16-Tool Regime: Joint vs. Single-Modality Policies",
+        fontsize=11.0,
         fontweight="bold",
         color=INK,
         loc="left",
         pad=8,
     )
-    ax1.legend(loc="lower right", frameon=True, facecolor="white", edgecolor=GRID, fontsize=7.9)
+    ax1.legend(loc="lower right", frameon=True, facecolor="white", edgecolor=GRID, fontsize=7.7)
 
     factors = [
-        "128 vs 64 points\n(no effect)",
-        "Exact normals\n(fingerprints tools!)",
-        "PointNet encoder\n(vs raw MLP)",
-        "Resample cloud/ep.\n(stops ID overfitting)",
+        "128 vs. 64 points\n(non-significant)",
+        "Exact surface normals\n(piecewise ID shortcut)",
+        "PointNet encoder\n(vs. ordered MLP)",
+        "Per-episode resampling\n(prevents ID memorization)",
     ]
     deltas = [2.3, -11.7, 9.7, 14.4]
     ci_lo = [-5.9, -18.1, 3.8, 8.6]
@@ -470,12 +470,14 @@ def chart2_ablation_and_v3():
     ax2.axvspan(-29, 0, color="#fef2f2", alpha=0.65, zorder=0)
     ax2.axvspan(0, 31, color="#f0fdf4", alpha=0.65, zorder=0)
     ax2.axvline(0, color=INK, lw=1.2, zorder=2)
-    ax2.text(-27.0, 3.56, "HURTS (−)", fontsize=8.4, fontweight="bold", color=C_FAIL, va="center")
+    ax2.text(
+        -27.0, 3.56, "DEGRADES (−)", fontsize=8.1, fontweight="bold", color=C_FAIL, va="center"
+    )
     ax2.text(
         29.0,
         3.56,
-        "HELPS (+)",
-        fontsize=8.4,
+        "IMPROVES (+)",
+        fontsize=8.1,
         fontweight="bold",
         color=C_GAIN,
         ha="right",
@@ -501,20 +503,20 @@ def chart2_ablation_and_v3():
         ax2.text(
             xpos,
             i,
-            f"{d:+.1f} pts",
+            f"{d:+.1f} pp",
             va="center",
             ha=ha,
-            fontsize=9.2,
+            fontsize=9.0,
             fontweight="bold",
             color=tcols[i],
         )
-    ax2.set_yticks(yf, factors, fontsize=8.9)
+    ax2.set_yticks(yf, factors, fontsize=8.7)
     ax2.set_xlim(-29, 31)
     ax2.set_ylim(-0.55, 3.85)
-    ax2.set_xlabel("Δ Unseen-Family Success (pts, 95% CI)", fontsize=9.2, color=SUB)
+    ax2.set_xlabel("Δ Unseen-Family Success (pp, 95% CI)", fontsize=9.1, color=SUB)
     ax2.set_title(
-        "4-Factor Ablation: What Actually Matters?",
-        fontsize=11.2,
+        "Single-Factor PointNet Ablation",
+        fontsize=11.0,
         fontweight="bold",
         color=INK,
         loc="left",
@@ -526,7 +528,7 @@ def chart2_ablation_and_v3():
 
 
 # =============================================================================
-# CHART 3: Scaling Progression (Gray -> Plateau -> Winner) + Slopegraph Crossover
+# CHART 3: Training Distribution Scaling & Scale-Induced Policy Crossover
 # =============================================================================
 def chart3_scaling_and_ranking():
     fig, (ax1, ax2) = plt.subplots(
@@ -534,11 +536,11 @@ def chart3_scaling_and_ranking():
     )
 
     banks = [
-        "16 tools\n(starved)",
-        "64 tools\n(all 12 heads)",
+        "16 tools\n(9/12 heads)",
+        "64 tools\n(12/12 heads)",
         "256 tools\n(natural)",
         "1,024 tools\n(natural)",
-        "Stretched 256\n(+long reach)",
+        "256 tools\n(stretched)",
     ]
     all48 = [59.0, 78.0, 76.0, 78.7, 82.1]
     all48_sd = [3.8, 7.7, 4.2, 8.0, 3.8]
@@ -554,15 +556,17 @@ def chart3_scaling_and_ranking():
     ax1.text(
         2.45,
         95.5,
-        "Natural bank plateaus ~76–79% at ≥64 tools",
+        "Natural distribution asymptote: 76–79% (≥ 64 tools)",
         ha="center",
-        fontsize=8.3,
+        fontsize=8.2,
         fontweight="bold",
         color=C_OURS,
         bbox=dict(boxstyle="round,pad=0.2", facecolor="#eef2ff", edgecolor=C_OURS_LT, lw=0.9),
     )
 
-    bars1 = ax1.bar(x - w / 2, all48, w, color=c_all, zorder=3, label="All 48 unseen test tools")
+    bars1 = ax1.bar(
+        x - w / 2, all48, w, color=c_all, zorder=3, label="Aggregate 48 held-out test tools"
+    )
     bars1[-1].set_edgecolor("#1e1b4b")
     bars1[-1].set_linewidth(1.4)
     ax1.errorbar(
@@ -570,13 +574,18 @@ def chart3_scaling_and_ranking():
     )
 
     ax1.bar(
-        x + w / 2, oor14, w, color=c_oor, zorder=3, label="14 long/high-lever tools (31% → 73%)"
+        x + w / 2,
+        oor14,
+        w,
+        color=c_oor,
+        zorder=3,
+        label="14 out-of-range reach/lever tools (30.8% → 73.3%)",
     )
 
     for i, (a, sd, o) in enumerate(zip(all48, all48_sd, oor14)):
         fcol_a = C_OURS if i == 4 else (GRAY_DARK if i == 0 else INK)
         fcol_o = C_GAIN if i == 4 else (C_FAIL if i == 0 else GRAY_DARK)
-        sz = 9.5 if i in (0, 4) else 8.4
+        sz = 9.4 if i in (0, 4) else 8.3
         ax1.text(
             i - w / 2,
             a + sd + 1.8,
@@ -596,26 +605,26 @@ def chart3_scaling_and_ranking():
             color=fcol_o,
         )
 
-    ax1.set_xticks(x, banks, fontsize=8.5)
+    ax1.set_xticks(x, banks, fontsize=8.4)
     ax1.get_xticklabels()[-1].set_fontweight("bold")
     ax1.get_xticklabels()[-1].set_color(C_OURS)
     ax1.set_ylim(0, 114)
-    ax1.set_ylabel("Test Success (%)", fontsize=9.2, color=SUB)
+    ax1.set_ylabel("Test Success Rate (%)", fontsize=9.1, color=SUB)
     ax1.set_title(
-        "Scaling Tools & Reach: Long Failures Were Missing Data",
-        fontsize=11.0,
+        "Training Bank Scaling & Kinematic Reach Coverage",
+        fontsize=10.9,
         fontweight="bold",
         color=INK,
         loc="left",
         pad=8,
     )
-    ax1.legend(loc="upper left", frameon=True, facecolor="white", edgecolor=GRID, fontsize=7.8)
+    ax1.legend(loc="upper left", frameon=True, facecolor="white", edgecolor=GRID, fontsize=7.7)
 
     clean_ax(ax2, grid_axis="y")
     arms = [
-        ("Ours: Memory + Shape", [59.0, 76.0], [3.8, 4.2], C_OURS, 80.5, 2.8),
-        ("Shape-Only (PointNet)", [41.3, 75.8], [2.5, 5.8], C_SHAPE, 72.0, 3.5),
-        ("Memory-Only (LSTM)", [41.7, 61.0], [11.4, 9.1], C_MEM, 59.5, 2.4),
+        ("PointNet + LSTM", [59.0, 76.0], [3.8, 4.2], C_OURS, 80.5, 2.8),
+        ("PointNet (Shape Only)", [41.3, 75.8], [2.5, 5.8], C_SHAPE, 72.0, 3.5),
+        ("LSTM (History Only)", [41.7, 61.0], [11.4, 9.1], C_MEM, 59.5, 2.4),
     ]
     for idx, (lbl, vals, sds, col, y_lbl, lw) in enumerate(arms):
         xp = np.array([0.0, 1.0]) + (idx - 1) * 0.022
@@ -634,10 +643,10 @@ def chart3_scaling_and_ranking():
             zorder=4 + idx,
         )
         ax2.text(
-            1.07, y_lbl, f"{vals[1]:.1f}%", va="center", fontsize=9.6, fontweight="bold", color=col
+            1.07, y_lbl, f"{vals[1]:.1f}%", va="center", fontsize=9.5, fontweight="bold", color=col
         )
     ax2.text(
-        -0.07, 59.0, "59.0%", ha="right", va="center", fontsize=9.2, fontweight="bold", color=C_OURS
+        -0.07, 59.0, "59.0%", ha="right", va="center", fontsize=9.1, fontweight="bold", color=C_OURS
     )
     ax2.text(
         -0.07,
@@ -645,16 +654,16 @@ def chart3_scaling_and_ranking():
         "41.3–41.7%",
         ha="right",
         va="center",
-        fontsize=8.8,
+        fontsize=8.7,
         fontweight="bold",
         color=GRAY_DARK,
     )
     ax2.annotate(
-        "Shape-Only jumps +34.5 pts\n& catches Memory+Shape!",
+        "PointNet gains +34.5 pp,\nmatching PointNet + LSTM",
         xy=(0.96, 75.5),
         xytext=(-0.02, 90.0),
-        arrowprops=dict(arrowstyle="->", color=C_SHAPE, lw=1.9),
-        fontsize=8.8,
+        arrowprops=dict(arrowstyle="->", color=C_SHAPE, lw=1.8),
+        fontsize=8.6,
         fontweight="bold",
         color=C_SHAPE,
         bbox=dict(boxstyle="round,pad=0.26", facecolor="#fff7ed", edgecolor=C_SHAPE, lw=1.1),
@@ -662,24 +671,24 @@ def chart3_scaling_and_ranking():
     ax2.set_xlim(-0.42, 1.38)
     ax2.set_ylim(22, 106)
     ax2.set_xticks(
-        [0, 1], ["16 Training Tools\n(10 seeds)", "256 Training Tools\n(3 seeds)"], fontsize=9.1
+        [0, 1], ["16 Training Tools\n(10 seeds)", "256 Training Tools\n(3 seeds)"], fontsize=9.0
     )
     ax2.set_title(
-        "Ranking Flip: Shape Catches Up at Scale",
-        fontsize=11.0,
+        "Scale-Induced Policy Crossover",
+        fontsize=10.9,
         fontweight="bold",
         color=INK,
         loc="left",
         pad=8,
     )
-    ax2.legend(loc="lower right", frameon=True, facecolor="white", edgecolor=GRID, fontsize=8.0)
+    ax2.legend(loc="lower right", frameon=True, facecolor="white", edgecolor=GRID, fontsize=7.9)
 
     fig.tight_layout(w_pad=1.35)
     save_svg(fig, "chart3_scaling_and_ranking.svg")
 
 
 # =============================================================================
-# CHART 4: Semantic Traffic-Light Causal Probes + Horizon + Shared-Start R^2
+# CHART 4: Causal Modality Probes, Memory Horizon & Shared-Posture Decoding
 # =============================================================================
 def chart4_memory_forensics():
     fig, (ax1, ax2, ax3) = plt.subplots(
@@ -687,11 +696,11 @@ def chart4_memory_forensics():
     )
 
     probes = [
-        "1-cam / 5mm noise",
+        "Partial view / 5 mm noise",
         "Head points only",
-        "Support only (no head)",
-        "Wrong tool cloud",
-        "Memory cleared",
+        "Support shaft only",
+        "Mismatched tool cloud",
+        "Per-step LSTM reset",
     ]
     d_ours = [-1.6, -0.5, -18.3, -75.4, -80.0]
     d_shape = [-2.3, -10.6, -37.3, -83.9, None]
@@ -704,7 +713,7 @@ def chart4_memory_forensics():
     ax1.axhspan(-0.48, 1.48, color="#fef2f2", alpha=0.68, zorder=0)
     ax1.axvline(0, color=INK, lw=1.0)
 
-    ax1.barh(y, d_ours, 0.54, color=sev_cols, zorder=3, label="Bar = Memory + Shape")
+    ax1.barh(y, d_ours, 0.54, color=sev_cols, zorder=3, label="Bar: PointNet + LSTM")
     sx = [v for v in d_shape if v is not None]
     sy = [yy for yy, v in zip(y, d_shape) if v is not None]
     ax1.scatter(
@@ -715,7 +724,7 @@ def chart4_memory_forensics():
         edgecolor=C_SHAPE,
         lw=2.1,
         zorder=5,
-        label="Dot = Shape-Only",
+        label="Marker: PointNet Only",
     )
 
     for i, yy in enumerate(y):
@@ -730,27 +739,27 @@ def chart4_memory_forensics():
         ax1.text(
             xpos,
             yy,
-            f"{lbl} pts",
+            f"{lbl} pp",
             va="center",
             ha="right",
-            fontsize=8.5,
+            fontsize=8.4,
             fontweight="bold",
             color=sev_cols[i],
         )
 
-    ax1.set_yticks(y, probes, fontsize=8.8)
+    ax1.set_yticks(y, probes, fontsize=8.7)
     ax1.set_xlim(-118, 6)
-    ax1.set_xlabel("Δ Held-Out Success (pts)", fontsize=8.9, color=SUB)
+    ax1.set_xlabel("Δ Held-Out Success (pp)", fontsize=8.9, color=SUB)
     ax1.set_title(
-        "(a) What Breaks It? (Green=Safe, Red=Fatal)",
-        fontsize=10.3,
+        "(a) Input & Spatial Attribution Probes",
+        fontsize=10.2,
         fontweight="bold",
         color=INK,
         loc="left",
         pad=7,
     )
     ax1.legend(
-        loc="upper center", bbox_to_anchor=(0.45, -0.16), ncol=2, frameon=False, fontsize=8.0
+        loc="upper center", bbox_to_anchor=(0.45, -0.16), ncol=2, frameon=False, fontsize=7.9
     )
 
     t_win = [0.02, 0.1, 0.2, 0.5, 1.0, 2.0]
@@ -761,29 +770,34 @@ def chart4_memory_forensics():
     ax2.axvspan(0.48, 2.1, color="#dcfce7", alpha=0.58, zorder=0)
     ax2.axhline(0, color=INK, lw=0.9, ls="--")
     ax2.plot(
-        t_win, loss_both, "-o", color=C_OURS, lw=2.6, markersize=6, label="Mem + Shape (~0.5 s)"
+        t_win, loss_both, "-o", color=C_OURS, lw=2.6, markersize=6, label="PointNet + LSTM (~0.5 s)"
     )
     ax2.plot(
-        t_win, loss_mem, "-s", color=C_MEM, lw=2.4, markersize=5.8, label="Memory-Only (1–2 s)"
+        t_win, loss_mem, "-s", color=C_MEM, lw=2.4, markersize=5.8, label="LSTM Only (1.0–2.0 s)"
     )
     ax2.scatter([0.5], [-2.9], s=115, facecolor="none", edgecolor=C_OURS, lw=2.0, zorder=6)
     ax2.text(
         1.28,
-        -33,
-        "0.5–2 s history\nis all it needs!",
+        -34,
+        "Asymptotic recovery\nwithin 0.5–2.0 s",
         ha="center",
-        fontsize=8.5,
+        fontsize=8.2,
         fontweight="bold",
         color="#15803d",
     )
     ax2.set_xlim(-0.05, 2.1)
     ax2.set_ylim(-86, 6)
-    ax2.set_xlabel("History Kept Before Reset (s)", fontsize=8.9, color=SUB)
-    ax2.set_ylabel("Δ Success (pts)", fontsize=8.9, color=SUB)
+    ax2.set_xlabel("Retained Window Before Reset (s)", fontsize=8.8, color=SUB)
+    ax2.set_ylabel("Δ Success (pp)", fontsize=8.9, color=SUB)
     ax2.set_title(
-        "(b) Memory Horizon Needed", fontsize=10.3, fontweight="bold", color=INK, loc="left", pad=7
+        "(b) Recurrent Horizon Ablation",
+        fontsize=10.2,
+        fontweight="bold",
+        color=INK,
+        loc="left",
+        pad=7,
     )
-    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=1, frameon=False, fontsize=7.9)
+    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=1, frameon=False, fontsize=7.8)
 
     times = [0.0, 0.6, 1.0, 2.0, 4.0]
     r2_v6_hid = [0.67, 0.92, 0.92, 0.87, 0.85]
@@ -797,10 +811,10 @@ def chart4_memory_forensics():
         color=MUTED,
         lw=1.6,
         markersize=5,
-        label="Normal start (t=0 leak: 0.67)",
+        label="Standard reset (t=0 R² = 0.67)",
     )
     ax3.plot(
-        times, r2_v8_hid, "-o", color=C_MEM, lw=2.7, markersize=6, label=r"Shared start: LSTM $h_t$"
+        times, r2_v8_hid, "-o", color=C_MEM, lw=2.7, markersize=6, label=r"Shared reset: LSTM $h_t$"
     )
     ax3.plot(
         times,
@@ -809,39 +823,39 @@ def chart4_memory_forensics():
         color=INK,
         lw=2.0,
         markersize=5.5,
-        label=r"Shared start: obs $s_t$ alone",
+        label=r"Shared reset: state $s_t$ only",
     )
     ax3.scatter([0.0], [-0.02], s=85, color=C_FAIL, zorder=6)
     ax3.scatter([1.0], [0.71], s=95, color=C_GAIN, zorder=6)
     ax3.annotate(
-        "~1 s physical contact\nreveals length (R²=0.71)",
+        "Length identifiable after\n~1.0 s contact (R² = 0.71)",
         xy=(1.05, 0.71),
-        xytext=(1.28, 0.18),
+        xytext=(1.22, 0.17),
         arrowprops=dict(arrowstyle="->", color=C_GAIN, lw=1.6),
-        fontsize=8.1,
+        fontsize=7.9,
         fontweight="bold",
         color="#15803d",
         bbox=dict(boxstyle="round,pad=0.22", facecolor="#f0fdf4", edgecolor=C_GAIN, lw=0.9),
     )
     ax3.set_ylim(-0.12, 1.05)
     ax3.set_xlabel("Episode Time (s)", fontsize=8.9, color=SUB)
-    ax3.set_ylabel("Cross-Val Tool Length R²", fontsize=8.9, color=SUB)
+    ax3.set_ylabel("Out-of-Fold Length R²", fontsize=8.9, color=SUB)
     ax3.set_title(
-        "(c) Shared-Start Decoding (v8)",
-        fontsize=10.3,
+        "(c) Shared-Posture Length Decoding",
+        fontsize=10.2,
         fontweight="bold",
         color=INK,
         loc="left",
         pad=7,
     )
-    ax3.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=1, frameon=False, fontsize=7.6)
+    ax3.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=1, frameon=False, fontsize=7.5)
 
     fig.tight_layout(w_pad=1.1)
     save_svg(fig, "chart4_memory_forensics.svg")
 
 
 # =============================================================================
-# CHART 5: Full Project Climb (59% -> 89.4%) + Focal Novel-Tool Transfer
+# CHART 5: Cumulative Progression (59% -> 89.4%) & Out-of-Generator Transfer
 # =============================================================================
 def chart5_v10_and_novel_tools():
     fig, (ax1, ax2) = plt.subplots(
@@ -849,10 +863,10 @@ def chart5_v10_and_novel_tools():
     )
 
     stages = [
-        "16 tools\n(v4 base)",
-        "256 tools\n(v5 scale)",
+        "16 tools\n(v4)",
+        "256 tools\n(v5)",
         "Stretched\n256 (v5)",
-        "+ Critic &\nCurric. (v10)",
+        "+ Asym. Critic\n& Curric. (v10)",
     ]
     vals = [59.0, 76.0, 82.1, 89.4]
     sds = [3.8, 4.2, 3.8, 1.7]
@@ -871,30 +885,29 @@ def chart5_v10_and_novel_tools():
             v + sd + 1.8,
             f"{v:.1f}%",
             ha="center",
-            fontsize=10.0 if i == 3 else 8.9,
+            fontsize=9.9 if i == 3 else 8.8,
             fontweight="bold",
             color=tcols[i],
         )
 
-    # Place arrow cleanly ABOVE 89.4% label so zero text overlap!
     ax1.annotate(
-        "+30.4 pts total!",
+        "+30.4 pp net gain",
         xy=(3.0, 100.5),
         xytext=(0.15, 99.5),
         arrowprops=dict(arrowstyle="->", color=C_GAIN, lw=2.0, connectionstyle="arc3,rad=-0.10"),
-        fontsize=9.5,
+        fontsize=9.2,
         fontweight="bold",
         color=C_GAIN,
         bbox=dict(boxstyle="round,pad=0.24", facecolor="#dcfce7", edgecolor=C_GAIN, lw=1.1),
     )
-    ax1.set_xticks(x1, stages, fontsize=8.4)
+    ax1.set_xticks(x1, stages, fontsize=8.3)
     ax1.get_xticklabels()[-1].set_fontweight("bold")
     ax1.get_xticklabels()[-1].set_color(C_OURS)
     ax1.set_ylim(0, 114)
-    ax1.set_ylabel("48-Tool Unseen Success (%)", fontsize=9.2, color=SUB)
+    ax1.set_ylabel("48-Tool Test Success (%)", fontsize=9.1, color=SUB)
     ax1.set_title(
-        "Full Climb on 48 Unseen Tools: 59% → 89.4%",
-        fontsize=10.8,
+        "Cumulative Progression on 48 Unseen Tools",
+        fontsize=10.7,
         fontweight="bold",
         color=INK,
         loc="left",
@@ -902,11 +915,11 @@ def chart5_v10_and_novel_tools():
     )
 
     groups = [
-        "Control\n(8 tools)",
-        "New Heads\n4 families (16)",
-        "New Topologies\n2-arm/side/loop",
-        "Everyday Tools\n12 objects",
-        "ALL 40\nNOVEL TOOLS",
+        "Control\n(n = 8)",
+        "Novel Heads\n(n = 16)",
+        "Branched / Loop\n(n = 12)",
+        "Everyday Tools\n(n = 12)",
+        "All Out-of-Gen.\n(n = 40)",
     ]
     b_best = [92.7, 83.7, 89.3, 89.3, 87.1]
     b_str = [86.3, 76.6, 78.1, 79.7, 78.0]
@@ -918,7 +931,7 @@ def chart5_v10_and_novel_tools():
     ax2.axvspan(3.52, 4.48, color="#eef2ff", zorder=0)
     g_cols = [GRAY_BAR, C_OURS_LT, C_OURS_LT, C_OURS_LT, C_OURS]
     gbars = ax2.bar(
-        x2, b_best, 0.52, color=g_cols, zorder=3, label="Bar = Ours (v10 Best: 87.1% novel)"
+        x2, b_best, 0.52, color=g_cols, zorder=3, label="Bar: PointNet + LSTM + v10 (87.1% mean)"
     )
     gbars[-1].set_edgecolor("#1e1b4b")
     gbars[-1].set_linewidth(1.5)
@@ -931,7 +944,7 @@ def chart5_v10_and_novel_tools():
         lw=1.5,
         markersize=5.5,
         zorder=4,
-        label="Stretched v5 before v10 (78.0%)",
+        label="Stretched 256 pre-v10 (78.0%)",
     )
     ax2.plot(
         x2,
@@ -942,7 +955,7 @@ def chart5_v10_and_novel_tools():
         markersize=6.4,
         markeredgecolor="white",
         zorder=5,
-        label="Shape-Only (74.0%; 45% on 2-arms)",
+        label="PointNet Only (74.0%; 44.7% two-arm)",
     )
     ax2.plot(
         x2,
@@ -953,7 +966,7 @@ def chart5_v10_and_novel_tools():
         markersize=6.2,
         markeredgecolor="white",
         zorder=5,
-        label="Memory-Only (61.4%)",
+        label="LSTM Only (61.4%)",
     )
 
     for i, val in enumerate(b_best):
@@ -963,7 +976,7 @@ def chart5_v10_and_novel_tools():
             val + 2.2,
             f"{val:.1f}%",
             ha="center",
-            fontsize=9.8 if i == 4 else 8.9,
+            fontsize=9.6 if i == 4 else 8.8,
             fontweight="bold",
             color=col,
         )
@@ -973,21 +986,21 @@ def chart5_v10_and_novel_tools():
     ax2.get_xticklabels()[-1].set_color(C_OURS)
     ax2.set_ylim(35, 107)
     ax2.set_title(
-        "Zero-Shot on 40 Out-of-Generator Tools (v12)",
-        fontsize=10.8,
+        "Zero-Shot Transfer to Out-of-Generator Topologies (v12)",
+        fontsize=10.7,
         fontweight="bold",
         color=INK,
         loc="left",
         pad=7,
     )
-    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=2, frameon=False, fontsize=7.9)
+    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=2, frameon=False, fontsize=7.8)
 
     fig.tight_layout(w_pad=1.3)
     save_svg(fig, "chart5_v10_and_novel_tools.svg")
 
 
 # =============================================================================
-# CHART 6: Paired Gain Dumbbell (v15 Disks) + Semantic Red-to-Green Rescue (v16 Paths)
+# CHART 6: Object Dynamics Randomization (v15) & Multi-Directional Paths (v16)
 # =============================================================================
 def chart6_objects_and_paths():
     fig, (ax1, ax2) = plt.subplots(
@@ -995,10 +1008,10 @@ def chart6_objects_and_paths():
     )
 
     conds = [
-        "Hardest: 2cm\nSmall Disk",
-        "6 Size/Physics\nProbes",
-        "3 Unseen Shapes\nsq / rect / hex",
-        "Standard\n3cm Disk",
+        "2 cm Disk\n(Min Radius)",
+        "Size & Physics\n(6 Probes)",
+        "Unseen Shapes\n(Box / Hex)",
+        "Nominal\n3 cm Disk",
     ]
     one_nomem = [61.4, 78.7, 80.4, 84.8]
     var_nomem = [68.1, 83.5, 84.3, 89.9]
@@ -1018,9 +1031,9 @@ def chart6_objects_and_paths():
         ax1.text(
             var_nomem[i] + 1.1,
             yn,
-            f"+{gain:.1f} pts ({var_nomem[i]:.0f}%)",
+            f"+{gain:.1f} pp ({var_nomem[i]:.0f}%)",
             va="center",
-            fontsize=8.5,
+            fontsize=8.4,
             fontweight="bold",
             color=C_SHAPE,
         )
@@ -1033,9 +1046,9 @@ def chart6_objects_and_paths():
         ax1.text(
             max(one_mem[i], var_mem[i]) + 1.1,
             ym,
-            f"{one_mem[i]:.0f}% ({dm:+.1f} NS)",
+            f"{one_mem[i]:.0f}% ({dm:+.1f} pp)",
             va="center",
-            fontsize=8.2,
+            fontsize=8.1,
             color=C_OURS,
         )
 
@@ -1045,7 +1058,7 @@ def chart6_objects_and_paths():
         "-o",
         color=C_SHAPE,
         lw=2.8,
-        label="No Memory: 1 Disk (open) → Varied (solid)  [+4 to +7 pts!]",
+        label="PointNet (No Memory): 1 Disk (open) → Varied Disks (solid)",
     )
     ax1.plot(
         [],
@@ -1053,31 +1066,31 @@ def chart6_objects_and_paths():
         "--o",
         color=C_OURS,
         lw=2.0,
-        label="With Memory: 1 Disk (open) → Varied (solid)  [already high!]",
+        label="PointNet + LSTM: 1 Disk (open) → Varied Disks (solid)",
     )
 
-    ax1.set_yticks(y1, conds, fontsize=8.6)
+    ax1.set_yticks(y1, conds, fontsize=8.5)
     ax1.set_xlim(54, 111)
-    ax1.set_xlabel("Success Rate (%, 48 tools)", fontsize=9.0, color=SUB)
+    ax1.set_xlabel("Success Rate (%, 48 tools)", fontsize=8.9, color=SUB)
     ax1.set_title(
-        "Varied Disks Lift Only Memoryless Policy (v15)",
-        fontsize=10.7,
+        "Object Randomization vs. Recurrence (5-Seed 2×2)",
+        fontsize=10.5,
         fontweight="bold",
         color=INK,
         loc="left",
         pad=7,
     )
     ax1.legend(
-        loc="upper center", bbox_to_anchor=(0.48, -0.16), ncol=1, frameon=False, fontsize=7.7
+        loc="upper center", bbox_to_anchor=(0.48, -0.16), ncol=1, frameon=False, fontsize=7.6
     )
 
     kinds = [
-        "Protocol\nFwd",
-        "Long\n18–22cm",
+        "Nominal\nForward",
+        "Extended\n18–22 cm",
         "Unseen\nS-Curve",
-        "Sharp\nBend",
-        "Turned\n45°",
-        "Turned\n90°",
+        "High-Curv.\nBend",
+        "Lateral\n45°",
+        "Orthogonal\n90°",
     ]
     fwd_only = [89.4, 78.4, 85.0, 79.9, 55.6, 0.1]
     var_path = [86.0, 80.3, 84.4, 88.1, 92.3, 66.5]
@@ -1095,7 +1108,7 @@ def chart6_objects_and_paths():
         w2,
         color=c_before,
         zorder=3,
-        label="Forward-trained (v10; red = sideways failure)",
+        label="Forward-only training (v10; red = lateral degradation)",
     )
     ax2.bar(
         x2 + w2 / 2,
@@ -1103,7 +1116,7 @@ def chart6_objects_and_paths():
         w2,
         color=c_after,
         zorder=3,
-        label="Varied-path trained (v16; green = rescued!)",
+        label="Multi-directional path training (v16)",
     )
 
     for i, (f0, vp) in enumerate(zip(fwd_only, var_path)):
@@ -1114,7 +1127,7 @@ def chart6_objects_and_paths():
             f0 + 1.8,
             f"{f0:.0f}%",
             ha="center",
-            fontsize=8.5 if i >= 4 else 7.8,
+            fontsize=8.4 if i >= 4 else 7.8,
             fontweight="bold",
             color=fc0,
         )
@@ -1123,36 +1136,36 @@ def chart6_objects_and_paths():
             vp + 1.8,
             f"{vp:.0f}%",
             ha="center",
-            fontsize=9.0 if i >= 4 else 8.0,
+            fontsize=8.9 if i >= 4 else 8.0,
             fontweight="bold",
             color=fc1,
         )
 
     ax2.text(
-        4 + w2 / 2, 102.0, "+36.7 pts", ha="center", fontsize=8.6, fontweight="bold", color=C_GAIN
+        4 + w2 / 2, 102.0, "+36.7 pp", ha="center", fontsize=8.5, fontweight="bold", color=C_GAIN
     )
     ax2.annotate(
-        "+66.5 pts!",
+        "+66.5 pp",
         xy=(5 + w2 / 2, 72.0),
         xytext=(5.05, 92.5),
         ha="center",
         arrowprops=dict(arrowstyle="->", color=C_GAIN, lw=1.9),
-        fontsize=9.2,
+        fontsize=9.0,
         fontweight="bold",
         color=C_GAIN,
         bbox=dict(boxstyle="round,pad=0.22", facecolor="#dcfce7", edgecolor=C_GAIN, lw=1.1),
     )
-    ax2.set_xticks(x2, kinds, fontsize=8.3)
+    ax2.set_xticks(x2, kinds, fontsize=8.2)
     ax2.set_ylim(0, 113)
     ax2.set_title(
-        "Lateral Failure (0.1%) Rescued by Varied Paths (v16)",
-        fontsize=10.7,
+        "Trajectory Generalization & Multi-Directional Training",
+        fontsize=10.5,
         fontweight="bold",
         color=INK,
         loc="left",
         pad=7,
     )
-    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=1, frameon=False, fontsize=7.8)
+    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=1, frameon=False, fontsize=7.7)
 
     fig.tight_layout(w_pad=1.3)
     save_svg(fig, "chart6_objects_and_paths.svg")
