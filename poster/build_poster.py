@@ -1,8 +1,12 @@
 """Compile the print-ready ISO A0 Portrait (841 x 1189 mm) vector PDF poster.
 
-Uses PyCairo + PangoCairo + Librsvg so that all typography and all matplotlib SVG
-charts remain 100% crisp vector paths in the output PDF, while automatically
-verifying that no card overflows its allocated vertical space.
+Asymmetric ICRA/IROS two-column architecture:
+- Left column (41.0% width): Problem Formulation, Methodology & Mechanistic Analysis
+  (Cards 01, 02, 03).
+- Right column (59.0% width, visually dominant): Experimental Results I (with Master
+  Quantitative Benchmark Table & 3D Tool Gallery), Experimental Results II (Unobserved
+  Objects & Complex Trajectories), and a dedicated first-class Card 06 for Failure
+  Modes, Limitations & Sim-to-Real Gap.
 
 Run with:
     python3 -E poster/build_poster.py
@@ -34,13 +38,14 @@ MM_TO_PT = 72.0 / 25.4
 PAGE_W = 841.0 * MM_TO_PT  # 2383.94 pt
 PAGE_H = 1189.0 * MM_TO_PT  # 3370.39 pt
 
-# Unified Semantic Color Palette (matches generate_charts.py)
+# Unified Semantic Color Palette
 C_OURS = "#4338ca"  # Indigo: Joint Shape + History (PointNet + LSTM)
+C_OURS_LT = "#818cf8"  # Soft Indigo: Held-out / Unseen-Family Tool Borders
 C_SHAPE = "#ea580c"  # Orange: Shape-Only (PointNet64-XYZ)
 C_MEM = "#0d9488"  # Teal: History-Only (LSTM)
-C_SCALE = "#0284c7"  # Deep Sky: Distribution Scaling
+C_SCALE = "#0284c7"  # Deep Sky: Methodology / Distribution Scaling
 C_GAIN = "#15803d"  # Emerald: Significant Gain / Robust
-C_FAIL = "#dc2626"  # Crimson: Significant Degradation / Failure
+C_FAIL = "#b91c1c"  # Deep Crimson: Failure Modes & Limitations
 
 AMP_RE = re.compile(r"&(?!amp;|lt;|gt;|quot;|apos;|#)")
 
@@ -64,7 +69,7 @@ def rounded_rect(ctx: cairo.Context, x: float, y: float, w: float, h: float, r: 
 
 
 def measure_pango(
-    markup: str, width: float, font: str, line_spacing: float = 1.16
+    markup: str, width: float, font: str, line_spacing: float = 1.15
 ) -> tuple[float, float]:
     markup = safe_markup(markup)
     dummy = cairo.ImageSurface(cairo.FORMAT_ARGB32, 10, 10)
@@ -87,9 +92,9 @@ def draw_pango(
     x: float,
     y: float,
     width: float,
-    font: str = "Fira Sans 18",
+    font: str = "Fira Sans 17",
     color: str = "#0f172a",
-    line_spacing: float = 1.16,
+    line_spacing: float = 1.15,
     align: Pango.Alignment = Pango.Alignment.LEFT,
 ) -> float:
     """Render Pango markup and return the rendered block height in points."""
@@ -175,6 +180,25 @@ def draw_png(
         ctx.restore()
 
 
+def draw_zone_banner(
+    ctx: cairo.Context, x: float, y: float, w: float, h: float, label: str, bg: str
+) -> None:
+    ctx.save()
+    rounded_rect(ctx, x, y, w, h, 8)
+    ctx.set_source_rgb(*hex_rgb(bg))
+    ctx.fill()
+    ctx.restore()
+    draw_pango(
+        ctx,
+        f"<b>{label}</b>",
+        x + 16.0,
+        y + 6.5,
+        w - 32.0,
+        font="Fira Sans Bold 15.5",
+        color="#ffffff",
+    )
+
+
 def draw_card(
     ctx: cairo.Context,
     x: float,
@@ -185,43 +209,55 @@ def draw_card(
     title: str,
     accent: str,
     badge: str = "",
+    prominent: bool = False,
 ) -> float:
-    """Draw a styled IROS/ICRA section card with a right-aligned quantitative summary pill."""
+    """Draw a styled IROS/ICRA section card. `prominent=True` uses a solid accent header bar."""
     ctx.save()
-    rounded_rect(ctx, x + 3, y + 5, w, h, 16)
-    ctx.set_source_rgba(15 / 255, 23 / 255, 42 / 255, 0.06)
+    rounded_rect(ctx, x + 3, y + 5, w, h, 15)
+    ctx.set_source_rgba(15 / 255, 23 / 255, 42 / 255, 0.07 if prominent else 0.05)
     ctx.fill()
     ctx.restore()
 
     ctx.save()
-    rounded_rect(ctx, x, y, w, h, 16)
+    rounded_rect(ctx, x, y, w, h, 15)
     ctx.set_source_rgb(1, 1, 1)
     ctx.fill_preserve()
-    ctx.set_source_rgb(*hex_rgb("#cbd5e1"))
-    ctx.set_line_width(1.6)
+    r, g, b = hex_rgb(accent)
+    if prominent:
+        ctx.set_source_rgba(r, g, b, 0.55)
+        ctx.set_line_width(2.2)
+    else:
+        ctx.set_source_rgb(*hex_rgb("#cbd5e1"))
+        ctx.set_line_width(1.6)
     ctx.stroke()
     ctx.restore()
 
-    band_h = 56.0
+    band_h = 54.0
     ctx.save()
-    rounded_rect(ctx, x, y, w, h, 16)
+    rounded_rect(ctx, x, y, w, h, 15)
     ctx.clip()
     ctx.rectangle(x, y, w, band_h)
-    r, g, b = hex_rgb(accent)
-    ctx.set_source_rgba(r, g, b, 0.11)
-    ctx.fill()
-    ctx.move_to(x, y + band_h)
-    ctx.line_to(x + w, y + band_h)
-    ctx.set_source_rgba(r, g, b, 0.38)
-    ctx.set_line_width(1.6)
-    ctx.stroke()
+    if prominent:
+        ctx.set_source_rgb(r, g, b)
+        ctx.fill()
+    else:
+        ctx.set_source_rgba(r, g, b, 0.11)
+        ctx.fill()
+        ctx.move_to(x, y + band_h)
+        ctx.line_to(x + w, y + band_h)
+        ctx.set_source_rgba(r, g, b, 0.38)
+        ctx.set_line_width(1.5)
+        ctx.stroke()
     ctx.restore()
 
-    pill_w, pill_h = 52.0, 34.0
+    pill_w, pill_h = 50.0, 32.0
     px, py = x + 16.0, y + (band_h - pill_h) / 2.0
     ctx.save()
-    rounded_rect(ctx, px, py, pill_w, pill_h, 9)
-    ctx.set_source_rgb(*hex_rgb(accent))
+    rounded_rect(ctx, px, py, pill_w, pill_h, 8)
+    if prominent:
+        ctx.set_source_rgba(1, 1, 1, 0.20)
+    else:
+        ctx.set_source_rgb(r, g, b)
     ctx.fill()
     ctx.restore()
     draw_pango(
@@ -230,21 +266,24 @@ def draw_card(
         px,
         py + 4.5,
         pill_w,
-        font="Fira Sans Bold 18",
+        font="Fira Sans Bold 17.5",
         color="#ffffff",
         align=Pango.Alignment.CENTER,
     )
 
     badge_reserve = 0.0
     if badge:
-        bw_text, _ = measure_pango(f"<b>{badge}</b>", 420.0, "Fira Sans Bold 15.2")
-        bw = bw_text + 26.0
-        bh = 32.0
+        bw_text, _ = measure_pango(f"<b>{badge}</b>", 460.0, "Fira Sans Bold 14.8")
+        bw = bw_text + 24.0
+        bh = 31.0
         bx = x + w - 16.0 - bw
         by = y + (band_h - bh) / 2.0
         ctx.save()
-        rounded_rect(ctx, bx, by, bw, bh, 16)
-        ctx.set_source_rgb(*hex_rgb(accent))
+        rounded_rect(ctx, bx, by, bw, bh, 15.5)
+        if prominent:
+            ctx.set_source_rgb(1, 1, 1)
+        else:
+            ctx.set_source_rgb(r, g, b)
         ctx.fill()
         ctx.restore()
         draw_pango(
@@ -253,22 +292,22 @@ def draw_card(
             bx,
             by + 5.5,
             bw,
-            font="Fira Sans Bold 15.2",
-            color="#ffffff",
+            font="Fira Sans Bold 14.8",
+            color=accent if prominent else "#ffffff",
             align=Pango.Alignment.CENTER,
         )
-        badge_reserve = bw + 20.0
+        badge_reserve = bw + 18.0
 
     draw_pango(
         ctx,
         f"<b>{title}</b>",
-        px + pill_w + 13.0,
+        px + pill_w + 12.0,
         y + 13.5,
-        w - (pill_w + 46.0 + badge_reserve),
-        font="Fira Sans Bold 22.0",
-        color="#0f172a",
+        w - (pill_w + 44.0 + badge_reserve),
+        font="Fira Sans Bold 21.5",
+        color="#ffffff" if prominent else "#0f172a",
     )
-    return y + band_h + 14.0
+    return y + band_h + 13.0
 
 
 def draw_callout(
@@ -279,15 +318,14 @@ def draw_callout(
     markup: str,
     accent: str = C_OURS,
     bg: str = "#f8fafc",
-    font: str = "Fira Sans 17.2",
+    font: str = "Fira Sans 16.2",
 ) -> float:
-    """Draw a left-accented callout box sized dynamically to its text; return total height."""
-    pad_x, pad_y = 16.0, 10.0
-    _, th = measure_pango(markup, w - 2 * pad_x - 6.0, font, line_spacing=1.14)
+    pad_x, pad_y = 14.0, 9.0
+    _, th = measure_pango(markup, w - 2 * pad_x - 6.0, font, line_spacing=1.13)
     box_h = th + 2 * pad_y
 
     ctx.save()
-    rounded_rect(ctx, x, y, w, box_h, 10)
+    rounded_rect(ctx, x, y, w, box_h, 9)
     ctx.set_source_rgb(*hex_rgb(bg))
     ctx.fill_preserve()
     r, g, b = hex_rgb(accent)
@@ -295,9 +333,9 @@ def draw_callout(
     ctx.set_line_width(1.3)
     ctx.stroke()
 
-    rounded_rect(ctx, x, y, w, box_h, 10)
+    rounded_rect(ctx, x, y, w, box_h, 9)
     ctx.clip()
-    ctx.rectangle(x, y, 7.0, box_h)
+    ctx.rectangle(x, y, 6.5, box_h)
     ctx.set_source_rgb(r, g, b)
     ctx.fill()
     ctx.restore()
@@ -310,7 +348,7 @@ def draw_callout(
         w - 2 * pad_x - 6.0,
         font=font,
         color="#0f172a",
-        line_spacing=1.14,
+        line_spacing=1.13,
     )
     return box_h
 
@@ -322,21 +360,178 @@ def draw_bullets(
     y: float,
     w: float,
     accent: str,
-    font: str = "Fira Sans 17.5",
-    gap: float = 8.5,
+    font: str = "Fira Sans 16.4",
+    gap: float = 7.0,
 ) -> float:
     cy = y
     for item in items:
         ctx.save()
-        ctx.arc(x + 7.0, cy + 11.5, 4.4, 0, 2 * math.pi)
+        ctx.arc(x + 6.5, cy + 10.5, 4.1, 0, 2 * math.pi)
         ctx.set_source_rgb(*hex_rgb(accent))
         ctx.fill()
         ctx.restore()
         h = draw_pango(
-            ctx, item, x + 21.0, cy, w - 21.0, font=font, color="#1e293b", line_spacing=1.14
+            ctx, item, x + 19.0, cy, w - 19.0, font=font, color="#1e293b", line_spacing=1.13
         )
         cy += h + gap
     return cy - y
+
+
+def draw_results_table(ctx: cairo.Context, x: float, y: float, w: float) -> float:
+    """Draw a vector IEEE benchmark summary table across all tool splits."""
+    col_fracs = [0.33, 0.12, 0.19, 0.16, 0.20]
+    col_w = [w * f for f in col_fracs]
+    headers = [
+        "Policy & Training Configuration",
+        "Train (16)",
+        "Unseen Test (48)",
+        "Ext. Reach (14)",
+        "Out-of-Gen. (40)",
+    ]
+    rows = [
+        (
+            "Blind MLP (16 tools, 10 seeds)",
+            "51.1 ± 15.6%",
+            "18.1% / 13.6%*",
+            "4.7%",
+            "—",
+            "#475569",
+            False,
+        ),
+        (
+            "RMA-XYZ Student (16 tools, 10 seeds)",
+            "67.1 ± 6.8%",
+            "44.7% / 32.5%*",
+            "—",
+            "—",
+            "#475569",
+            False,
+        ),
+        (
+            "PointNet + LSTM (16 tools, 10 seeds)",
+            "88.1 ± 2.6%",
+            "59.0 ± 3.8%",
+            "30.8%",
+            "—",
+            C_OURS,
+            False,
+        ),
+        ("LSTM Only (256 tools, 3 seeds)", "64.1%", "61.0 ± 9.1%", "37.5%", "61.4%", C_MEM, False),
+        (
+            "PointNet Only (256 tools, 3 seeds)",
+            "89.1%",
+            "75.8 ± 5.8%",
+            "56.8%",
+            "74.0% (44.7% 2-arm)",
+            C_SHAPE,
+            False,
+        ),
+        (
+            "PointNet + LSTM (Stretched 256, 3 seeds)",
+            "81.9%",
+            "82.1 ± 3.8%",
+            "73.3%",
+            "78.0%",
+            C_OURS,
+            False,
+        ),
+        (
+            "PointNet + LSTM + Asym. AC & Curric. (v10)",
+            "92.3%",
+            "89.4 ± 1.7%",
+            "81.6%",
+            "87.1% (89.3% everyday)",
+            C_OURS,
+            True,
+        ),
+    ]
+
+    head_h = 28.0
+    row_h = 25.5
+    tot_h = head_h + len(rows) * row_h
+
+    ctx.save()
+    rounded_rect(ctx, x, y, w, tot_h, 9)
+    ctx.set_source_rgb(1, 1, 1)
+    ctx.fill_preserve()
+    ctx.set_source_rgb(*hex_rgb("#cbd5e1"))
+    ctx.set_line_width(1.2)
+    ctx.stroke()
+    ctx.restore()
+
+    # Header row
+    ctx.save()
+    rounded_rect(ctx, x, y, w, tot_h, 9)
+    ctx.clip()
+    ctx.rectangle(x, y, w, head_h)
+    ctx.set_source_rgb(*hex_rgb("#1e293b"))
+    ctx.fill()
+    ctx.restore()
+
+    cx = x
+    for idx, (hdr, cw) in enumerate(zip(headers, col_w)):
+        al = Pango.Alignment.LEFT if idx == 0 else Pango.Alignment.CENTER
+        draw_pango(
+            ctx,
+            f"<b>{hdr}</b>",
+            cx + (10 if idx == 0 else 2),
+            y + 5.5,
+            cw - (14 if idx == 0 else 4),
+            font="Fira Sans Bold 13.8",
+            color="#ffffff",
+            align=al,
+        )
+        cx += cw
+
+    ry = y + head_h
+    for r_idx, (cfg_name, c1, c2, c3, c4, rcol, is_best) in enumerate(rows):
+        ctx.save()
+        rounded_rect(ctx, x, y, w, tot_h, 9)
+        ctx.clip()
+        ctx.rectangle(x, ry, w, row_h)
+        if is_best:
+            ctx.set_source_rgb(*hex_rgb("#eef2ff"))
+            ctx.fill()
+        elif r_idx % 2 == 1:
+            ctx.set_source_rgb(*hex_rgb("#f8fafc"))
+            ctx.fill()
+        ctx.move_to(x, ry)
+        ctx.line_to(x + w, ry)
+        ctx.set_source_rgb(*hex_rgb("#cbd5e1" if is_best else "#e2e8f0"))
+        ctx.set_line_width(1.3 if is_best else 0.8)
+        ctx.stroke()
+        ctx.restore()
+
+        vals = [cfg_name, c1, c2, c3, c4]
+        cx = x
+        for idx, (val, cw) in enumerate(zip(vals, col_w)):
+            al = Pango.Alignment.LEFT if idx == 0 else Pango.Alignment.CENTER
+            fnt = "Fira Sans Bold 13.8" if (is_best or idx == 0) else "Fira Sans 13.5"
+            col = C_OURS if is_best else (rcol if idx == 0 else "#1e293b")
+            txt = f"<b>{val}</b>" if (is_best or (idx == 2 and "±" in val)) else val
+            draw_pango(
+                ctx,
+                txt,
+                cx + (10 if idx == 0 else 2),
+                ry + 4.5,
+                cw - (14 if idx == 0 else 4),
+                font=fnt,
+                color=col,
+                align=al,
+            )
+            cx += cw
+        ry += row_h
+
+    note_h = draw_pango(
+        ctx,
+        "<i>*16-tool Blind and RMA-XYZ evaluated on Held-Out (200–207) / Unseen-Family (300–307) subsets; all subsequent rows evaluated across all 48 test tools (256 frozen trajectories/tool).</i>",
+        x + 4.0,
+        y + tot_h + 3.5,
+        w - 8.0,
+        font="Fira Sans 12.2",
+        color="#64748b",
+    )
+    return tot_h + 3.5 + note_h
 
 
 def main() -> None:
@@ -349,15 +544,19 @@ def main() -> None:
     ctx.set_source_rgb(*hex_rgb("#f1f5f9"))
     ctx.fill()
 
-    M = 54.0
-    UW = PAGE_W - 2 * M
-    G = 36.0
-    CW = (UW - G) / 2.0
+    M = 48.0
+    UW = PAGE_W - 2 * M  # 2287.94 pt
+    G = 32.0
+    # Asymmetric split: 40.5% Left (Method & Ablation) vs 59.5% Right (Results & Limitations)
+    LW = (UW - G) * 0.405  # 913.6 pt
+    RW = (UW - G) * 0.595  # 1342.3 pt
+    LX = M
+    RX = M + LW + G
 
     # =========================================================================
-    # HEADER BANNER (y = 0 .. 314)
+    # HEADER BANNER (y = 0 .. 304)
     # =========================================================================
-    HEADER_H = 314.0
+    HEADER_H = 304.0
     grad = cairo.LinearGradient(0, 0, PAGE_W, HEADER_H)
     grad.add_color_stop_rgb(0.0, *hex_rgb("#0f172a"))
     grad.add_color_stop_rgb(0.55, *hex_rgb("#1e293b"))
@@ -366,7 +565,7 @@ def main() -> None:
     ctx.set_source(grad)
     ctx.fill()
 
-    bar_colors = [C_OURS, C_SCALE, C_MEM, C_SHAPE, C_GAIN]
+    bar_colors = [C_OURS, C_SCALE, C_MEM, C_SHAPE, C_FAIL]
     seg_w = PAGE_W / len(bar_colors)
     for i, c in enumerate(bar_colors):
         ctx.rectangle(i * seg_w, HEADER_H - 7.0, seg_w + 1.0, 7.0)
@@ -374,13 +573,19 @@ def main() -> None:
         ctx.fill()
 
     hx = M
-    hy = 24.0
-    left_w = UW - 525.0
+    hy = 22.0
+    left_w = UW - 520.0
     hy += (
         draw_pango(
-            ctx, f"<b>{cfg['badge']}</b>", hx, hy, left_w, font="Fira Sans Bold 18", color="#38bdf8"
+            ctx,
+            f"<b>{cfg['badge']}</b>",
+            hx,
+            hy,
+            left_w,
+            font="Fira Sans Bold 17.5",
+            color="#38bdf8",
         )
-        + 6.0
+        + 5.0
     )
     hy += (
         draw_pango(
@@ -389,17 +594,17 @@ def main() -> None:
             hx,
             hy,
             left_w,
-            font="Fira Sans ExtraBold 48",
+            font="Fira Sans ExtraBold 47",
             color="#ffffff",
             line_spacing=1.05,
         )
-        + 7.0
+        + 6.0
     )
     hy += (
         draw_pango(
-            ctx, cfg["subtitle"], hx, hy, left_w, font="Fira Sans Medium 20.5", color="#cbd5e1"
+            ctx, cfg["subtitle"], hx, hy, left_w, font="Fira Sans Medium 20.0", color="#cbd5e1"
         )
-        + 13.0
+        + 12.0
     )
     hy += (
         draw_pango(
@@ -408,16 +613,16 @@ def main() -> None:
             hx,
             hy,
             left_w,
-            font="Fira Sans SemiBold 21",
+            font="Fira Sans SemiBold 20.5",
             color="#ffffff",
         )
         + 4.0
     )
-    draw_pango(ctx, cfg["affiliation"], hx, hy, left_w, font="Fira Sans 18", color="#94a3b8")
+    draw_pango(ctx, cfg["affiliation"], hx, hy, left_w, font="Fira Sans 17.5", color="#94a3b8")
 
     # Right header card
-    rc_w, rc_h = 495.0, 258.0
-    rc_x, rc_y = PAGE_W - M - rc_w, 24.0
+    rc_w, rc_h = 492.0, 250.0
+    rc_x, rc_y = PAGE_W - M - rc_w, 22.0
     ctx.save()
     rounded_rect(ctx, rc_x, rc_y, rc_w, rc_h, 14)
     ctx.set_source_rgba(1, 1, 1, 0.08)
@@ -427,7 +632,7 @@ def main() -> None:
     ctx.stroke()
     ctx.restore()
 
-    ry = rc_y + 12.0
+    ry = rc_y + 11.0
     ry += (
         draw_pango(
             ctx,
@@ -435,7 +640,7 @@ def main() -> None:
             rc_x + 18,
             ry,
             rc_w - 36,
-            font="Fira Sans Bold 15.5",
+            font="Fira Sans Bold 15.0",
             color="#38bdf8",
         )
         + 3.0
@@ -447,7 +652,7 @@ def main() -> None:
             rc_x + 18,
             ry,
             rc_w - 36,
-            font="Fira Mono Bold 16.5",
+            font="Fira Mono Bold 16.2",
             color="#ffffff",
         )
         + 3.0
@@ -459,10 +664,10 @@ def main() -> None:
             rc_x + 18,
             ry,
             rc_w - 36,
-            font="Fira Sans 14.3",
+            font="Fira Sans 14.0",
             color="#cbd5e1",
         )
-        + 9.0
+        + 8.0
     )
 
     mini_tools = [
@@ -472,7 +677,7 @@ def main() -> None:
         (7811, "Mug (7811)"),
     ]
     mt_w = (rc_w - 36 - 3 * 10) / 4.0
-    mt_h = 104.0
+    mt_h = 100.0
     for idx, (seed, lbl) in enumerate(mini_tools):
         tx = rc_x + 18 + idx * (mt_w + 10)
         draw_png(
@@ -492,74 +697,74 @@ def main() -> None:
             tx - 2,
             ry + mt_h + 3,
             mt_w + 4,
-            font="Fira Sans SemiBold 13.0",
+            font="Fira Sans SemiBold 12.8",
             color="#e2e8f0",
             align=Pango.Alignment.CENTER,
         )
 
     # =========================================================================
-    # HERO SUMMARY STRIP (y = 330 .. 486) + GLOBAL COLOR LEGEND (y = 498 .. 536)
+    # HERO SUMMARY STRIP (y = 318 .. 466) + COLOR ENCODING BAR (y = 476 .. 512)
     # =========================================================================
-    KPI_Y = 330.0
-    KPI_H = 156.0
+    KPI_Y = 318.0
+    KPI_H = 148.0
     kpis = [
         (
             C_OURS,
             "#eef2ff",
             "59.0% → 89.4%",
-            "Unseen-Tool Generalization (+30.4 pp)",
+            "Unseen-Tool Benchmark (+30.4 pp)",
             "Mean success across 48 held-out tools (including hammer, hook & fork families) via 256-tool scaling & asymmetric AC.",
         ),
         (
-            C_SCALE,
-            "#f0f9ff",
+            C_GAIN,
+            "#f0fdf4",
             "87.1% Zero-Shot",
-            "Out-of-Generator Topologies (n = 40)",
-            "Evaluated without retraining across novel contact heads (83.7%), branched/loop structures (89.3%), and everyday tools (89.3%).",
+            "40 Out-of-Generator Topologies",
+            "Transfers without retraining to novel heads (83.7%), branched/loop structures (89.3%), and 12 everyday tools (89.3%).",
         ),
         (
             C_MEM,
             "#f0fdfa",
             "0.5–2.0 s Window",
-            "Recurrent Horizon & Contact Identification",
-            "Short-term dynamics filtering suffices; under uniform initial postures, ~1.0 s of contact identifies tool length (R² = 0.71).",
+            "Memory & Dynamics Equivalence",
+            "Short-horizon dynamics filtering matches object-physics randomization (89.0% vs. 89.9%); ~1.0 s contact identifies length.",
         ),
         (
-            C_GAIN,
-            "#f0fdf4",
-            "0.1% → 66.5%",
-            "Omnidirectional & Curved Trajectories",
-            "85.0% zero-shot on double-bend S-curves; multi-directional path training resolves orthogonal 90° lateral pushing (+66.5 pp).",
+            C_FAIL,
+            "#fef2f2",
+            "−20.5 to −26.1 pp",
+            "Primary Open Limitations",
+            "Unobserved 2 cm object radii (63.3%), multi-prong rakes (68.9%), 1k-iter joint DR budget (66.7%), and sim-only contacts.",
         ),
     ]
-    kpi_gap = 22.0
+    kpi_gap = 20.0
     kpi_w = (UW - 3 * kpi_gap) / 4.0
     for i, (col, tint, big, head, desc) in enumerate(kpis):
         kx = M + i * (kpi_w + kpi_gap)
         ctx.save()
-        rounded_rect(ctx, kx, KPI_Y, kpi_w, KPI_H, 14)
+        rounded_rect(ctx, kx, KPI_Y, kpi_w, KPI_H, 13)
         ctx.set_source_rgb(*hex_rgb(tint))
         ctx.fill_preserve()
         r, g, b = hex_rgb(col)
-        ctx.set_source_rgba(r, g, b, 0.45)
+        ctx.set_source_rgba(r, g, b, 0.48)
         ctx.set_line_width(1.6)
         ctx.stroke()
-        rounded_rect(ctx, kx, KPI_Y, kpi_w, KPI_H, 14)
+        rounded_rect(ctx, kx, KPI_Y, kpi_w, KPI_H, 13)
         ctx.clip()
         ctx.rectangle(kx, KPI_Y, 9.0, KPI_H)
         ctx.set_source_rgb(r, g, b)
         ctx.fill()
         ctx.restore()
 
-        ky = KPI_Y + 11.0
+        ky = KPI_Y + 10.0
         ky += (
             draw_pango(
                 ctx,
                 f"<b>{big}</b>",
-                kx + 21,
+                kx + 20,
                 ky,
-                kpi_w - 32,
-                font="Fira Sans ExtraBold 32",
+                kpi_w - 30,
+                font="Fira Sans ExtraBold 30.5",
                 color=col,
             )
             + 2.0
@@ -568,83 +773,105 @@ def main() -> None:
             draw_pango(
                 ctx,
                 f"<b>{head}</b>",
-                kx + 21,
+                kx + 20,
                 ky,
-                kpi_w - 32,
-                font="Fira Sans Bold 17.5",
+                kpi_w - 30,
+                font="Fira Sans Bold 17.0",
                 color="#0f172a",
             )
-            + 3.0
+            + 2.5
         )
         draw_pango(
             ctx,
             desc,
-            kx + 21,
+            kx + 20,
             ky,
-            kpi_w - 32,
-            font="Fira Sans 14.8",
+            kpi_w - 30,
+            font="Fira Sans 14.3",
             color="#334155",
             line_spacing=1.12,
         )
 
-    # Global Color Encoding Bar
-    LEG_Y = KPI_Y + KPI_H + 12.0
-    LEG_H = 38.0
+    LEG_Y = KPI_Y + KPI_H + 10.0
+    LEG_H = 35.0
     ctx.save()
-    rounded_rect(ctx, M, LEG_Y, UW, LEG_H, 10)
+    rounded_rect(ctx, M, LEG_Y, UW, LEG_H, 9)
     ctx.set_source_rgb(1, 1, 1)
     ctx.fill_preserve()
     ctx.set_source_rgb(*hex_rgb("#cbd5e1"))
-    ctx.set_line_width(1.3)
+    ctx.set_line_width(1.2)
     ctx.stroke()
     ctx.restore()
 
     legend_items = [
-        ("#4338ca", "PointNet + LSTM (Shape + History)"),
-        ("#ea580c", "PointNet (Explicit Shape Only)"),
-        ("#0d9488", "LSTM (Interaction History Only)"),
-        ("#94a3b8", "Baseline / Prior Stage"),
+        ("#4338ca", "PointNet + LSTM (Joint)"),
+        ("#ea580c", "PointNet (Explicit Shape)"),
+        ("#0d9488", "LSTM (History Only)"),
+        ("#94a3b8", "Baseline / Reference"),
         ("#16a34a", "Significant Gain / Robust"),
-        ("#dc2626", "Significant Degradation"),
+        ("#dc2626", "Limitation / Degradation"),
     ]
-    lx = M + 20.0
-    lx += measure_pango("<b>COLOR ENCODING:</b>", 300, "Fira Sans Bold 15.2")[0] + 18.0
+    lx = M + 18.0
+    lx += measure_pango("<b>COLOR ENCODING:</b>", 300, "Fira Sans Bold 14.8")[0] + 16.0
     draw_pango(
         ctx,
         "<b>COLOR ENCODING:</b>",
-        M + 20.0,
-        LEG_Y + 9.5,
+        M + 18.0,
+        LEG_Y + 8.5,
         250,
-        font="Fira Sans Bold 15.2",
+        font="Fira Sans Bold 14.8",
         color="#0f172a",
     )
-    rem_w = (UW - (lx - M) - 16.0) / len(legend_items)
+    rem_w = (UW - (lx - M) - 14.0) / len(legend_items)
     for idx, (lcol, ltxt) in enumerate(legend_items):
         ix = lx + idx * rem_w
         ctx.save()
-        rounded_rect(ctx, ix, LEG_Y + 11.0, 16.0, 16.0, 4)
+        rounded_rect(ctx, ix, LEG_Y + 9.5, 15.0, 15.0, 4)
         ctx.set_source_rgb(*hex_rgb(lcol))
         ctx.fill()
         ctx.restore()
         draw_pango(
             ctx,
             f"<b>{ltxt}</b>",
-            ix + 22.0,
-            LEG_Y + 10.0,
-            rem_w - 24.0,
-            font="Fira Sans SemiBold 14.4",
+            ix + 21.0,
+            LEG_Y + 8.5,
+            rem_w - 23.0,
+            font="Fira Sans SemiBold 14.2",
             color="#1e293b",
         )
 
     # =========================================================================
-    # TWO-COLUMN BODY (y = 550 .. 3136, total = 2586 pt per column)
+    # COLUMN ZONE BANNERS (y = 523 .. 555)
     # =========================================================================
-    BODY_Y = LEG_Y + LEG_H + 14.0
-    CARD_GAP = 21.0
-    LX = M
-    RX = M + CW + G
-    PAD = 20.0
-    IW = CW - 2 * PAD
+    ZONE_Y = LEG_Y + LEG_H + 12.0
+    ZONE_H = 31.0
+    draw_zone_banner(
+        ctx,
+        LX,
+        ZONE_Y,
+        LW,
+        ZONE_H,
+        "I. PROBLEM FORMULATION, METHODOLOGY &amp; MECHANISTIC ANALYSIS",
+        "#334155",
+    )
+    draw_zone_banner(
+        ctx,
+        RX,
+        ZONE_Y,
+        RW,
+        ZONE_H,
+        "II. EXPERIMENTAL RESULTS, GENERALIZATION BENCHMARKS &amp; LIMITATIONS",
+        "#312e81",
+    )
+
+    # =========================================================================
+    # ASYMMETRIC TWO-COLUMN BODY (y = 566 .. 3034, total = 2468 pt per column)
+    # =========================================================================
+    BODY_Y = ZONE_Y + ZONE_H + 12.0  # 566.0
+    CARD_GAP = 18.0
+    PAD = 18.0
+    LIW = LW - 2 * PAD  # 877.6 pt
+    RIW = RW - 2 * PAD  # 1306.3 pt
 
     overflows: list[str] = []
 
@@ -654,39 +881,42 @@ def main() -> None:
         if used > card_h - 10.0:
             overflows.append(f"{name} overflowed ({used:.1f} > {card_h:.1f})")
 
+    # Left total: 696 + 18 + 858 + 18 + 878 = 2468 pt
+    # Right total: 976 + 18 + 656 + 18 + 800 = 2468 pt
+
     # -------------------------------------------------------------------------
-    # LEFT COLUMN — CARD 01 (820 pt)
+    # LEFT CARD 01 — Problem Formulation & Task Setup (696 pt)
     # -------------------------------------------------------------------------
-    c1_y, c1_h = BODY_Y, 820.0
+    c1_y, c1_h = BODY_Y, 696.0
     cy = draw_card(
         ctx,
         LX,
         c1_y,
-        CW,
+        LW,
         c1_h,
         "01",
-        "Problem Formulation & Experimental Setup",
-        C_OURS,
-        badge="Single-Tool Baseline: 95.7%",
+        "Problem & Task Formulation",
+        C_SCALE,
+        badge="Baseline: 95.7%",
     )
 
-    img_w, img_h = 340.0, 220.0
+    img_w, img_h = 285.0, 190.0
     draw_png(
-        ctx, REPO / "assets" / "panda-scene.png", LX + PAD, cy, img_w, img_h, radius=10, cover=True
+        ctx, REPO / "assets" / "panda-scene.png", LX + PAD, cy, img_w, img_h, radius=9, cover=True
     )
     cap_h = draw_pango(
         ctx,
-        "<i>Simulated 7-DoF Franka Panda with a rigidly mounted procedural tool pushing a 3 cm, 100 g cylinder in MuJoCo Warp (mjlab 1.6).</i>",
+        "<i>7-DoF Franka Panda + rigid procedural tool pushing a 3 cm, 100 g disk in MuJoCo Warp (mjlab 1.6).</i>",
         LX + PAD,
-        cy + img_h + 5.0,
+        cy + img_h + 4.5,
         img_w,
-        font="Fira Sans 14.2",
+        font="Fira Sans 13.4",
         color="#475569",
-        line_spacing=1.12,
+        line_spacing=1.11,
     )
 
-    tx = LX + PAD + img_w + 20.0
-    tw = IW - img_w - 20.0
+    tx = LX + PAD + img_w + 16.0
+    tw = LIW - img_w - 16.0
     ty = cy
     ty += (
         draw_callout(
@@ -694,285 +924,181 @@ def main() -> None:
             tx,
             ty,
             tw,
-            "<b>Research Question:</b> Does closed-loop planar pushing with <b>unseen end-effector geometries</b> require <span foreground='#ea580c'><b>explicit 3D shape conditioning</b></span>, <span foreground='#0d9488'><b>online adaptation from interaction history</b></span>, or <span foreground='#4338ca'><b>joint conditioning</b></span>?",
+            "<b>Research Question:</b> Does closed-loop planar pushing with <b>unseen end-effectors</b> require <span foreground='#ea580c'><b>explicit 3D geometry</b></span>, <span foreground='#0d9488'><b>online adaptation from history</b></span>, or <span foreground='#4338ca'><b>joint conditioning</b></span>?",
             accent=C_OURS,
             bg="#eef2ff",
-            font="Fira Sans 17.2",
+            font="Fira Sans 16.3",
         )
-        + 10.0
+        + 9.0
     )
     ty += draw_bullets(
         ctx,
         [
-            "<b>Contact Coupling:</b> Varying the <i>effector</i> alters moment arms (3.5–31 cm), multi-point contact faces, and concave cavities under non-prehensile sliding.",
-            "<b>Control &amp; Sensing:</b> 50 Hz differential-IK flange pose commands from proprioception, object centroid state, and 4 path waypoints (2–8 cm look-ahead; no F/T sensor).",
-            "<b>Confirmatory Protocol:</b> All 16 protocol versions, held-out tool splits, and 95% seed-bootstrap confidence intervals were pre-registered prior to test evaluation.",
+            "<b>Effector Coupling:</b> Varying the <i>pusher</i> alters moment arms (3.5–31 cm), multi-point faces, and concave cavities under sliding contact.",
+            "<b>50 Hz Control:</b> Differential-IK flange pose commands from proprioception, object centroid state, and 4 waypoints (2–8 cm; no F/T sensor).",
+            "<b>Pre-Registration:</b> All 16 protocol versions, tool splits, and 95% bootstrap CIs were frozen in <tt>protocol.py</tt> prior to evaluation.",
         ],
         tx,
         ty,
         tw,
-        accent=C_OURS,
-        font="Fira Sans 16.8",
+        accent=C_SCALE,
+        font="Fira Sans 16.0",
         gap=6.5,
     )
-    cy = max(cy + img_h + 5.0 + cap_h, ty) + 10.0
+    cy = max(cy + img_h + 4.5 + cap_h, ty) + 10.0
 
-    cy += draw_svg(ctx, CHARTS / "chart1_task_and_arch.svg", LX + PAD, cy, IW, 340.0) + 10.0
+    cy += draw_svg(ctx, CHARTS / "chart1_task_corridor.svg", LX + PAD, cy, LIW, 270.0) + 9.0
 
     cy += draw_callout(
         ctx,
         LX + PAD,
         cy,
-        IW,
-        "<b>Contact-Initialized Exploration:</b> Under pure reward shaping (<tt>limit</tt>–<tt>limit4</tt>), <span foreground='#dc2626'><b>10% of PPO seeds failed to discover contact (0% success)</b></span>. Initializing 50% of training episodes 3 mm pre-contact eliminated convergence failures (<span foreground='#15803d'><b>0/10 stalled seeds</b></span>), improving curved-path tracking from <b>85.0 ± 30.7% to <span foreground='#15803d'>95.7 ± 2.6%</span></b>.",
+        LIW,
+        "<b>Contact-Initialized Exploration:</b> Pure reward shaping exhibited a 10% seed-stalling rate; initializing 50% of training episodes 3 mm pre-contact eliminated convergence failures (<b>0/10 stalled</b>; curved tracking: <b>85.0% → <span foreground='#15803d'>95.7 ± 2.6%</span></b>).",
         accent=C_GAIN,
         bg="#f0fdf4",
-        font="Fira Sans 16.7",
+        font="Fira Sans 16.0",
     )
     check_fit("01", cy, c1_y, c1_h)
 
     # -------------------------------------------------------------------------
-    # LEFT COLUMN — CARD 02 (862 pt)
+    # LEFT CARD 02 — Method: Policy Spectrum, Scaling & Asymmetric RL (858 pt)
     # -------------------------------------------------------------------------
-    c2_y, c2_h = c1_y + c1_h + CARD_GAP, 862.0
+    c2_y, c2_h = c1_y + c1_h + CARD_GAP, 858.0
     cy = draw_card(
         ctx,
         LX,
         c2_y,
-        CW,
+        LW,
         c2_h,
         "02",
-        "Geometry Encoding vs. Recurrent Adaptation",
+        "Method: Architectures, Scaling & Asymmetric RL",
         C_OURS,
-        badge="Held-Out: 72.3% · Unseen: 56.4%",
+        badge="34 Tool Categories",
     )
 
-    cy += draw_svg(ctx, CHARTS / "chart2_ablation_and_v3.svg", LX + PAD, cy, IW, 426.0) + 13.0
+    cy += draw_svg(ctx, CHARTS / "chart2_method_and_splits.svg", LX + PAD, cy, LIW, 398.0) + 11.0
 
     cy += (
         draw_bullets(
             ctx,
             [
-                "<b>Complementary Modalities (v2, 16 Tools):</b> Concatenating ordered coordinates into an MLP overfits training tools (<b>81.5% vs. <span foreground='#dc2626'>18.0%</span></b> unseen families). <span foreground='#0d9488'><b>LSTM-Only</b></span> excels on coaxial tools (<b>91%</b>) via contact search, whereas <span foreground='#ea580c'><b>Explicit Shape</b></span> dominates on lateral lever arms (Spearman <b>ρ = −0.61, p = 0.002</b>).",
-                "<b>4-Factor PointNet Ablation (v3):</b> Per-episode cloud resampling with 2 mm jitter prevents ID memorization (<span foreground='#15803d'><b>+14.4 pp</b></span>) and PointNet pooling adds <span foreground='#15803d'><b>+9.7 pp</b></span> out-of-family, whereas <span foreground='#dc2626'><b>exact surface normals degrade transfer (−11.7 pp)</b></span> by acting as piecewise-constant geometric identifiers.",
-                "<b>End-to-End RL vs. Two-Phase RMA:</b> Distilling RMA from the stronger <tt>PointNet64-XYZ</tt> teacher improves training-tool performance (+8.0 pp) but yields no significant unseen-family gain (<b>+1.4 pp</b>, 95% CI includes 0), indicating partial observability of tool geometry from interaction trajectories alone.",
+                "<b>PointNet64-XYZ + Per-Episode Resampling:</b> Encodes 64 flange-frame surface coordinates via shared MLP + LayerNorm + symmetric max-pooling (no T-Net/BatchNorm), drawing fresh surface subsamples + 2 mm jitter each training episode to prevent cloud-as-ID memorization.",
+                "<b>Recurrent RL vs. Two-Phase RMA:</b> Contrasts end-to-end 256-unit LSTM RL (<span foreground='#0d9488'><b>LSTM Only</b></span> and <span foreground='#4338ca'><b>PointNet + LSTM</b></span>) against supervised Phase-2 RMA distillation (<tt>rma_xyz</tt> / <tt>rma_tcn_xyz</tt>) regressing the frozen teacher's 64-D shape latent from state-action trajectories.",
+                "<b>Multi-Tool Batched Simulation &amp; Stretched Bank:</b> Simulates up to 1,024 distinct convex-decomposed tool meshes across 16,384 parallel GPU worlds; constructs a <b>Stretched 256-tool bank</b> enriching lengths &gt; 25.3 cm and lever arms &gt; 11.4 cm.",
+                "<b>Asymmetric Critic &amp; Tolerance Curriculum (v10):</b> Supplies privileged cross-track state, 2–16 cm path look-ahead, and analytic descriptors exclusively to the training critic (<tt>pc_</tt>), paired with a per-world termination limit tightening from 3.5 → 2.5 cm (<tt>tc_</tt>).",
             ],
             LX + PAD,
             cy,
-            IW,
+            LIW,
             accent=C_OURS,
-            font="Fira Sans 17.4",
+            font="Fira Sans 16.2",
             gap=8.5,
         )
-        + 7.0
+        + 6.0
     )
 
     cy += draw_callout(
         ctx,
         LX + PAD,
         cy,
-        IW,
-        "<b>Out-of-Sample Confirmation (Protocol v4, 32 Untouched Tools, 10 Seeds):</b> Without retraining, <span foreground='#4338ca'><b>PointNet + LSTM</b></span> significantly outperforms both single-modality baselines on 16 seen-distribution tools (<b>57.9%</b>; <span foreground='#15803d'><b>+14.8 / +20.3 pp</b></span>), 8 hammers/hooks (<b>50.4%</b>; <span foreground='#15803d'><b>+19.0 / +15.6 pp</b></span>), and 8 unseen <b>fork</b> tools (<b>59.0%</b>; <span foreground='#15803d'><b>+22.7 / +13.2 pp</b></span>).",
+        LIW,
+        "<b>Strict Split &amp; Deployment Isolation:</b> All 48 held-out procedural tools and 40 out-of-generator tools were frozen prior to training; asymmetric privileged critic inputs (<tt>pc_</tt>) are discarded at evaluation time.",
         accent=C_OURS,
         bg="#eef2ff",
-        font="Fira Sans 16.9",
+        font="Fira Sans 15.8",
     )
     check_fit("02", cy, c2_y, c2_h)
 
     # -------------------------------------------------------------------------
-    # LEFT COLUMN — CARD 03 (862 pt)
+    # LEFT CARD 03 — Ablation & Mechanistic Memory Analysis (878 pt)
     # -------------------------------------------------------------------------
-    c3_y, c3_h = c2_y + c2_h + CARD_GAP, 862.0
+    c3_y, c3_h = c2_y + c2_h + CARD_GAP, 878.0
     cy = draw_card(
         ctx,
         LX,
         c3_y,
-        CW,
+        LW,
         c3_h,
         "03",
-        "Training Distribution Scaling & Taxonomy",
-        C_SCALE,
-        badge="Stretched 256: 82.1% · Shape +34.5 pp",
+        "Ablation & Mechanistic Memory Analysis",
+        C_MEM,
+        badge="Window: 0.5–2.0 s",
     )
 
-    cy += draw_svg(ctx, CHARTS / "chart3_scaling_and_ranking.svg", LX + PAD, cy, IW, 412.0) + 13.0
-
-    split_cards = [
-        (
-            C_SCALE,
-            "#f0f9ff",
-            "Training Bank (12 Families)",
-            "16 → 1,024 + Stretched 256\n9/12 heads at K=16; 12/12 at K≥64\n(box, sphere, scoop, prism…)",
-        ),
-        (
-            "#64748b",
-            "#f8fafc",
-            "Validation Split (16 Tools)",
-            "Seeds 200–207 (seen families)\nSeeds 300–307 (hammer, hook)\nGuided v3 encoder selection",
-        ),
-        (
-            C_OURS,
-            "#eef2ff",
-            "Confirmation Split (32 Tools)",
-            "Seeds 400–415 (seen families)\nSeeds 500–507 (hammer, hook)\nSeeds 600–607 (unseen fork)",
-        ),
-        (
-            C_MEM,
-            "#f0fdfa",
-            "Out-of-Generator (22 Families)",
-            "v12: ring, rake, notch, star\ntwo-arm, side-arm, closed loop\n+ 12 everyday tools (eval only)",
-        ),
-    ]
-    sw_gap = 12.0
-    sw = (IW - 3 * sw_gap) / 4.0
-    sh = 114.0
-    for i, (scol, sbg, stitle, sbody) in enumerate(split_cards):
-        sx = LX + PAD + i * (sw + sw_gap)
-        ctx.save()
-        rounded_rect(ctx, sx, cy, sw, sh, 9)
-        ctx.set_source_rgb(*hex_rgb(sbg))
-        ctx.fill_preserve()
-        ctx.set_source_rgb(*hex_rgb(scol))
-        ctx.set_line_width(1.4)
-        ctx.stroke()
-        ctx.restore()
-        sy = cy + 8.0
-        sy += (
-            draw_pango(
-                ctx,
-                f"<b>{stitle}</b>",
-                sx + 10,
-                sy,
-                sw - 20,
-                font="Fira Sans Bold 14.3",
-                color=scol,
-            )
-            + 3.5
-        )
-        draw_pango(
-            ctx,
-            sbody,
-            sx + 10,
-            sy,
-            sw - 20,
-            font="Fira Sans 13.7",
-            color="#1e293b",
-            line_spacing=1.13,
-        )
-    cy += sh + 13.0
+    cy += draw_svg(ctx, CHARTS / "chart3_ablation_and_memory.svg", LX + PAD, cy, LIW, 456.0) + 11.0
 
     cy += (
         draw_bullets(
             ctx,
             [
-                "<b>Instance Scaling Saturation (<span foreground='#15803d'>+19.0 pp</span>):</b> Expanding training diversity from 16 to <b>64 tools</b> (covering all 12 parametric head families) elevates 48-tool success from <b>59.0% to 78.0%</b>, with natural banks plateauing across 256 (76.0%) and 1,024 (78.7%) instances.",
-                "<b>Kinematic Reach Coverage:</b> Enriching 50% of the 256-tool bank beyond 25.3 cm length or 11.4 cm lever arm raises performance on 14 out-of-range test geometries from <span foreground='#dc2626'><b>30.8%</b></span> to <span foreground='#15803d'><b>73.3% (+14.7 pp vs. natural 256)</b></span> and aggregate test success to <b>82.1%</b>.",
+                "<b>4-Factor PointNet Ablation (v3):</b> Per-episode cloud resampling adds <span foreground='#15803d'><b>+14.4 pp</b></span> and PointNet pooling adds <span foreground='#15803d'><b>+9.7 pp</b></span> on unseen families, whereas <span foreground='#b91c1c'><b>exact surface normals degrade transfer (−11.7 pp)</b></span> by acting as piecewise-constant geometric identifiers.",
+                "<b>Sensor Robustness &amp; Spatial Attribution (v4, v6):</b> 5 mm noise, 5°/5 mm mount error, or single-view occlusion cost <span foreground='#15803d'><b>≤ 2.3 pp</b></span>. Hiding the contact head (<tt>support_only</tt>) degrades PointNet by <span foreground='#ea580c'><b>−37.3 to −40.0 pp</b></span> despite max-pooling selecting shaft points at 2.0× enrichment.",
+                "<b>Effective Recurrent Horizon &amp; Coaxial Search (v6, v7):</b> Periodic resets show <span foreground='#4338ca'><b>PointNet + LSTM</b></span> requires <span foreground='#15803d'><b>~0.5 s (25 steps)</b></span> and <span foreground='#0d9488'><b>LSTM Only</b></span> requires <b>1.0–2.0 s</b>; on the 13 cm offset lever (<tt>206</tt>), LSTM executes <b>3–6× higher lateral motion</b> early in the push to locate coaxial alignment.",
             ],
             LX + PAD,
             cy,
-            IW,
-            accent=C_SCALE,
-            font="Fira Sans 17.4",
-            gap=8.5,
+            LIW,
+            accent=C_MEM,
+            font="Fira Sans 16.1",
+            gap=8.0,
         )
-        + 7.0
+        + 6.0
     )
 
     cy += draw_callout(
         ctx,
         LX + PAD,
         cy,
-        IW,
-        "<b>Scale-Induced Policy Crossover:</b> At 256 training tools, feed-forward <span foreground='#ea580c'><b>PointNet</b></span> improves by <span foreground='#15803d'><b>+34.5 pp (41.3% → 75.8%)</b></span> to match <span foreground='#4338ca'><b>PointNet + LSTM (76.0%)</b></span>, whereas <span foreground='#0d9488'><b>LSTM-Only (61.0%)</b></span> trails by 15.0 pp—demonstrating that 16-tool recurrence largely compensated for limited shape diversity.",
-        accent=C_SHAPE,
-        bg="#fff7ed",
-        font="Fira Sans 16.9",
+        LIW,
+        "<b>Shared-Posture Identifiability (v6–v9):</b> Removing <i>t = 0</i> reset-height correlation (R²: 0.67 → <b>−0.02</b>) proves <span foreground='#15803d'><b>~1.0 s of physical contact</b></span> is needed to decode tool length (<b>R² = 0.71</b>). Hidden-state R² never exceeds instantaneous state <i>s<sub>t</sub></i>, showing memory filters <b>short-term contact dynamics</b> rather than storing static shape codes.",
+        accent=C_MEM,
+        bg="#f0fdfa",
+        font="Fira Sans 15.9",
     )
     check_fit("03", cy, c3_y, c3_h)
 
     # -------------------------------------------------------------------------
-    # RIGHT COLUMN — CARD 04 (842 pt)
+    # RIGHT CARD 04 — PROMINENT EXPERIMENTAL RESULTS I (976 pt)
     # -------------------------------------------------------------------------
-    c4_y, c4_h = BODY_Y, 842.0
+    c4_y, c4_h = BODY_Y, 976.0
     cy = draw_card(
         ctx,
         RX,
         c4_y,
-        CW,
+        RW,
         c4_h,
         "04",
-        "Mechanistic Analysis of Memory & Spatial Cues",
-        C_MEM,
-        badge="Horizon: 0.5–2.0 s · Contact: ~1.0 s",
-    )
-
-    cy += draw_svg(ctx, CHARTS / "chart4_memory_forensics.svg", RX + PAD, cy, IW, 426.0) + 12.0
-
-    cy += (
-        draw_bullets(
-            ctx,
-            [
-                "<b>Sensor Perturbation vs. Modality Ablation (v4, v6):</b> 5 mm surface noise, 5°/5 mm mount calibration error, or single-view partial clouds incur <span foreground='#15803d'><b>≤ 2.3 pp loss</b></span>. Conversely, substituting a mismatched cloud (<span foreground='#dc2626'><b>−75.4 pp</b></span>) or per-step LSTM resets (<span foreground='#dc2626'><b>−80.0 pp</b></span>, 88.0% → 8.0%) causes severe degradation.",
-                "<b>Effective Temporal Horizon (v6):</b> Periodic hidden-state resets show <span foreground='#4338ca'><b>PointNet + LSTM</b></span> recovers asymptotic performance within <span foreground='#15803d'><b>~0.5 s (25 steps)</b></span>, whereas <span foreground='#0d9488'><b>LSTM-Only</b></span> requires <b>1.0–2.0 s (50–100 steps)</b>; context beyond 2.0 s contributes &lt; 1.5 pp.",
-                "<b>Spatial Attribution vs. Max-Pool Salience (v6):</b> Removing contact-head points (<tt>support_only</tt>) degrades <span foreground='#ea580c'><b>PointNet by −37.3 to −40.0 pp</b></span> despite max-pooling selecting support-shaft points at <b>2.0×</b> enrichment, showing critical-point sets do not reflect causal action sensitivity.",
-            ],
-            RX + PAD,
-            cy,
-            IW,
-            accent=C_MEM,
-            font="Fira Sans 17.3",
-            gap=8.0,
-        )
-        + 7.0
-    )
-
-    cy += draw_callout(
-        ctx,
-        RX + PAD,
-        cy,
-        IW,
-        "<b>System Identification Under Uniform Initial Postures (v6–v9):</b> Eliminating <i>t = 0</i> reset-height correlation (length R²: 0.67 → <span foreground='#dc2626'><b>−0.02</b></span>) establishes that <span foreground='#15803d'><b>~1.0 s of physical contact</b></span> is required to decode tool length (<b>R² = 0.71</b>; tip width remains unidentifiable, R² &lt; 0). Because hidden-state R² never exceeds instantaneous state <i>s<sub>t</sub></i>, recurrence serves as a <b>short-horizon contact-dynamics filter</b> rather than a static shape accumulator.",
-        accent=C_MEM,
-        bg="#f0fdfa",
-        font="Fira Sans 16.6",
-    )
-    check_fit("04", cy, c4_y, c4_h)
-
-    # -------------------------------------------------------------------------
-    # RIGHT COLUMN — CARD 05 (872 pt)
-    # -------------------------------------------------------------------------
-    c5_y, c5_h = c4_y + c4_h + CARD_GAP, 872.0
-    cy = draw_card(
-        ctx,
-        RX,
-        c5_y,
-        CW,
-        c5_h,
-        "05",
-        "Asymmetric Critic, Curriculum & Structural Transfer",
+        "EXPERIMENTAL RESULTS I — Unseen & Out-of-Generator Tools",
         C_OURS,
         badge="48-Tool: 89.4% · Out-of-Gen: 87.1%",
+        prominent=True,
     )
 
-    cy += draw_svg(ctx, CHARTS / "chart5_v10_and_novel_tools.svg", RX + PAD, cy, IW, 392.0) + 10.0
+    cy += draw_svg(ctx, CHARTS / "chart4_main_results.svg", RX + PAD, cy, RIW, 374.0) + 9.0
 
-    strip_tools = [
-        (300, "Hammer (300)", "Unseen head", "#cbd5e1"),
-        (7101, "Ring (7101)", "85.5%", C_GAIN),
-        (7202, "Rake (7202)", "68.9% (min)", C_FAIL),
-        (7403, "Star (7403)", "87.5%", C_GAIN),
-        (7500, "Two-Arm (7500)", "89.5%", C_GAIN),
-        (7700, "Loop (7700)", "88.2%", C_GAIN),
-        (7801, "Wrench (7801)", "Everyday", C_OURS),
-        (7810, "Tongs (7810)", "Everyday", C_OURS),
-        (7811, "Mug (7811)", "Everyday", C_OURS),
+    # Master Quantitative Benchmark Table
+    cy += draw_results_table(ctx, RX + PAD, cy, RIW) + 9.0
+
+    # 11-Tool 3D MuJoCo Visual Showcase across the full 1306 pt width
+    showcase = [
+        (104, "Scoop (104)", "Train family", "#cbd5e1"),
+        (206, "Lever (206)", "13 cm offset", "#cbd5e1"),
+        (300, "Hammer (300)", "Unseen head", C_OURS_LT),
+        (301, "Hook (301)", "Unseen head", C_OURS_LT),
+        (600, "Fork (600)", "v4: 92.7%", C_GAIN),
+        (7101, "Ring (7101)", "v12: 85.5%", C_GAIN),
+        (7403, "Star (7403)", "v12: 87.5%", C_GAIN),
+        (7500, "Two-Arm (7500)", "v12: 89.5%", C_GAIN),
+        (7700, "Loop (7700)", "v12: 88.2%", C_GAIN),
+        (7801, "Wrench (7801)", "Everyday: 89.3%", C_OURS),
+        (7811, "Mug (7811)", "Everyday: 89.3%", C_OURS),
     ]
     tg = 8.0
-    tw_tile = (IW - (len(strip_tools) - 1) * tg) / len(strip_tools)
-    th_tile = 104.0
-    for idx, (seed, tname, tsub, bcol) in enumerate(strip_tools):
+    tw_tile = (RIW - (len(showcase) - 1) * tg) / len(showcase)
+    th_tile = 91.0
+    for idx, (seed, tname, tsub, bcol) in enumerate(showcase):
         tx = RX + PAD + idx * (tw_tile + tg)
-        bw = 2.2 if seed == 7202 else 1.5
         draw_png(
             ctx,
             TOOLS / f"tool_{seed}.png",
@@ -983,183 +1109,333 @@ def main() -> None:
             radius=8,
             cover=True,
             border=bcol,
-            border_w=bw,
+            border_w=1.5,
         )
-        scol = C_FAIL if seed == 7202 else (C_GAIN if bcol == C_GAIN else "#334155")
+        scol = C_GAIN if bcol == C_GAIN else (C_OURS if bcol == C_OURS else "#475569")
         draw_pango(
             ctx,
             f"<b>{tname}</b>\n<span foreground='{scol}'><b>{tsub}</b></span>",
             tx - 3,
             cy + th_tile + 3,
             tw_tile + 6,
-            font="Fira Sans 11.9",
+            font="Fira Sans 11.6",
             color="#0f172a",
             line_spacing=1.05,
             align=Pango.Alignment.CENTER,
         )
-    cy += th_tile + 40.0
+    cy += th_tile + 36.0
+
+    cy += draw_bullets(
+        ctx,
+        [
+            "<b>Scale Crossover &amp; Precision Gain:</b> Scaling from 16 to ≥ 64 tools adds <span foreground='#15803d'><b>+19.0 pp</b></span> and allows feed-forward <span foreground='#ea580c'><b>PointNet (+34.5 pp)</b></span> to match joint conditioning on single-stem tools, while stretched reach (<span foreground='#15803d'><b>+14.7 pp</b></span> on extended tools) plus asymmetric AC &amp; curriculum (<tt>v10</tt>) achieves <span foreground='#4338ca'><b>89.4 ± 1.7% (+7.3 pp, 95% CI [+3.8, +11.2])</b></span>.",
+            "<b>End-to-End Recurrence vs. Two-Phase RMA:</b> Supervised RMA distillation (<tt>rma_xyz</tt> / <tt>rma_tcn_xyz</tt>) reaches only <b>44.7% held-out / 32.5% unseen-family</b> (−14 to −26 pp vs. <span foreground='#4338ca'><b>PointNet + LSTM</b></span>) due to exploration mismatch between privileged teacher and student trajectories.",
+            "<b>Zero-Shot Structural &amp; Everyday Generalization (v12):</b> Without retraining, <tt>v10</tt> attains <span foreground='#4338ca'><b>87.1%</b></span> across 40 out-of-generator tools (≥ 80% on 33/40), outperforming memoryless PointNet by <span foreground='#15803d'><b>+44.8 pp on branched two-arm topologies</b></span> (89.5% vs. 44.7%) and reaching <b>89.3% across 12 everyday objects</b>.",
+        ],
+        RX + PAD,
+        cy,
+        RIW,
+        accent=C_OURS,
+        font="Fira Sans 15.8",
+        gap=6.0,
+    )
+    check_fit("04", cy, c4_y, c4_h)
+
+    # -------------------------------------------------------------------------
+    # RIGHT CARD 05 — PROMINENT EXPERIMENTAL RESULTS II (656 pt)
+    # -------------------------------------------------------------------------
+    c5_y, c5_h = c4_y + c4_h + CARD_GAP, 656.0
+    cy = draw_card(
+        ctx,
+        RX,
+        c5_y,
+        RW,
+        c5_h,
+        "05",
+        "EXPERIMENTAL RESULTS II — Unobserved Objects & Trajectories",
+        "#0f766e",
+        badge="Object DR: 89.9% · 90° Path: +66.5 pp",
+        prominent=True,
+    )
+
+    cy += (
+        draw_svg(ctx, CHARTS / "chart5_generalization_results.svg", RX + PAD, cy, RIW, 352.0) + 9.0
+    )
 
     cy += (
         draw_bullets(
             ctx,
             [
-                "<b>Asymmetric Critic &amp; Tolerance Curriculum (v10):</b> Because 61% of v5 failures occurred within 2.5–3.5 cm of the path (v9), providing privileged tracking state and geometric descriptors to the critic (<tt>pc_</tt>) alongside a per-environment 3.5 → 2.5 cm termination curriculum (<tt>tc_</tt>) elevates 48-tool test success to <span foreground='#4338ca'><b>89.4 ± 1.7% (+7.3 pp, 95% CI [+3.8, +11.2])</b></span>.",
-                "<b>Out-of-Generator Topologies (v12, n = 40):</b> Evaluates zero-shot at <span foreground='#4338ca'><b>87.1%</b></span> overall (≥ 80% on 33/40 tools), achieving <span foreground='#15803d'><b>89.3% on branched two-arm and closed-loop structures</b></span> (where memoryless <span foreground='#ea580c'><b>PointNet drops to 44.7%</b></span> on two-arm designs) and <span foreground='#15803d'><b>89.3% across 12 everyday tools</b></span>.",
+                "<b>Zero-Shot Object Transfer vs. Functional Equivalence of Memory and Dynamics DR (v11, v15):</b> Policies transfer zero-shot to 4 cm (<b>90.8%</b>), 300 g (<b>93.4%</b>), and hexagonal (<b>87.7%</b>) objects. Across a 5-seed 2×2 study (<tt>v15</tt>), randomizing disk radius, mass, and friction improves <span foreground='#ea580c'><b>memoryless PointNet by +4.8 to +6.7 pp (to 89.9% nominal)</b></span>—matching single-disk <span foreground='#4338ca'><b>PointNet + LSTM (89.0%)</b></span> with no additive gain when combined (−0.7 pp).",
+                "<b>Multi-Bend &amp; Omnidirectional Trajectory Tracking (v14, v16):</b> Forward-trained <tt>v10</tt> generalizes zero-shot to unseen double-bend <span foreground='#15803d'><b>S-curves (85.0%)</b></span> and 18–22 cm paths (<b>84.1%</b>). Multi-directional training (<tt>--vary-paths</tt>, ±90° straight / ±45° curved) elevates <b>45° tracking from 55.6% to <span foreground='#15803d'>92.3% (+36.7 pp)</span></b> and <b>orthogonal 90° pushing from <span foreground='#b91c1c'>0.1%</span> to <span foreground='#15803d'>66.5% (+66.5 pp)</span></b> (−3.4 pp nominal trade-off).",
             ],
             RX + PAD,
             cy,
-            IW,
-            accent=C_OURS,
-            font="Fira Sans 17.3",
-            gap=8.0,
+            RIW,
+            accent="#0f766e",
+            font="Fira Sans 15.9",
+            gap=7.0,
         )
-        + 7.0
+        + 6.0
     )
 
     cy += draw_callout(
         ctx,
         RX + PAD,
         cy,
-        IW,
-        "<b>Topological Generalization Limits:</b> Pairwise surface-distance novelty exhibits no correlation with degradation (Spearman ρ = −0.07, p = 0.65; furthest family <tt>two_arms</tt> reaches <b>89.5%</b>); remaining errors concentrate on multi-pronged <span foreground='#dc2626'><b>rakes (68.9%)</b></span>.",
-        accent=C_OURS,
-        bg="#eef2ff",
-        font="Fira Sans 16.8",
+        RIW,
+        "<b>Synthesis Across Generalization Axes:</b> Short-horizon recurrence (<span foreground='#4338ca'><b>89.0%</b></span>) and object-physics domain randomization (<span foreground='#ea580c'><b>89.9%</b></span>) act as <b>functional substitutes</b> for unmeasured dynamics, whereas large heading shifts require explicit multi-directional path diversity during training.",
+        accent="#0f766e",
+        bg="#f0fdfa",
+        font="Fira Sans 15.7",
     )
     check_fit("05", cy, c5_y, c5_h)
 
     # -------------------------------------------------------------------------
-    # RIGHT COLUMN — CARD 06 (830 pt)
+    # RIGHT CARD 06 — DEDICATED FAILURE MODES & LIMITATIONS CARD (800 pt)
     # -------------------------------------------------------------------------
-    c6_y, c6_h = c5_y + c5_h + CARD_GAP, 830.0
+    c6_y, c6_h = c5_y + c5_h + CARD_GAP, 800.0
     cy = draw_card(
         ctx,
         RX,
         c6_y,
-        CW,
+        RW,
         c6_h,
         "06",
-        "Object Dynamics & Trajectory Generalization",
-        C_SHAPE,
-        badge="90° Lateral: +66.5 pp · S-Curve: 85.0%",
+        "FAILURE MODES, LIMITATIONS & SIM-TO-REAL GAP",
+        C_FAIL,
+        badge="Diagnostic Audit Across 104 Tools",
+        prominent=True,
     )
-
-    cy += draw_svg(ctx, CHARTS / "chart6_objects_and_paths.svg", RX + PAD, cy, IW, 428.0) + 12.0
 
     cy += (
-        draw_bullets(
-            ctx,
-            [
-                "<b>Unobserved Object Variation (v11):</b> Policies observe only object centroid motion. Zero-shot transfer holds for 4 cm (<b>90.8%</b>), 300 g (<b>93.4%</b>), and hexagonal (<b>87.7%</b>) objects, but degrades on <span foreground='#dc2626'><b>2 cm disks (−26.1 pp</b></span>; unmodeled 1 cm rim offset) and <span foreground='#dc2626'><b>low friction μ = 0.4 (−10.7 pp)</b></span>; recurrence offers no gain on yaw-unstable boxes/rectangles (−2.6 pp).",
-                "<b>Omnidirectional &amp; Multi-Bend Paths (v14, v16):</b> Forward-trained policies transfer zero-shot to double-bend <span foreground='#15803d'><b>S-curves (85.0%)</b></span>, while multi-directional training (<tt>--vary-paths</tt>) resolves lateral failures: <b>45° improves from 55.6% to <span foreground='#15803d'>92.3% (+36.7 pp)</span></b> and <b>90° improves from <span foreground='#dc2626'>0.1%</span> to <span foreground='#15803d'>66.5% (+66.5 pp)</span></b>.",
-            ],
-            RX + PAD,
-            cy,
-            IW,
-            accent=C_SHAPE,
-            font="Fira Sans 17.3",
-            gap=8.0,
-        )
-        + 7.0
+        draw_svg(ctx, CHARTS / "chart6_failures_and_limitations.svg", RX + PAD, cy, RIW, 334.0)
+        + 10.0
     )
 
-    cy += draw_callout(
-        ctx,
-        RX + PAD,
-        cy,
-        IW,
-        "<b>Equivalence of Recurrence and Dynamics Randomization (v15, 5-Seed 2×2):</b> Randomizing disk radius, mass, and friction improves <span foreground='#ea580c'><b>memoryless PointNet by +4.8 to +6.7 pp (89.9% nominal)</b></span>—matching single-disk <span foreground='#4338ca'><b>PointNet + LSTM (89.0%)</b></span> with no additive gain when combined (−0.7 pp); joint object+path randomization (66.7%) remains under-converged at 1,000 iterations.",
-        accent=C_SHAPE,
-        bg="#fff7ed",
-        font="Fira Sans 16.6",
-    )
+    # 2 x 2 Structured Limitation Cards inside Card 06!
+    lim_gap_x, lim_gap_y = 14.0, 11.0
+    lim_w = (RIW - lim_gap_x) / 2.0
+    lim_h = 178.0
+
+    lim_items = [
+        (
+            "1. Discontinuous Contact Geometries &amp; Residual Near-Misses",
+            "Multi-pronged <b>rakes drop to <span foreground='#b91c1c'>68.9%</span></b> (tools 7202/7203: 55% and 48%) and wide flat blades (hoe, squeegee) to <b>73.0%</b> due to edge snagging and unstable multi-point sliding. Across all 48 test tools, <b>37% of residual <tt>v10</tt> failures (3.9% of all episodes)</b> remain 2.5–3.0 cm cross-track near-misses.",
+            True,  # embed red-framed Rake 7202 thumbnail!
+        ),
+        (
+            "2. Partial Observability of Unannounced Object Geometry &amp; Friction",
+            "Because policies observe object centroid position and velocity without visual radius or tactile feedback, a <b>2 cm disk incurs <span foreground='#b91c1c'>−26.1 pp</span></b> (contact occurs 1 cm later than expected) and <b>low friction (μ = 0.4) incurs <span foreground='#b91c1c'>−10.7 pp</span></b> via post-push sliding. Recurrence provides no zero-shot advantage on yaw-unstable rectangles (<b>−2.6 pp</b> vs. shape-only).",
+            False,
+        ),
+        (
+            "3. Joint Domain-Randomization Sample Budget &amp; Statistical Power",
+            "Simultaneously randomizing disk dynamics and omnidirectional path headings reduces success to <b><span foreground='#b91c1c'>66.7%</span> at 1,000 PPO iterations</b>; training curves gain +8.8 pp over iterations 800–1,000, indicating under-convergence rather than asymptotic capacity. Post-<tt>v5</tt> arms use <b>3 seeds</b> (5 in <tt>v15</tt>), limiting sensitivity below ~3 pp.",
+            False,
+        ),
+        (
+            "4. MuJoCo Warp Single-Contact Cap &amp; Hardware Transfer Gap",
+            "MuJoCo Warp caps cylinder–mesh pairs to one contact point: across <b>312 scripted pushes on 104 tools</b>, median drift vs. native MuJoCo is <b>0.11–0.15 cm</b>, but <b><span foreground='#d97706'>11.9% (37 pushes)</span> diverge &gt; 1.0 cm</b> on faceted/cylindrical edges. Real deployment requires online depth-cloud segmentation under occlusion and physical actuator latency compensation.",
+            False,
+        ),
+    ]
+
+    for idx, (ltitle, lbody, has_rake) in enumerate(lim_items):
+        col_i = idx % 2
+        row_i = idx // 2
+        bx = RX + PAD + col_i * (lim_w + lim_gap_x)
+        by = cy + row_i * (lim_h + lim_gap_y)
+
+        ctx.save()
+        rounded_rect(ctx, bx, by, lim_w, lim_h, 10)
+        ctx.set_source_rgb(*hex_rgb("#fffafa"))
+        ctx.fill_preserve()
+        ctx.set_source_rgba(*hex_rgb(C_FAIL), 0.35)
+        ctx.set_line_width(1.3)
+        ctx.stroke()
+        rounded_rect(ctx, bx, by, lim_w, lim_h, 10)
+        ctx.clip()
+        ctx.rectangle(bx, by, 6.0, lim_h)
+        ctx.set_source_rgb(*hex_rgb(C_FAIL))
+        ctx.fill()
+        ctx.restore()
+
+        inner_w = lim_w - 26.0 - (112.0 if has_rake else 0.0)
+        ly = by + 10.0
+        ly += (
+            draw_pango(
+                ctx,
+                f"<b>{ltitle}</b>",
+                bx + 15.0,
+                ly,
+                lim_w - 26.0,
+                font="Fira Sans Bold 16.0",
+                color=C_FAIL,
+            )
+            + 5.0
+        )
+        draw_pango(
+            ctx,
+            lbody,
+            bx + 15.0,
+            ly,
+            inner_w,
+            font="Fira Sans 15.1",
+            color="#1e293b",
+            line_spacing=1.15,
+        )
+        if has_rake:
+            rx_img = bx + lim_w - 108.0
+            ry_img = by + 34.0
+            draw_png(
+                ctx,
+                TOOLS / "tool_7202.png",
+                rx_img,
+                ry_img,
+                96.0,
+                104.0,
+                radius=8,
+                cover=True,
+                border=C_FAIL,
+                border_w=1.8,
+            )
+            draw_pango(
+                ctx,
+                "<b>Rake (7202): 55%</b>",
+                rx_img - 6,
+                ry_img + 106.0,
+                108.0,
+                font="Fira Sans Bold 11.5",
+                color=C_FAIL,
+                align=Pango.Alignment.CENTER,
+            )
+
+    cy += 2 * lim_h + lim_gap_y
     check_fit("06", cy, c6_y, c6_h)
 
     # =========================================================================
-    # FULL-WIDTH FOOTER: CONCLUSIONS, LIMITATIONS & REFERENCES
+    # FULL-WIDTH PROMINENT CARD 07: CONCLUSIONS & HARDWARE TRANSFER (y = 3052..3276)
     # =========================================================================
     left_end = c3_y + c3_h
     right_end = c6_y + c6_h
-    FOOT_Y = max(left_end, right_end) + 18.0
-    FOOT_H = PAGE_H - FOOT_Y - 32.0
+    CONC_Y = max(left_end, right_end) + 18.0
+    CONC_H = 228.0
+    conc_cy = draw_card(
+        ctx,
+        M,
+        CONC_Y,
+        UW,
+        CONC_H,
+        "07",
+        "CONCLUSIONS & HARDWARE TRANSFER PRIORITIES",
+        "#1e3a8a",
+        badge="Key Findings Across Protocols v2–v16",
+        prominent=True,
+    )
+
+    conc_gap = 16.0
+    conc_inner_w = UW - 2 * PAD
+    cbox_w = (conc_inner_w - 2 * conc_gap) / 3.0
+    cbox_h = 144.0
+
+    conclusions = [
+        (
+            C_OURS,
+            "#eef2ff",
+            "1. Explicit Geometry vs. Adaptation Across Scale",
+            "Under scarce diversity (16 tools), joint <span foreground='#4338ca'><b>PointNet64-XYZ + LSTM</b></span> outperforms single modalities (<b>+14–21 pp</b>) and two-phase RMA (<b>+14–26 pp</b>). Scaling to <b>≥ 64–256 stretched tools</b> lets feed-forward PointNet match joint conditioning on single-stem tools, whereas recurrence remains essential on <b>branched two-arm topologies (<span foreground='#15803d'>+44.8 pp</span>; 89.4% unseen, 87.1% out-of-gen.)</b>.",
+        ),
+        (
+            C_MEM,
+            "#f0fdfa",
+            "2. Mechanistic Role of Short-Horizon Memory",
+            "Shared-posture probes (<b>R²: −0.02 → 0.71</b> over <b>~1.0 s</b> of contact) and periodic hidden-state resets demonstrate that a <b>0.5–2.0 s</b> recurrent horizon filters <b>short-term contact dynamics</b> and executes coaxial search rather than storing static shape descriptors—acting as a <b>functional substitute for object-physics randomization (<span foreground='#4338ca'>89.0%</span> vs. <span foreground='#ea580c'>89.9%</span>)</b>.",
+        ),
+        (
+            C_GAIN,
+            "#f0fdf4",
+            "3. Priority Directions for Real-Robot Transfer",
+            "Residual deficits concentrate in unobserved 2 cm object radii (<span foreground='#b91c1c'><b>−26.1 pp</b></span>), multi-prong rake snagging (<b>68.9%</b>), and 1k-iteration joint-DR under-convergence (<b>66.7%</b>). Physical Franka deployment prioritizes <b>visual object-extent estimation</b>, online depth-cloud segmentation under occlusion, and <b>extended multi-task PPO budgets (&gt; 1,000 iterations)</b>.",
+        ),
+    ]
+
+    for idx, (ccol, cbg, ctitle, cbody) in enumerate(conclusions):
+        bx = M + PAD + idx * (cbox_w + conc_gap)
+        by = conc_cy
+        ctx.save()
+        rounded_rect(ctx, bx, by, cbox_w, cbox_h, 10)
+        ctx.set_source_rgb(*hex_rgb(cbg))
+        ctx.fill_preserve()
+        ctx.set_source_rgba(*hex_rgb(ccol), 0.42)
+        ctx.set_line_width(1.4)
+        ctx.stroke()
+        rounded_rect(ctx, bx, by, cbox_w, cbox_h, 10)
+        ctx.clip()
+        ctx.rectangle(bx, by, 7.0, cbox_h)
+        ctx.set_source_rgb(*hex_rgb(ccol))
+        ctx.fill()
+        ctx.restore()
+
+        ty_c = by + 9.0
+        ty_c += (
+            draw_pango(
+                ctx,
+                f"<b>{ctitle}</b>",
+                bx + 17.0,
+                ty_c,
+                cbox_w - 28.0,
+                font="Fira Sans Bold 16.5",
+                color=ccol,
+            )
+            + 4.0
+        )
+        draw_pango(
+            ctx,
+            cbody,
+            bx + 17.0,
+            ty_c,
+            cbox_w - 28.0,
+            font="Fira Sans 14.9",
+            color="#0f172a",
+            line_spacing=1.14,
+        )
+    check_fit("07", conc_cy + cbox_h, CONC_Y, CONC_H)
+
+    # =========================================================================
+    # COMPACT REFERENCES & STATISTICAL METHODOLOGY STRIP (y = 3288 .. 3344)
+    # =========================================================================
+    FOOT_Y = CONC_Y + CONC_H + 12.0
+    FOOT_H = PAGE_H - FOOT_Y - 26.0
 
     ctx.save()
-    rounded_rect(ctx, M, FOOT_Y, UW, FOOT_H, 14)
+    rounded_rect(ctx, M, FOOT_Y, UW, FOOT_H, 10)
     ctx.set_source_rgb(*hex_rgb("#0f172a"))
     ctx.fill()
     ctx.restore()
 
-    fx_l = M + 24.0
-    fw_l = UW * 0.62 - 36.0
-    fy = FOOT_Y + 13.0
-    fy += (
-        draw_pango(
-            ctx,
-            "<b>CONCLUSIONS &amp; LIMITATIONS</b>",
-            fx_l,
-            fy,
-            fw_l,
-            font="Fira Sans Bold 18",
-            color="#38bdf8",
-        )
-        + 5.0
-    )
     draw_pango(
         ctx,
-        "<b>1. Explicit Geometry vs. Adaptation:</b> Under limited shape diversity (16 tools), joint PointNet64-XYZ (per-episode resampling, normals omitted) + LSTM outperforms either modality alone (+14–21 pp) and two-phase RMA. At ≥ 64–256 stretched training tools, feed-forward PointNet matches joint conditioning on single-stem tools, while recurrence remains critical on branched two-arm topologies (89.5% vs. 44.7%).\n"
-        "<b>2. Role of Recurrent Memory:</b> A 0.5–2.0 s recurrent window filters short-term contact dynamics and executes coaxial contact search—acting as a functional substitute for object-physics randomization rather than encoding static shape descriptors beyond instantaneous contact posture (~1.0 s contact required under uniform initial postures).\n"
-        "<b>3. Limitations:</b> Validated in simulation only (native MuJoCo vs. Warp contact discrepancy: 0.11–0.15 cm median drift over 312 pushes); unobserved 2 cm object radii (−22 to −26 pp), multi-prong rakes (68.9%), and extended training budgets (&gt; 1,000 iterations) for joint object-and-path randomization remain open for hardware transfer.",
-        fx_l,
-        fy,
-        fw_l,
-        font="Fira Sans 14.6",
-        color="#e2e8f0",
-        line_spacing=1.13,
-    )
-
-    div_x = M + UW * 0.62
-    ctx.move_to(div_x, FOOT_Y + 16.0)
-    ctx.line_to(div_x, FOOT_Y + FOOT_H - 16.0)
-    ctx.set_source_rgba(1, 1, 1, 0.18)
-    ctx.set_line_width(1.2)
-    ctx.stroke()
-
-    fx_r = div_x + 22.0
-    fw_r = UW * 0.38 - 44.0
-    ry_f = FOOT_Y + 13.0
-    ry_f += (
-        draw_pango(
-            ctx,
-            "<b>REFERENCES &amp; STATISTICAL METHODOLOGY</b>",
-            fx_r,
-            ry_f,
-            fw_r,
-            font="Fira Sans Bold 18",
-            color="#a78bfa",
-        )
-        + 5.0
-    )
-    draw_pango(
-        ctx,
-        "• <b>Qi et al.</b>, <i>PointNet: Deep Learning on Point Sets for 3D Classification</i>, CVPR 2017.\n"
-        "• <b>Ze et al.</b>, <i>3D Diffusion Policy: Generalizable Visuomotor Policy Learning</i>, RSS 2024.\n"
-        "• <b>Kumar et al.</b>, <i>RMA: Rapid Motor Adaptation for Legged Robots</i>, RSS 2021.\n"
-        "• <b>Pinto et al.</b>, <i>Asymmetric Actor Critic for Image-Based Robot Learning</i>, RSS 2018.\n"
-        "• <b>Rudin et al.</b>, <i>Learning to Walk in Minutes Using Massively Parallel Deep RL</i>, CoRL 2021.\n"
-        "• <b>Evaluation Rigor:</b> 16 pre-registered protocols · 16,384 parallel GPU worlds · 256 frozen paths/tool · 95% bootstrap CIs.",
-        fx_r,
-        ry_f,
-        fw_r,
-        font="Fira Sans 14.4",
+        "<span foreground='#a78bfa'><b>REFERENCES &amp; STATISTICAL METHODOLOGY:</b></span>  "
+        "<b>[1]</b> Qi et al., <i>PointNet: Deep Learning on Point Sets</i>, CVPR 2017.   "
+        "<b>[2]</b> Kumar et al., <i>RMA: Rapid Motor Adaptation</i>, RSS 2021.   "
+        "<b>[3]</b> Pinto et al., <i>Asymmetric Actor Critic for Robot Learning</i>, RSS 2018.\n"
+        "<b>[4]</b> Rudin et al., <i>Massively Parallel Deep RL</i>, CoRL 2021.   "
+        "<b>[5]</b> Ze et al., <i>3D Diffusion Policy</i>, RSS 2024.   "
+        "<span foreground='#38bdf8'><b>|   Protocol Rigor:</b></span> 16 pre-registered protocols (<tt>protocol.py</tt>) · 16,384 GPU worlds · 256 frozen evaluation trajectories/tool · 95% bootstrap CIs.",
+        M + 18.0,
+        FOOT_Y + 9.0,
+        UW - 36.0,
+        font="Fira Sans 13.3",
         color="#cbd5e1",
-        line_spacing=1.14,
+        line_spacing=1.18,
     )
 
     surface.finish()
     print(
-        f"left_end={left_end:.1f}, right_end={right_end:.1f}, FOOT_Y={FOOT_Y:.1f}, FOOT_H={FOOT_H:.1f}, PAGE_H={PAGE_H:.1f}"
+        f"left_end={left_end:.1f}, right_end={right_end:.1f}, CONC_Y={CONC_Y:.1f}, FOOT_Y={FOOT_Y:.1f}, FOOT_H={FOOT_H:.1f}, PAGE_H={PAGE_H:.1f}"
     )
-    if FOOT_H < 140.0:
+    if FOOT_H < 48.0:
         overflows.append(f"Footer compressed ({FOOT_H:.1f} pt)")
     if overflows:
         raise AssertionError("Layout overflow detected:\n  " + "\n  ".join(overflows))
