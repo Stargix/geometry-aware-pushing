@@ -2293,6 +2293,39 @@ Bold: the interval excludes zero.
 - **Limits.** Three seeds per arm. The baselines were evaluated in earlier jobs on the same
   scenario file, so GPU contact simulation adds a little noise between jobs.
 
+### Object contact diagnostics
+
+Set `OBJECT_DIAGNOSTICS=1` for `deploy/ucloud/run.sh evaluate` to record
+tool-object contact and object orientation in each path trace. Run the same
+checkpoint, tool and frozen scenarios with and without an object probe, then
+compare the matching evaluation folders:
+
+```bash
+python scripts/analyze_object_failures.py --baseline 'BASELINE_GLOB' --probe 'OBJECT_PROBE_GLOB' --out outputs/object_diagnostics.json
+```
+
+The summaries are descriptive. Contact duration is measured in policy-step
+units and previous evaluation traces must be rerun to record contacts. Only
+steps up to the first latched success are counted; failures use the full horizon.
+The sensor samples force across substeps and the final contact flag. Very weak
+or cancelling contact forces can be missed, so this is a simulator diagnostic,
+not a tactile signal available to the policy.
+
+To run the frozen v10 protocol on UCloud with its 48 test tools and each of the
+provided PointNet+LSTM checkpoints (no training), first ensure the frozen scenario
+file and checkpoints exist, then run:
+
+```bash
+bash deploy/ucloud/object_diagnostics.sh outputs/object_diagnostics_v17 \
+  outputs/scenarios/path_eval_seed2002_n128.json CHECKPOINT_SEED1 CHECKPOINT_SEED2 CHECKPOINT_SEED3
+```
+
+The output folder must be new. Each object is compared with the normal disk on
+the same tools, scenarios and checkpoints. Larger shapes can be invalid at a
+tool's initial pose: those pairs are excluded and listed in the JSON. The output
+contains per-tool, per-path and per-checkpoint descriptive measures. For a quick
+pilot use `EVAL_TOOLS="200 201"` before running the complete set.
+
 ### Running on UCloud
 
 `deploy/ucloud` sets up and runs the baseline on a UCloud GPU job. All results

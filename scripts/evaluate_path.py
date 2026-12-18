@@ -31,6 +31,7 @@ from effector_geometry.geometry_encoder import (
 )
 from effector_geometry.mjlab_scene import mesh_parts, start_posture, validate_start
 from effector_geometry.model import Tool
+from effector_geometry.object_diagnostics import add_object_contact_sensor, contact_during_step
 from effector_geometry.paths import load_scenarios
 from effector_geometry.policies import (
     POLICIES,
@@ -105,6 +106,8 @@ def evaluate_family(args, tool, params):
         pushed_object=probe_object(args.probe),
     )
     cfg.seed = args.seed
+    if args.object_diagnostics:
+        add_object_contact_sensor(cfg)
     if args.probe in CLOUD_PROBES:
         count, channels = POINT_CLOUD_LAYOUTS[geometry_mode_for_policy(args.policy, True)]
         fixed = None
@@ -140,6 +143,8 @@ def evaluate_family(args, tool, params):
     disk = raw.scene["disk"].data
     origins = raw.scene.env_origins[:, :2]
     trace = []
+    contact_trace, rotation_trace = [], []
+    success_steps = torch.full((len(params),), -1, dtype=torch.long, device=args.device)
     latent_errors = []
     interval = memory_reset_interval(args.probe)
     if interval is not None and not hasattr(actor_mod, "reset"):
@@ -165,6 +170,13 @@ def evaluate_family(args, tool, params):
                 state_snaps.append(state[:, :state_dim].half().cpu().clone())
             observations, _, _, _ = env.step(actions)
             trace.append((disk.root_link_pos_w[:, :2] - origins).cpu().clone())
+            if args.object_diagnostics:
+                active = contact_during_step(raw.scene["tool_disk_contact"])
+                contact_trace.append(active.cpu().clone())
+                rotation_trace.append(disk.root_link_quat_w.cpu().clone())
+                success_steps = torch.where(
+                    (success_steps < 0) & command.tracker.succeeded, step, success_steps
+                )
             if (
                 z_target is not None
                 and actor_mod is not None
@@ -190,6 +202,10 @@ def evaluate_family(args, tool, params):
     else:
         lat_arr = None
     paths = (command.points - origins[:, None, :]).cpu().numpy()
+    if args.object_diagnostics:
+        result["contact_trace"] = torch.stack(contact_trace).numpy()
+        result["object_quat_w"] = torch.stack(rotation_trace).numpy()
+        result["success_step"] = success_steps.cpu().numpy()
     env.close()
     hidden = None
     if hidden_snaps:
@@ -227,6 +243,10 @@ def main():
         "for every evaluation of a multi-tool checkpoint",
     )
     parser.add_argument("--seed", type=int, default=123)
+    parser.add_argument(
+        "--object-diagnostics", action="store_true",
+        help="Record tool-object contact and object orientation for each policy step",
+    )
     parser.add_argument("--clip-actions", type=float, default=1.0)
     parser.add_argument(
         "--probe",
@@ -329,6 +349,7 @@ def main():
         "clip_actions": args.clip_actions,
         "probe": args.probe,
         "save_hidden": args.save_hidden,
+        "object_diagnostics": args.object_diagnostics,
         "start_posture": str(args.start_posture) if args.start_posture else None,
         "start_offset_m": list(offset) if offset is not None else None,
         "pushed_object": asdict(pushed) if pushed is not None else None,
@@ -338,6 +359,10 @@ def main():
         result, trace, paths, lat_arr, hidden = evaluate_family(args, tool, params)
         report["families"][family] = result
         npz_payload = {"trace": trace, "path": paths}
+        if args.object_diagnostics:
+            npz_payload["contact"] = result.pop("contact_trace")
+            npz_payload["object_quat_w"] = result.pop("object_quat_w")
+            npz_payload["success_step"] = result.pop("success_step")
         if lat_arr is not None:
             npz_payload["latent_error"] = lat_arr
         np.savez(args.out / f"{family}_traces.npz", **npz_payload)

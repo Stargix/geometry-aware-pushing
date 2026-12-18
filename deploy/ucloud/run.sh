@@ -68,6 +68,9 @@ PROBE="${PROBE:-}"
 # Recurrent policies: save the hidden state of this many episodes per path type
 # (evaluate_path.py --save-hidden, for scripts/analyze_hidden_state.py); empty saves none.
 SAVE_HIDDEN="${SAVE_HIDDEN:-}"
+# Set to 1 to record tool-object contact and orientation during evaluation.
+object_diagnostics=()
+if [ "${OBJECT_DIAGNOSTICS:-0}" = 1 ]; then object_diagnostics+=(--object-diagnostics); fi
 # The start_shared probes' posture (JSON from scripts/shared_start_posture.py, which
 # names its probe); set it together with PROBE=start_shared or start_shared_in_range.
 START_POSTURE="${START_POSTURE:-}"
@@ -247,6 +250,7 @@ case "$stage" in
         make_scenarios
         set_name="$(basename "$SCENARIOS" .json)${CLIP_ACTIONS:+_clip$CLIP_ACTIONS}"
         set_name+="${PROBE:+_probe-$PROBE}"
+        if [ "${OBJECT_DIAGNOSTICS:-0}" = 1 ]; then set_name+="_objectdiag"; fi
         for checkpoint in "${@:2}"; do
             run="$(basename "$(dirname "$checkpoint")")"
             name="${run}_$(basename "$checkpoint" .pt)"
@@ -274,7 +278,7 @@ case "$stage" in
                             --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
                             --tool-seed "$tool" --mesh-parts ${geometry[@]+"${geometry[@]}"} \
                             ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} ${PROBE:+--probe "$PROBE"} \
-                            ${SAVE_HIDDEN:+--save-hidden "$SAVE_HIDDEN"} \
+                            ${SAVE_HIDDEN:+--save-hidden "$SAVE_HIDDEN"} ${object_diagnostics[@]+"${object_diagnostics[@]}"} \
                             ${START_POSTURE:+--start-posture "$START_POSTURE"} \
                             --out "outputs/eval/${name}_tool${tool}_${set_name}_$stamp"
                     done
@@ -284,7 +288,7 @@ case "$stage" in
                         --scenarios "$SCENARIOS" --checkpoint "$checkpoint" \
                         --tool-seed "$TOOL_SEED" ${geometry[@]+"${geometry[@]}"} \
                         ${CLIP_ACTIONS:+--clip-actions "$CLIP_ACTIONS"} ${PROBE:+--probe "$PROBE"} \
-                        ${SAVE_HIDDEN:+--save-hidden "$SAVE_HIDDEN"} \
+                        ${SAVE_HIDDEN:+--save-hidden "$SAVE_HIDDEN"} ${object_diagnostics[@]+"${object_diagnostics[@]}"} \
                         ${START_POSTURE:+--start-posture "$START_POSTURE"} \
                         --out "outputs/eval/${name}_${set_name}_$stamp"
                     ;;
