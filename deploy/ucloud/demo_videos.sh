@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Clips for the interactive demo (scripts/render_demo.py): one push per test tool and policy.
 #
-#   bash deploy/ucloud/demo_videos.sh [OUT] [LIMIT]   # default outputs/demo; LIMIT: clips (pilot)
+#   [SHARD=K/N] bash deploy/ucloud/demo_videos.sh [OUT] [LIMIT]   # default outputs/demo; LIMIT: clips (pilot)
 #
 # Run in a job after setup.sh. Safe to run again: recorded clips are kept, so an interrupted
-# recording continues where it stopped. The policies are fixed here (see render_demo.py's
-# docstring for why these seeds); the path set is the protocol's evaluation set.
+# recording continues where it stopped. SHARD splits the clips between N jobs that record into
+# the same folder at the same time (job K takes clip numbers K modulo N; default 0/1, all).
+# The policies are fixed here (see render_demo.py's docstring for why these seeds); the path
+# set is the protocol's evaluation set.
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${1:-outputs/demo}"
@@ -18,9 +20,9 @@ PATHS=outputs/scenarios/path_eval_seed2002_n128.json
 NEW_PATHS=outputs/scenarios/new_paths_seed2002_n128.json
 
 mkdir -p outputs/ucloud_logs
-log="outputs/ucloud_logs/demo_videos_$(date +%Y%m%d-%H%M%S).log"
+log="outputs/ucloud_logs/demo_videos_$(date +%Y%m%d-%H%M%S)-$(hostname)-$$.log"  # jobs on other machines can share a PID
 exec > >(tee -a "$log") 2>&1
-echo "Demo clips, commit $(git rev-parse --short HEAD 2>/dev/null || echo unknown), log $log"
+echo "Demo clips, shard ${SHARD:-0/1}, commit $(git rev-parse --short HEAD 2>/dev/null || echo unknown), log $log"
 
 # MIG slices have no OpenGL: fall back to software rendering if EGL does not work.
 probe='import mujoco
@@ -54,5 +56,5 @@ echo "varied: $varied"
 
 "$PYTHON" scripts/render_demo.py --panda-xml "$PANDA_XML" --paths "$PATHS" --new-paths "$NEW_PATHS" \
     --final "$final" --varied "$varied" --eval-root outputs/eval --out "$OUT" \
-    ${LIMIT:+--limit "$LIMIT"}
+    --shard "${SHARD:-0/1}" ${LIMIT:+--limit "$LIMIT"}
 du -sh "$OUT"
