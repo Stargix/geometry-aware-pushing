@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pick a tool: geometry-aware pushing</title>
+<style>
+:root{
+  --ink:#0f172a; --sub:#475569; --faint:#94a3b8; --rule:#cbd5e1; --paper:#f8fafc; --card:#ffffff;
+  --ours:#4338ca; --ours-lt:#eef2ff; --shape:#ea580c; --shape-lt:#fff7ed; --mem:#0d9488; --mem-lt:#f0fdfa;
+  --stage:#111a33;
+  --sans:"Segoe UI",system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 var(--sans)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--ours);outline-offset:2px}
+
+.app{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(400px,1fr);height:100vh}
+
+/* ---------- stage ---------- */
+.stage{display:flex;flex-direction:column;gap:14px;padding:22px 26px;min-width:0;overflow:auto}
+.top h1{font-size:26px;line-height:1.15;margin:0;letter-spacing:-.01em}
+.top p{margin:4px 0 0;color:var(--sub);max-width:70ch}
+.screens{display:grid;gap:12px;grid-template-columns:1fr}
+.screens.two{grid-template-columns:1fr 1fr}
+.screen{margin:0;min-width:0}
+.frame{position:relative;background:var(--stage);border-radius:10px;overflow:hidden;aspect-ratio:4/3}
+.frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--stage)}
+.frame .empty{position:absolute;inset:0;display:grid;place-items:center;color:#cbd5e1;padding:24px;text-align:center}
+.tagline{position:absolute;left:10px;top:10px;background:rgba(15,23,42,.78);color:#fff;font-size:12px;padding:3px 8px;border-radius:5px}
+.cap{padding:10px 2px 0}
+.cap .name{font-size:19px;font-weight:700;margin:0}
+.cap .name small{font-weight:400;color:var(--sub);font-size:15px}
+.cap .meta{color:var(--sub);margin:2px 0 0}
+.outcome{display:flex;gap:8px;align-items:baseline;margin:8px 0 0;font-weight:600}
+.outcome .ico{flex:none;width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font-size:13px;color:#fff;transform:translateY(4px)}
+.outcome.ok .ico{background:var(--mem)} .outcome.bad .ico{background:var(--shape)} .outcome.none .ico{background:var(--faint)}
+.measured{margin:4px 0 0;color:var(--sub)}
+.measured b{color:var(--ink)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{border:1px solid var(--rule);background:var(--card);border-radius:8px;padding:7px 12px;cursor:pointer}
+.btn:hover{border-color:var(--ours)}
+.btn[aria-pressed=true]{background:var(--ours);border-color:var(--ours);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.hint{color:var(--faint);font-size:12.5px;margin-left:auto}
+.note{color:var(--sub);font-size:13px;margin:0;max-width:80ch}
+
+/* ---------- panel ---------- */
+.panel{border-left:1px solid var(--rule);background:var(--card);display:flex;flex-direction:column;min-height:0}
+.controls{padding:18px 20px 12px;border-bottom:1px solid var(--rule);display:grid;gap:12px}
+.field{display:grid;gap:6px}
+.field>span{font-size:12px;font-weight:700;color:var(--sub);text-transform:uppercase;letter-spacing:.06em}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--rule);background:var(--card);border-radius:999px;padding:5px 12px;cursor:pointer;font-size:14px}
+.chip:hover:not(:disabled){border-color:var(--ours)}
+.chip[aria-pressed=true]{background:var(--ours);border-color:var(--ours);color:#fff}
+.chip:disabled{opacity:.4;cursor:not-allowed}
+.desc{font-size:13px;color:var(--sub);margin:0}
+.tally{font-size:13.5px;margin:0}
+.tally b{font-variant-numeric:tabular-nums}
+
+.tools{overflow:auto;padding:6px 20px 24px;flex:1}
+.group h2{font-size:14px;margin:16px 0 2px}
+.group h2 small{font-weight:400;color:var(--sub)}
+.group p{font-size:12.5px;color:var(--sub);margin:0 0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.tile{position:relative;display:block;width:100%;padding:0;border:2px solid transparent;border-radius:8px;background:none;cursor:pointer;text-align:left}
+.tile .thumb{display:block;aspect-ratio:1/1;border-radius:6px;overflow:hidden;background:var(--stage)}
+.tile img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;transform:scale(1.55);transform-origin:50% 32%;display:block}
+.tile .lbl{display:block;font-size:12px;line-height:1.25;padding:3px 1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .lbl i{font-style:normal;color:var(--faint)}
+.tile .mark{position:absolute;right:4px;top:4px;width:19px;height:19px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;box-shadow:0 0 0 2px var(--stage)}
+.tile .mark.ok{background:var(--mem)} .tile .mark.bad{background:var(--shape)} .tile .mark.none{background:#64748b}
+.tile:hover .thumb{box-shadow:0 0 0 2px var(--rule)}
+.tile[aria-current=true]{border-color:var(--ours)}
+.tile.pinned::after{content:"pinned";position:absolute;left:4px;top:4px;background:var(--ours);color:#fff;font-size:10px;padding:1px 5px;border-radius:4px}
+.tile.skip .thumb{opacity:.4}
+.tile:disabled{cursor:not-allowed}
+.tile:disabled .thumb{opacity:.28}
+.tile:disabled .lbl{color:var(--faint)}
+
+@media (max-width:980px){
+  .app{grid-template-columns:1fr;height:auto}
+  .panel{border-left:0;border-top:1px solid var(--rule)}
+  .screens.two{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="stage" aria-live="polite">
+    <header class="top">
+      <h1>Pushing with a tool the robot has never held</h1>
+      <p>Pick a tool, a path and an object. The policy sees the tool's shape as 64 surface points and remembers
+         how the object has moved so far. It never sees which object it is pushing.</p>
+    </header>
+    <div class="screens" id="screens"></div>
+    <div class="bar">
+      <button class="btn" id="replay" type="button">Replay <kbd>R</kbd></button>
+      <button class="btn" id="speed" type="button" aria-pressed="false">Half speed</button>
+      <button class="btn" id="pin" type="button" aria-pressed="false">Pin to compare <kbd>P</kbd></button>
+      <span class="hint">← → next tool · Space pause</span>
+    </div>
+    <p class="note">Each video is one simulated episode, so it shows behaviour, not a success rate. The rate
+       under it, where it exists, is the saved evaluation over 128 episodes of that tool on that kind of path.
+       Success means the object stays within 2.5 cm of the path, passes all four checkpoints and comes to rest
+       at the end.</p>
+  </main>
+
+  <aside class="panel" aria-label="Choose a clip">
+    <div class="controls">
+      <div class="field"><span>Policy</span><div class="seg" id="policies"></div><p class="desc" id="policyDesc"></p></div>
+      <div class="field"><span>Path</span><div class="seg" id="paths"></div></div>
+      <div class="field"><span>Object</span><div class="seg" id="objects"></div><p class="desc" id="objectDesc"></p></div>
+      <p class="tally" id="tally"></p>
+    </div>
+    <div class="tools" id="tools"></div>
+  </aside>
+</div>
+
+<script>
+const DATA = /*DATA*/null;
+
+const POLICIES = {
+  final: {label: "Best policy", desc: "Memory (LSTM) plus the tool's shape, trained with 256 tools on straight and curved paths (training seed 2)."},
+  varied: {label: "Varied-path policy", desc: "The same recipe, also trained on paths turned to the side and longer curves (protocol v16, training seed 3)."},
+};
+const PATHS = {curve: "Curve", straight: "Straight", turned_90: "Turned 90°"};
+const OBJECTS = {"": "Training disk", disk_small: "Small disk", disk_large: "Large disk", light: "Light", heavy: "Heavy",
+  slippery: "Slippery", grippy: "Grippy", square: "Square", rectangle: "Rectangle", hexagon: "Hexagon"};
+const GROUPS = [
+  ["held-out", "Held-out tools", "The training generator's shapes, but tools it was never trained on."],
+  ["hammer or hook", "Hammers and hooks", "Head shapes that never appeared in training."],
+  ["fork", "Forks", "A further head family, never trained on."],
+  ["control", "Control", "The training generator again, new seeds: the baseline for the groups below."],
+  ["new head", "New heads", "Ring, rake, notch and star heads on the usual supports."],
+  ["new structure", "New structures", "Two arms, a side arm, or a closed loop instead of one support."],
+  ["everyday object", "Everyday tools", "Simplified spatula, wrench, cane, brush, ladle, mug and others."],
+];
+
+const clipKey = (p, path, obj, tool) => `${p}_${path}${obj ? "_" + obj : ""}_${tool}`;
+const clip = (p, path, obj, tool) => DATA.clips[clipKey(p, path, obj, tool)];
+const pathAvail = (p, path) => DATA.tools_ids.some(t => clip(p, path, "", t));
+const objAvail = (p, path, obj) => DATA.tools_ids.some(t => clip(p, path, obj, t));
+const toolName = t => DATA.tools[t].name;
+const bends = t => ({"0bends": "straight support", "1bends": "1 bend", "2bends": "2 bends", "3bends": "3 bends"}[DATA.tools[t].bends] || "");
+
+function outcomeText(c) {
+  if (!c) return ["none", "–", "Not recorded for this combination."];
+  if (c.skipped) return ["none", "–", "Not recorded: the tool would touch this object at its start (not evaluated either)."];
+  const o = c.outcome.replace(/^failure:\s*/, "");
+  if (o === "success") return ["ok", "✓", "Success in this episode"];
+  let m;
+  if ((m = o.match(/cross-track ([\d.]+) cm/))) return ["bad", "✕", `Failed: the object left the path by up to ${m[1]} cm (limit 2.5 cm)`];
+  if ((m = o.match(/checkpoints (\d+)\/(\d+)/))) return ["bad", "✕", `Failed: only ${m[1]} of ${m[2]} checkpoints reached`];
+  if (o === "no stable finish") return ["bad", "✕", "Failed: reached the end, but the object did not come to rest"];
+  return ["bad", "✕", "Failed: " + o];
+}
+
+const state = {policy: "final", path: "curve", obj: "", tool: 203, slow: false, pinned: null};
+
+/* ---------- controls ---------- */
+function chips(el, entries, current, onPick, enabled) {
+  el.replaceChildren(...entries.map(([k, label]) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.textContent = label;
+    b.setAttribute("aria-pressed", String(k === current));
+    b.disabled = !enabled(k);
+    b.onclick = () => onPick(k);
+    return b;
+  }));
+}
+
+function fixState() {
+  if (!pathAvail(state.policy, state.path)) state.path = Object.keys(PATHS).find(p => pathAvail(state.policy, p));
+  if (!objAvail(state.policy, state.path, state.obj)) state.obj = "";
+  const c = clip(state.policy, state.path, state.obj, state.tool);
+  if (!c) state.tool = DATA.tools_ids.find(t => clip(state.policy, state.path, state.obj, t));
+}
+
+function renderControls() {
+  chips(document.getElementById("policies"), Object.entries(POLICIES).map(([k, v]) => [k, v.label]), state.policy,
+    k => { state.policy = k; update(); }, () => true);
+  document.getElementById("policyDesc").textContent = POLICIES[state.policy].desc;
+  chips(document.getElementById("paths"), Object.entries(PATHS), state.path,
+    k => { state.path = k; update(); }, k => pathAvail(state.policy, k));
+  chips(document.getElementById("objects"), Object.entries(OBJECTS), state.obj,
+    k => { state.obj = k; update(); }, k => objAvail(state.policy, state.path, k));
+  const od = DATA.objects[state.obj] || "";
+  document.getElementById("objectDesc").textContent = (od.charAt(0).toUpperCase() + od.slice(1)).replace(/^Push a/, "A") +
+    (Object.keys(OBJECTS).some(o => o && !objAvail(state.policy, state.path, o)) ? ". Other objects were recorded for the best policy on the curve and the straight path." : ".");
+
+  const here = DATA.tools_ids.map(t => clip(state.policy, state.path, state.obj, t)).filter(c => c && !c.skipped);
+  const ok = here.filter(c => c.outcome === "success").length;
+  document.getElementById("tally").innerHTML =
+    `In this selection, <b>${ok} of ${here.length}</b> single episodes succeeded.`;
+}
+
+/* ---------- tool grid ---------- */
+const tiles = new Map();
+function buildGrid() {
+  const root = document.getElementById("tools");
+  for (const [g, title, text] of GROUPS) {
+    const ids = DATA.tools_ids.filter(t => DATA.tools[t].group === g);
+    if (!ids.length) continue;
+    const sec = document.createElement("section"); sec.className = "group";
+    sec.innerHTML = `<h2>${title} <small>${ids.length} tools</small></h2><p>${text}</p>`;
+    const grid = document.createElement("div"); grid.className = "grid";
+    for (const t of ids) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "tile";
+      b.innerHTML = `<span class="thumb"><img alt="" loading="lazy" decoding="async"></span>` +
+        `<span class="lbl">${toolName(t)} <i>#${t}</i></span><span class="mark" aria-hidden="true"></span>`;
+      b.onclick = () => { state.tool = t; update(); };
+      grid.append(b); tiles.set(t, b);
+    }
+    sec.append(grid); root.append(sec);
+  }
+}
+
+function renderGrid() {
+  for (const [t, b] of tiles) {
+    const c = clip(state.policy, state.path, state.obj, t);
+    const [cls, glyph, text] = outcomeText(c);
+    const img = b.querySelector("img");
+    const still = c && c.still ? c.still : (clip(state.policy, state.path, "", t) || clip("final", "curve", "", t)).still;
+    if (img.getAttribute("src") !== still) img.src = still;
+    const mark = b.querySelector(".mark"); mark.className = "mark " + cls; mark.textContent = glyph;
+    b.disabled = !c;
+    b.classList.toggle("skip", !!(c && c.skipped));
+    b.setAttribute("aria-current", String(t === state.tool));
+    b.classList.toggle("pinned", !!state.pinned && state.pinned.tool === t && clipKey(state.pinned.policy, state.pinned.path, state.pinned.obj, t) === clipKey(state.policy, state.path, state.obj, t));
+    b.setAttribute("aria-label", `${toolName(t)}, tool ${t}, ${DATA.tools[t].group}: ${text}`);
+  }
+}
+
+/* ---------- stage ---------- */
+function screen(sel, tag) {
+  const c = clip(sel.policy, sel.path, sel.obj, sel.tool);
+  const [cls, glyph, text] = outcomeText(c);
+  const fig = document.createElement("figure"); fig.className = "screen";
+  const frame = document.createElement("div"); frame.className = "frame";
+  if (c && c.video) {
+    const v = document.createElement("video");
+    v.src = c.video; v.poster = c.still; v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
+    v.playbackRate = state.slow ? 0.5 : 1;
+    v.setAttribute("aria-label", `Video: ${toolName(sel.tool)} pushing the ${OBJECTS[sel.obj].toLowerCase()} along the ${PATHS[sel.path].toLowerCase()} path`);
+    frame.append(v);
+  } else {
+    frame.innerHTML = `<div class="empty">${text}</div>`;
+  }
+  if (tag) { const s = document.createElement("span"); s.className = "tagline"; s.textContent = tag; frame.append(s); }
+  const t = DATA.tools[sel.tool];
+  const m = c && c.measured;
+  const cap = document.createElement("figcaption"); cap.className = "cap";
+  cap.innerHTML =
+    `<p class="name">${toolName(sel.tool)} <small>tool ${sel.tool} · ${GROUPS.find(g => g[0] === t.group)[1].toLowerCase()} · ${bends(sel.tool)}</small></p>` +
+    `<p class="meta">${POLICIES[sel.policy].label} · ${PATHS[sel.path].toLowerCase()} path · ${OBJECTS[sel.obj].toLowerCase()}</p>` +
+    `<p class="outcome ${cls}"><span class="ico" aria-hidden="true">${glyph}</span><span>${text}</span></p>` +
+    `<p class="measured">${m ? `Saved evaluation: <b>${Math.round(m.success * 100)} %</b> success over ${m.episodes} episodes` :
+      (c && !c.skipped ? `No saved evaluation for this tool ${sel.obj ? "with this object" : "on this path"}.` : "")}</p>`;
+  fig.append(frame, cap);
+  return fig;
+}
+
+function renderStage() {
+  const el = document.getElementById("screens");
+  const cur = {policy: state.policy, path: state.path, obj: state.obj, tool: state.tool};
+  const same = state.pinned && JSON.stringify(state.pinned) === JSON.stringify(cur);
+  if (state.pinned && !same) {
+    el.className = "screens two";
+    el.replaceChildren(screen(state.pinned, "Pinned"), screen(cur, "Selected"));
+  } else {
+    el.className = "screens";
+    el.replaceChildren(screen(cur, state.pinned ? "Pinned" : ""));
+  }
+  syncStart();
+  const pin = document.getElementById("pin");
+  pin.setAttribute("aria-pressed", String(!!state.pinned));
+  pin.firstChild.textContent = state.pinned ? "Unpin " : "Pin to compare ";
+  document.getElementById("speed").setAttribute("aria-pressed", String(state.slow));
+}
+
+function videos() { return [...document.querySelectorAll("#screens video")]; }
+function syncStart() {
+  const vs = videos();
+  vs.forEach(v => { v.currentTime = 0; v.playbackRate = state.slow ? 0.5 : 1; v.play().catch(() => {}); });
+}
+
+/* ---------- glue ---------- */
+function update(push = true) {
+  fixState();
+  renderControls(); renderGrid(); renderStage();
+  if (push) history.replaceState(null, "", `#${state.policy}/${state.path}/${state.obj || "disk"}/${state.tool}`);
+}
+
+function readHash() {
+  const [p, path, obj, tool] = location.hash.slice(1).split("/");
+  if (POLICIES[p]) state.policy = p;
+  if (PATHS[path]) state.path = path;
+  if (obj in OBJECTS || obj === "disk") state.obj = obj === "disk" ? "" : obj;
+  if (DATA.tools[tool]) state.tool = +tool;
+}
+
+function stepTool(d) {
+  const ids = [...tiles.keys()].filter(t => clip(state.policy, state.path, state.obj, t));
+  const i = ids.indexOf(state.tool);
+  state.tool = ids[(i + d + ids.length) % ids.length];
+  update();
+  tiles.get(state.tool).scrollIntoView({block: "nearest"});
+}
+
+document.getElementById("replay").onclick = syncStart;
+document.getElementById("speed").onclick = () => { state.slow = !state.slow; renderStage(); };
+document.getElementById("pin").onclick = () => {
+  state.pinned = state.pinned ? null : {policy: state.policy, path: state.path, obj: state.obj, tool: state.tool};
+  renderGrid(); renderStage();
+};
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "ArrowRight") { e.preventDefault(); stepTool(1); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); stepTool(-1); }
+  else if (e.key === "r" || e.key === "R") syncStart();
+  else if (e.key === "p" || e.key === "P") document.getElementById("pin").click();
+  else if (e.key === " " && !e.target.closest("button")) {
+    e.preventDefault();
+    const vs = videos(); const paused = vs.some(v => v.paused);
+    vs.forEach(v => paused ? v.play() : v.pause());
+  }
+});
+
+DATA.tools_ids = Object.keys(DATA.tools).map(Number);
+buildGrid();
+readHash();
+update(false);
+addEventListener("hashchange", () => { readHash(); update(false); });
+</script>
+</body>
+</html>
