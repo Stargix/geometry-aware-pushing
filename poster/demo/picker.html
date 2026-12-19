@@ -44,6 +44,11 @@ button{font:inherit;color:inherit}
 .btn:hover{border-color:var(--ours)}
 .btn[aria-pressed=true]{background:var(--ours);border-color:var(--ours);color:#fff}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+.frame .scrub{position:absolute;left:10px;right:10px;bottom:8px;width:auto;accent-color:var(--ours);opacity:.9}
+.frame .loading{position:absolute;inset:0;display:grid;place-items:center;color:#cbd5e1}
+.cams{display:none;gap:6px;align-items:center}
+.cams.on{display:flex}
+.cams span{font-size:13px;color:var(--sub)}
 .hint{color:var(--faint);font-size:12.5px;margin-left:auto}
 .note{color:var(--sub);font-size:13px;margin:0;max-width:80ch}
 
@@ -102,6 +107,11 @@ button{font:inherit;color:inherit}
       <button class="btn" id="replay" type="button">Replay <kbd>R</kbd></button>
       <button class="btn" id="speed" type="button" aria-pressed="false">Half speed</button>
       <button class="btn" id="pin" type="button" aria-pressed="false">Pin to compare <kbd>P</kbd></button>
+      <button class="btn" id="view3d" type="button" aria-pressed="false" hidden>3D view <kbd>3</kbd></button>
+      <span class="cams" id="cams"><span>Camera:</span>
+        <button class="btn" type="button" data-cam="video">As in the video</button>
+        <button class="btn" type="button" data-cam="top">From above</button>
+        <button class="btn" type="button" data-cam="side">From the side</button></span>
       <span class="hint">← → next tool · Space pause</span>
     </div>
     <p class="note">Each video is one simulated episode, so it shows behaviour, not a success rate. The rate
@@ -121,8 +131,28 @@ button{font:inherit;color:inherit}
   </aside>
 </div>
 
+<script>/*VIEWER3D*/</script>
 <script>
 const DATA = /*DATA*/null;
+
+/* ---------- 3D clips: loaded as scripts, so the page also works from disk (file://) ---------- */
+const HAS3D = !!window.Viewer3D;
+window.DEMO3D = {meshes: {}, clips: {}, mesh(h, v, f) { this.meshes[h] = [v, f]; }, clip(k, d) { this.clips[k] = d; }};
+const scripts = new Map();
+function loadScript(src) {
+  if (!scripts.has(src)) scripts.set(src, new Promise((ok, fail) => {
+    const el = document.createElement("script"); el.src = src; el.onload = ok;
+    el.onerror = () => fail(new Error("cannot load " + src)); document.head.append(el);
+  }));
+  return scripts.get(src);
+}
+async function load3d(key, file) {
+  await loadScript(file);
+  const data = DEMO3D.clips[key];
+  await Promise.all([...new Set(data.geoms.filter(g => g.mesh).map(g => g.mesh))].map(h => loadScript(`3d/mesh_${h}.js`)));
+  return data;
+}
+const viewers = [];  // one WebGL view per screen, reused (browsers allow only a few contexts)
 
 const POLICIES = {
   final: {label: "Best policy", desc: "Memory (LSTM) plus the tool's shape, trained with 256 tools on straight and curved paths (training seed 2)."},
@@ -160,7 +190,7 @@ function outcomeText(c) {
   return ["bad", "✕", "Failed: " + o];
 }
 
-const state = {policy: "final", path: "curve", obj: "", tool: 203, slow: false, pinned: null};
+const state = {policy: "final", path: "curve", obj: "", tool: 203, slow: false, pinned: null, view: "video"};
 
 /* ---------- controls ---------- */
 function chips(el, entries, current, onPick, enabled) {
@@ -226,8 +256,10 @@ function renderGrid() {
     const c = clip(state.policy, state.path, state.obj, t);
     const [cls, glyph, text] = outcomeText(c);
     const img = b.querySelector("img");
-    const still = c && c.still ? c.still : (clip(state.policy, state.path, "", t) || clip("final", "curve", "", t)).still;
-    if (img.getAttribute("src") !== still) img.src = still;
+    // A left-out or unrecorded clip borrows a still of the same tool (a pilot folder may have none).
+    const other = [c, clip(state.policy, state.path, "", t), clip("final", "curve", "", t)].find(x => x && x.still);
+    const still = other ? other.still : stillOf[t];
+    if (still && img.getAttribute("src") !== still) img.src = still;
     const mark = b.querySelector(".mark"); mark.className = "mark " + cls; mark.textContent = glyph;
     b.disabled = !c;
     b.classList.toggle("skip", !!(c && c.skipped));
@@ -238,12 +270,29 @@ function renderGrid() {
 }
 
 /* ---------- stage ---------- */
-function screen(sel, tag) {
+function screen(sel, tag, slot) {
   const c = clip(sel.policy, sel.path, sel.obj, sel.tool);
   const [cls, glyph, text] = outcomeText(c);
   const fig = document.createElement("figure"); fig.className = "screen";
   const frame = document.createElement("div"); frame.className = "frame";
-  if (c && c.video) {
+  if (state.view === "3d" && c && c.scene3d) {
+    const key = clipKey(sel.policy, sel.path, sel.obj, sel.tool);
+    const v = viewers[slot] || (viewers[slot] = Viewer3D.create(frame));
+    v.attach(frame);
+    const wait = document.createElement("div"); wait.className = "loading"; wait.textContent = "Loading the 3D scene…";
+    const scrub = document.createElement("input");
+    scrub.type = "range"; scrub.min = 0; scrub.max = 1000; scrub.value = 0; scrub.className = "scrub";
+    scrub.setAttribute("aria-label", "Position in the episode");
+    scrub.oninput = () => { v.setPlaying(false); v.seek(scrub.value / 1000); };
+    v.onFrame = (f, n) => { scrub.value = Math.round(1000 * f / Math.max(1, n - 1)); };
+    frame.append(wait, scrub);
+    if (v.key === key) { wait.remove(); }
+    else load3d(key, c.scene3d).then(data => {
+      if (v.key === key) return;
+      if (v.key) v.keepNextView();  // keep the visitor's camera when switching clips
+      v.key = key; v.show(data, DEMO3D.meshes); v.setRate(state.slow ? 0.5 : 1); wait.remove();
+    }).catch(err => { wait.textContent = err.message; });
+  } else if (c && c.video) {
     const v = document.createElement("video");
     v.src = c.video; v.poster = c.still; v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
     v.playbackRate = state.slow ? 0.5 : 1;
@@ -272,11 +321,16 @@ function renderStage() {
   const same = state.pinned && JSON.stringify(state.pinned) === JSON.stringify(cur);
   if (state.pinned && !same) {
     el.className = "screens two";
-    el.replaceChildren(screen(state.pinned, "Pinned"), screen(cur, "Selected"));
+    el.replaceChildren(screen(state.pinned, "Pinned", 0), screen(cur, "Selected", 1));
   } else {
     el.className = "screens";
-    el.replaceChildren(screen(cur, state.pinned ? "Pinned" : ""));
+    el.replaceChildren(screen(cur, state.pinned ? "Pinned" : "", 0));
   }
+  const has3d = HAS3D && [cur, state.pinned].some(s => s && (clip(s.policy, s.path, s.obj, s.tool) || {}).scene3d);
+  const b3 = document.getElementById("view3d");
+  b3.hidden = !HAS3D; b3.disabled = !has3d;
+  b3.setAttribute("aria-pressed", String(state.view === "3d"));
+  document.getElementById("cams").classList.toggle("on", state.view === "3d" && has3d);
   syncStart();
   const pin = document.getElementById("pin");
   pin.setAttribute("aria-pressed", String(!!state.pinned));
@@ -285,9 +339,11 @@ function renderStage() {
 }
 
 function videos() { return [...document.querySelectorAll("#screens video")]; }
+function shownViewers() { return viewers.filter(v => document.getElementById("screens").contains(v.canvas)); }
 function syncStart() {
   const vs = videos();
   vs.forEach(v => { v.currentTime = 0; v.playbackRate = state.slow ? 0.5 : 1; v.play().catch(() => {}); });
+  shownViewers().forEach(v => { v.setRate(state.slow ? 0.5 : 1); v.restart(); });
 }
 
 /* ---------- glue ---------- */
@@ -314,6 +370,8 @@ function stepTool(d) {
 }
 
 document.getElementById("replay").onclick = syncStart;
+document.getElementById("view3d").onclick = () => { state.view = state.view === "3d" ? "video" : "3d"; renderStage(); };
+document.querySelectorAll("[data-cam]").forEach(b => b.onclick = () => shownViewers().forEach(v => v.resetView(b.dataset.cam)));
 document.getElementById("speed").onclick = () => { state.slow = !state.slow; renderStage(); };
 document.getElementById("pin").onclick = () => {
   state.pinned = state.pinned ? null : {policy: state.policy, path: state.path, obj: state.obj, tool: state.tool};
@@ -325,14 +383,19 @@ addEventListener("keydown", e => {
   else if (e.key === "ArrowLeft") { e.preventDefault(); stepTool(-1); }
   else if (e.key === "r" || e.key === "R") syncStart();
   else if (e.key === "p" || e.key === "P") document.getElementById("pin").click();
-  else if (e.key === " " && !e.target.closest("button")) {
+  else if (e.key === "3" && !document.getElementById("view3d").disabled) document.getElementById("view3d").click();
+  else if (e.key === " " && !e.target.closest("button,input")) {
     e.preventDefault();
-    const vs = videos(); const paused = vs.some(v => v.paused);
+    const vs = videos(), ws = shownViewers();
+    const paused = vs.some(v => v.paused) || ws.some(w => !w.playing);
     vs.forEach(v => paused ? v.play() : v.pause());
+    ws.forEach(w => w.setPlaying(paused));
   }
 });
 
 DATA.tools_ids = Object.keys(DATA.tools).map(Number);
+const stillOf = {};  // any still of each tool, for its thumbnail
+for (const c of Object.values(DATA.clips)) if (c.still) stillOf[c.still.match(/_(\d+)\.jpg$/)[1]] ??= c.still;
 buildGrid();
 readHash();
 update(false);

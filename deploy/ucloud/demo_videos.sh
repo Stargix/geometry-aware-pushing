@@ -2,6 +2,7 @@
 # Clips for the interactive demo (scripts/render_demo.py): one push per test tool and policy.
 #
 #   [SHARD=K/N] bash deploy/ucloud/demo_videos.sh [OUT] [LIMIT]   # default outputs/demo; LIMIT: clips (pilot)
+#   STATES=1: also record each clip's 3D motion (OUT/3d); CLIPS='pattern,...': only matching clips
 #
 # Run in a job after setup.sh. Safe to run again: recorded clips are kept, so an interrupted
 # recording continues where it stopped. SHARD splits the clips between N jobs that record into
@@ -22,7 +23,7 @@ NEW_PATHS=outputs/scenarios/new_paths_seed2002_n128.json
 mkdir -p outputs/ucloud_logs
 log="outputs/ucloud_logs/demo_videos_$(date +%Y%m%d-%H%M%S)-$(hostname)-$$.log"  # jobs on other machines can share a PID
 exec > >(tee -a "$log") 2>&1
-echo "Demo clips, shard ${SHARD:-0/1}, commit $(git rev-parse --short HEAD 2>/dev/null || echo unknown), log $log"
+echo "Demo clips${STATES:+ with 3D}${CLIPS:+ ($CLIPS)}, shard ${SHARD:-0/1}, commit $(git rev-parse --short HEAD 2>/dev/null || echo unknown), log $log"
 
 # MIG slices have no OpenGL: fall back to software rendering if EGL does not work.
 probe='import mujoco
@@ -56,5 +57,5 @@ echo "varied: $varied"
 
 "$PYTHON" scripts/render_demo.py --panda-xml "$PANDA_XML" --paths "$PATHS" --new-paths "$NEW_PATHS" \
     --final "$final" --varied "$varied" --eval-root outputs/eval --out "$OUT" \
-    --shard "${SHARD:-0/1}" ${LIMIT:+--limit "$LIMIT"}
+    --shard "${SHARD:-0/1}" ${LIMIT:+--limit "$LIMIT"} ${STATES:+--states} ${CLIPS:+--clips "$CLIPS"}
 du -sh "$OUT"

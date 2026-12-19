@@ -31,6 +31,12 @@ of that checkpoint, tool and scenario file exists (``--eval-root``), the measure
 that kind of path over its 128 episodes (for an object, the saved v11 probe evaluation; it
 exists for the 48 test tools). A single episode shows behaviour, not a success rate.
 
+With ``--states`` every clip also gets its 3D motion (``scene_export.py``) in ``OUT/3d``, from
+the same episode as its video, for the page's rotatable view; its entry names the file
+(``scene3d``). Clips recorded earlier without it are not recorded again (that would replace
+their videos): give such a run a new ``--out``. ``--clips`` restricts a run to clip names
+matching shell patterns (a pilot).
+
 Existing clips are kept: run the script again to finish an interrupted recording. Several jobs
 can record into the same folder at once, each with its own ``--shard K/N`` (clip number modulo
 N): every clip's entry is its own file in ``meta/``, and ``index.json`` is rebuilt from them
@@ -42,6 +48,7 @@ after each clip (written under a temporary name, then renamed).
 """
 
 import argparse
+import fnmatch
 import json
 import os
 import sys
@@ -51,6 +58,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render_rollouts as rr  # noqa: E402  (sets the EGL defaults before MuJoCo is imported)
+from scene_export import SceneRecorder  # noqa: E402
 from effector_geometry.mjlab_scene import mesh_parts, start_posture, validate_start  # noqa: E402
 from effector_geometry.paths import load_scenarios  # noqa: E402
 from effector_geometry.probes import OBJECT_PROBES, PROBES, probe_object  # noqa: E402
@@ -149,6 +157,8 @@ def main():
     parser.add_argument("--limit", type=int, help="Record at most this many new clips (testing)")
     parser.add_argument("--shard", default="0/1", help="K/N: record only clips whose number is K modulo N")
     parser.add_argument("--steps", type=int, default=rr.STEPS, help="Shorter only for testing")
+    parser.add_argument("--states", action="store_true", help="Also record each clip's 3D motion")
+    parser.add_argument("--clips", help="Comma-separated name patterns, e.g. 'final_curve_7*' (pilot)")
     args = parser.parse_args()
     # rollout() reads these from its arguments, as render_rollouts.py passes them.
     args.distance, args.azimuth, args.elevation = 0.9, 230.0, -28.0
@@ -194,14 +204,24 @@ def main():
         if not entry.exists():
             return False
         data = json.loads(entry.read_text())
-        return data.get("skipped") or all((args.out / data[f]).exists() for f in ("video", "still"))
+        if data.get("skipped"):
+            return True
+        files = ("video", "still", "scene3d") if args.states else ("video", "still")
+        return all(f in data and (args.out / data[f]).exists() for f in files)
+
+    patterns = [p.strip() for p in args.clips.split(",")] if args.clips else None
+
+    def wanted(key):
+        return patterns is None or any(fnmatch.fnmatchcase(key, p) for p in patterns)
 
     def write_index():
         index["clips"] = {f.stem: json.loads(f.read_text()) for f in sorted(meta.glob("*.json"))}
         write_json(index_file, index)  # after every clip: safe to stop
 
     recorded = 0
-    order = clips()
+    order = [c for c in clips() if wanted(clip_key(*c))]
+    if not order:
+        parser.error(f"--clips {args.clips}: no clip matches")
     for number, (policy, kind, obj, tool) in enumerate(order, 1):
         key = clip_key(policy, kind, obj, tool)
         if (number - 1) % shards != shard or done(key):
@@ -216,20 +236,29 @@ def main():
             print(f"[{number}/{len(order)}] {key}: not recorded, the tool would touch the object", flush=True)
             continue
         video, still = args.out / f"{key}.mp4", args.out / f"{key}.jpg"
+        if video.exists():  # recorded before without 3D: never replace a video
+            print(f"[{number}/{len(order)}] {key}: video exists without 3D, left as it is", flush=True)
+            continue
         start = time.time()
-        frames, outcome = rr.rollout(args, checkpoints[policy], scenarios[kind], tool, obj)
+        states = SceneRecorder() if args.states else None
+        frames, outcome = rr.rollout(args, checkpoints[policy], scenarios[kind], tool, obj, states=states)
         imageio.mimwrite(video, frames, fps=50 // rr.FRAME_EVERY, quality=7, macro_block_size=1)
         Image.fromarray(frames[0]).save(still, quality=85)
+        scene = {}
+        if states is not None:
+            size = states.write(args.out, key, fps=50 / rr.FRAME_EVERY)
+            scene = {"scene3d": f"3d/{key}.js"}
         rate = measured(args.eval_root, checkpoints[policy], tool, scenario_files[kind], kind, obj)
         write_json(meta / f"{key}.json", {
             **entry, "outcome": outcome,
             "measured": None if rate is None else {"success": rate[0], "episodes": rate[1]},
-            "video": video.name, "still": still.name,
+            "video": video.name, "still": still.name, **scene,
         })  # fmt: skip
         write_index()
         recorded += 1
         took = time.time() - start
-        print(f"[{number}/{len(order)}] {key}: {outcome}, measured {rate}, {took:.0f} s", flush=True)
+        extra = f", 3D {size / 1e3:.0f} kB" if states is not None else ""
+        print(f"[{number}/{len(order)}] {key}: {outcome}, measured {rate}, {took:.0f} s{extra}", flush=True)
     write_index()
     mine = [clip_key(*c) for n, c in enumerate(order) if n % shards == shard]
     missing = [k for k in mine if not done(k)]

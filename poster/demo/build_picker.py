@@ -8,14 +8,39 @@ page opens from disk (file://) with no server and no network:
     python poster/demo/build_picker.py C:/Users/fim/demo_clips/demo
 
 It refuses to write if a clip named in the index is missing from the folder.
+
+When clips have 3D motion (``render_demo.py --states``: ``3d/*.js`` next to the videos), the
+page gets a rotatable 3D view: ``viewer3d.js`` is bundled with three.js by esbuild, both from
+``lecture/node_modules`` (``npm install`` in ``lecture``), and inlined, so it still works offline.
 """
 
 import argparse
 import json
+import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
 TEMPLATE = Path(__file__).with_name("picker.html")
+VIEWER = Path(__file__).with_name("viewer3d.js")
+NODE_MODULES = Path(__file__).resolve().parents[2] / "lecture" / "node_modules"
+
+
+def bundle_viewer() -> str:
+    """viewer3d.js and three.js as one script that defines window.Viewer3D."""
+    esbuild = NODE_MODULES / "esbuild" / "bin" / "esbuild"
+    if not esbuild.exists():
+        sys.exit(f"3D clips need esbuild and three: run npm install in {NODE_MODULES.parent}")
+    result = subprocess.run(
+        ["node", str(esbuild), str(VIEWER), "--bundle", "--minify", "--format=iife",
+         "--global-name=Viewer3D", "--target=es2020"],
+        capture_output=True, text=True, encoding="utf-8",
+        env={**os.environ, "NODE_PATH": str(NODE_MODULES)}, check=False,
+    )  # fmt: skip
+    if result.returncode:
+        sys.exit(result.stderr)
+    return result.stdout.replace("</script", "<\\/script")
 
 
 def main():
@@ -32,9 +57,16 @@ def main():
             "outcome": c["outcome"], "video": c["video"], "still": c["still"],
             "measured": c.get("measured"),
         }
-        for name in (entry.get("video"), entry.get("still")):
+        if c.get("scene3d"):
+            entry["scene3d"] = c["scene3d"]
+        for name in (entry.get("video"), entry.get("still"), entry.get("scene3d")):
             if name and not (args.clips / name).exists():
                 missing.append(name)
+        if entry.get("scene3d") and (args.clips / entry["scene3d"]).exists():
+            text = (args.clips / entry["scene3d"]).read_text(encoding="utf-8")
+            for digest in set(re.findall(r'"mesh":"([0-9a-f]+)"', text)):
+                if not (args.clips / "3d" / f"mesh_{digest}.js").exists():
+                    missing.append(f"3d/mesh_{digest}.js")
         clips[key] = entry
     if missing:
         sys.exit(f"{len(missing)} files named in index.json are missing, e.g. {missing[:3]}")
@@ -47,10 +79,13 @@ def main():
     }
     payload = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
     html = TEMPLATE.read_text(encoding="utf-8").replace("/*DATA*/null", payload, 1)
+    with_3d = sum(1 for c in clips.values() if "scene3d" in c)
+    html = html.replace("/*VIEWER3D*/", bundle_viewer() if with_3d else "", 1)
     out = args.out or args.clips / "index.html"
     out.write_text(html, encoding="utf-8", newline="\n")
     videos = sum(1 for c in clips.values() if "video" in c)
-    print(f"{out}: {len(clips)} clips ({videos} with video), {len(data['tools'])} tools, {len(html) / 1024:.0f} KB")
+    print(f"{out}: {len(clips)} clips ({videos} with video, {with_3d} with 3D), "
+          f"{len(data['tools'])} tools, {len(html) / 1024:.0f} KB")
 
 
 if __name__ == "__main__":

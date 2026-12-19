@@ -119,8 +119,12 @@ def measured_success(root, checkpoint, tool, probe, scenarios):
     return sum(success) / len(success), len(success)
 
 
-def rollout(args, checkpoint, params, tool, probe):
-    """Run one episode and return its frames and outcome."""
+def rollout(args, checkpoint, params, tool, probe, states=None):
+    """Run one episode and return its frames and outcome.
+
+    ``states`` (a ``scene_export.SceneRecorder``) also receives the model and, at every video
+    frame, the same state the frame is drawn from, for the demo's rotatable 3D view.
+    """
     name = checkpoint.parent.name if checkpoint else ""
     geometry = "_geo_" in name
     policy_kind = policy_from_run_name(name)
@@ -175,6 +179,8 @@ def rollout(args, checkpoint, params, tool, probe):
         args.elevation,
     )
     model.mat_reflectance[:] = 0.0  # no floor reflections: clearer images
+    if states is not None:
+        states.start(model)
 
     interval = memory_reset_interval(probe)
     if interval is not None and not checkpoint:
@@ -199,6 +205,8 @@ def rollout(args, checkpoint, params, tool, probe):
                 data.mocap_pos[:] = raw.sim.data.mocap_pos[0].cpu().numpy()
                 data.mocap_quat[:] = raw.sim.data.mocap_quat[0].cpu().numpy()
             mujoco.mj_forward(model, data)
+            if states is not None:
+                states.add(data, len(trail))
             renderer.update_scene(data, camera=camera)
             z = origin[2] + 0.002
             for point in path[::2]:
@@ -208,6 +216,8 @@ def rollout(args, checkpoint, params, tool, probe):
             for point in trail:
                 add_sphere(renderer.scene, [*point, z + 0.001], 0.004, BLUE)
             frames.append(renderer.render().copy())
+    if states is not None:
+        states.finish(path, marks, trail, origin[2] + 0.002)
     reason = command.tracker.failure_reason()[0]
     outcome = "success" if reason == "success" else f"failure: {reason}"
     raw.close()
