@@ -13,6 +13,11 @@ const b64 = (s, Type) => {
 // MuJoCo quaternions are w x y z; three.js takes x y z w.
 const quat = (q, o = 0) => new THREE.Quaternion(q[o + 1], q[o + 2], q[o + 3], q[o]);
 
+// The tool and the object have fixed colours (effector_geometry/mjcf.py, mjlab_scene.py):
+// every other body belongs to the arm, which "see-through" makes translucent.
+const TOOL_BLUE = [0.10, 0.40, 0.83], OBJECT_ORANGE = [0.95, 0.38, 0.08];
+const near = (c, ref) => ref.every((v, i) => Math.abs(c[i] - v) < 0.02);
+
 const geometryCache = new Map();
 function meshGeometry(hash, meshes) {
   if (geometryCache.has(hash)) return geometryCache.get(hash);
@@ -85,7 +90,7 @@ export function create(host) {
   floor.receiveShadow = true;
   scene.add(floor);
 
-  let world = null, clip = null, bodies = [], poses = null, trailDots = [], frame = 0;
+  let world = null, clip = null, bodies = [], poses = null, trailDots = [], frame = 0, arm = [], seeThrough = false;
   let playing = true, rate = 1, clock = 0, last = performance.now(), onFrame = null;
 
   function clear() {
@@ -102,6 +107,8 @@ export function create(host) {
     poses = b64(data.poses, Float32Array);
     bodies = Array.from({ length: data.bodies }, () => new THREE.Group());
     bodies.forEach(b => world.add(b));
+    const keep = new Set(data.geoms.filter(g => near(g.rgba, TOOL_BLUE) || near(g.rgba, OBJECT_ORANGE)).map(g => g.body));
+    arm = [];
     for (const g of data.geoms) {
       const geo = g.mesh ? meshGeometry(g.mesh, meshes) : primitive(g.type, g.size);
       if (!geo) continue;
@@ -115,7 +122,9 @@ export function create(host) {
       m.quaternion.copy(quat(g.quat));
       m.castShadow = m.receiveShadow = true;
       bodies[g.body].add(m);
+      if (!keep.has(g.body)) arm.push(m);
     }
+    applySeeThrough();
     const z = data.z;
     floor.position.z = z - 0.002;
     const path = b64(data.path, Float32Array);
@@ -150,6 +159,17 @@ export function create(host) {
     setFrame(0);
   }
 
+  function applySeeThrough() {
+    for (const m of arm) {
+      m.material.userData.opacity ??= m.material.opacity;
+      m.material.transparent = seeThrough || m.material.userData.opacity < 1;
+      m.material.opacity = seeThrough ? 0.22 : m.material.userData.opacity;
+      m.material.depthWrite = !seeThrough;
+      m.castShadow = !seeThrough;
+      m.material.needsUpdate = true;
+    }
+  }
+
   let home = null, keepView = false;
   function cameraFrom(target, distance, azimuth, elevation) {
     const az = THREE.MathUtils.degToRad(azimuth), el = THREE.MathUtils.degToRad(elevation);
@@ -159,7 +179,7 @@ export function create(host) {
   function resetView(view = "video") {
     if (!home) return;
     const t = home.target;
-    const pos = view === "top" ? t.clone().add(new THREE.Vector3(0, -0.001, 1.0))
+    const pos = view === "top" ? t.clone().add(new THREE.Vector3(0, -0.001, 0.6))
       : view === "side" ? cameraFrom(t, 0.9, 230 - 90, -12) : home.position;
     controls.target.copy(t);
     camera.position.copy(pos);
@@ -208,6 +228,7 @@ export function create(host) {
     canvas,
     attach(el) { host = el; el.prepend(canvas); observer.disconnect(); observer.observe(el); resize(); },
     show, resetView,
+    setSeeThrough(on) { seeThrough = on; applySeeThrough(); },
     keepNextView() { keepView = true; },
     restart() { clock = 0; frame = -1; setFrame(0); playing = true; },
     setPlaying(p) { playing = p; },

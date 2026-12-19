@@ -111,7 +111,8 @@ button{font:inherit;color:inherit}
       <span class="cams" id="cams"><span>Camera:</span>
         <button class="btn" type="button" data-cam="video">As in the video</button>
         <button class="btn" type="button" data-cam="top">From above</button>
-        <button class="btn" type="button" data-cam="side">From the side</button></span>
+        <button class="btn" type="button" data-cam="side">From the side</button>
+        <button class="btn" type="button" id="ghost" aria-pressed="false">See-through arm</button></span>
       <span class="hint">← → next tool · Space pause</span>
     </div>
     <p class="note">Each video is one simulated episode, so it shows behaviour, not a success rate. The rate
@@ -190,7 +191,7 @@ function outcomeText(c) {
   return ["bad", "✕", "Failed: " + o];
 }
 
-const state = {policy: "final", path: "curve", obj: "", tool: 203, slow: false, pinned: null, view: "video"};
+const state = {policy: "final", path: "curve", obj: "", tool: 203, slow: false, pinned: null, view: "video", ghost: false};
 
 /* ---------- controls ---------- */
 function chips(el, entries, current, onPick, enabled) {
@@ -290,7 +291,7 @@ function screen(sel, tag, slot) {
     else load3d(key, c.scene3d).then(data => {
       if (v.key === key) return;
       if (v.key) v.keepNextView();  // keep the visitor's camera when switching clips
-      v.key = key; v.show(data, DEMO3D.meshes); v.setRate(state.slow ? 0.5 : 1); wait.remove();
+      v.key = key; v.show(data, DEMO3D.meshes); v.setRate(state.slow ? 0.5 : 1); v.setSeeThrough(state.ghost); wait.remove();
     }).catch(err => { wait.textContent = err.message; });
   } else if (c && c.video) {
     const v = document.createElement("video");
@@ -371,6 +372,10 @@ function stepTool(d) {
 
 document.getElementById("replay").onclick = syncStart;
 document.getElementById("view3d").onclick = () => { state.view = state.view === "3d" ? "video" : "3d"; renderStage(); };
+document.getElementById("ghost").onclick = e => {
+  state.ghost = !state.ghost; e.currentTarget.setAttribute("aria-pressed", String(state.ghost));
+  viewers.forEach(v => v.setSeeThrough(state.ghost));
+};
 document.querySelectorAll("[data-cam]").forEach(b => b.onclick = () => shownViewers().forEach(v => v.resetView(b.dataset.cam)));
 document.getElementById("speed").onclick = () => { state.slow = !state.slow; renderStage(); };
 document.getElementById("pin").onclick = () => {
