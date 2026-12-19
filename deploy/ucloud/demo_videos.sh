@@ -2,7 +2,9 @@
 # Clips for the interactive demo (scripts/render_demo.py): one push per test tool and policy.
 #
 #   [SHARD=K/N] bash deploy/ucloud/demo_videos.sh [OUT] [LIMIT]   # default outputs/demo; LIMIT: clips (pilot)
-#   STATES=1: also record each clip's 3D motion (OUT/3d); CLIPS='pattern,...': only matching clips
+#   STATES=1: also record each clip's 3D motion (OUT/3d); STATES=only: only the 3D motion and the
+#   outcome, no video (for clips whose videos exist: copy OUT/3d next to them); CLIPS='pattern,...':
+#   only matching clips
 #
 # Run in a job after setup.sh. Safe to run again: recorded clips are kept, so an interrupted
 # recording continues where it stopped. SHARD splits the clips between N jobs that record into
@@ -57,5 +59,5 @@ echo "varied: $varied"
 
 "$PYTHON" scripts/render_demo.py --panda-xml "$PANDA_XML" --paths "$PATHS" --new-paths "$NEW_PATHS" \
     --final "$final" --varied "$varied" --eval-root outputs/eval --out "$OUT" \
-    --shard "${SHARD:-0/1}" ${LIMIT:+--limit "$LIMIT"} ${STATES:+--states} ${CLIPS:+--clips "$CLIPS"}
+    --shard "${SHARD:-0/1}" ${LIMIT:+--limit "$LIMIT"} $(case "${STATES:-}" in "") ;; only) echo --states-only ;; *) echo --states ;; esac) ${CLIPS:+--clips "$CLIPS"}
 du -sh "$OUT"

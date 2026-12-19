@@ -9,7 +9,8 @@ page opens from disk (file://) with no server and no network:
 
 It refuses to write if a clip named in the index is missing from the folder.
 
-When clips have 3D motion (``render_demo.py --states``: ``3d/*.js`` next to the videos), the
+When clips have 3D motion (``render_demo.py --states``, or ``--states-only`` with its ``3d``
+folder copied next to the videos: ``3d/<clip>.js``), the
 page gets a rotatable 3D view: ``viewer3d.js`` is bundled with three.js by esbuild, both from
 ``lecture/node_modules`` (``npm install`` in ``lecture``), and inlined, so it still works offline.
 """
@@ -59,6 +60,8 @@ def main():
         }
         if c.get("scene3d"):
             entry["scene3d"] = c["scene3d"]
+        elif "video" in entry and (args.clips / "3d" / f"{key}.js").exists():
+            entry["scene3d"] = f"3d/{key}.js"  # recorded later with --states-only, copied here
         for name in (entry.get("video"), entry.get("still"), entry.get("scene3d")):
             if name and not (args.clips / name).exists():
                 missing.append(name)

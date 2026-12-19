@@ -22,6 +22,7 @@ episode by episode, and the start pose has reset noise).
 """
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -119,11 +120,13 @@ def measured_success(root, checkpoint, tool, probe, scenarios):
     return sum(success) / len(success), len(success)
 
 
-def rollout(args, checkpoint, params, tool, probe, states=None):
+def rollout(args, checkpoint, params, tool, probe, states=None, render=True):
     """Run one episode and return its frames and outcome.
 
     ``states`` (a ``scene_export.SceneRecorder``) also receives the model and, at every video
-    frame, the same state the frame is drawn from, for the demo's rotatable 3D view.
+    frame, the same state the frame is drawn from, for the demo's rotatable 3D view. With
+    ``render=False`` no frame is drawn (the list is empty): frames are drawn from a copy of
+    the simulation's state, so the episode is the same either way.
     """
     name = checkpoint.parent.name if checkpoint else ""
     geometry = "_geo_" in name
@@ -187,10 +190,9 @@ def rollout(args, checkpoint, params, tool, probe, states=None):
         raise ValueError(f"{probe} needs a checkpoint")
     frames, trail = [], []
     observations = env.get_observations()
-    with (
-        mujoco.Renderer(model, width=args.width, height=args.height) as renderer,
-        torch.inference_mode(),
-    ):
+    size = dict(width=args.width, height=args.height)
+    drawing = mujoco.Renderer(model, **size) if render else contextlib.nullcontext()
+    with drawing as renderer, torch.inference_mode():
         for step in range(args.steps):
             if interval is not None and step % interval == 0:
                 actor.reset()
@@ -207,6 +209,8 @@ def rollout(args, checkpoint, params, tool, probe, states=None):
             mujoco.mj_forward(model, data)
             if states is not None:
                 states.add(data, len(trail))
+            if not render:
+                continue
             renderer.update_scene(data, camera=camera)
             z = origin[2] + 0.002
             for point in path[::2]:

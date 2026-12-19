@@ -37,6 +37,12 @@ the same episode as its video, for the page's rotatable view; its entry names th
 their videos): give such a run a new ``--out``. ``--clips`` restricts a run to clip names
 matching shell patterns (a pilot).
 
+``--states-only`` records the 3D motion and the outcome without drawing any frame: no video,
+no still. A clip's episode is repeatable (same seed, one world; the 3D pilot re-recorded 15
+clips with byte-identical videos and the same outcomes), so its 3D motion recorded this way
+belongs to the video recorded earlier. Copy ``OUT/3d`` next to those videos;
+``poster/demo/build_picker.py`` finds the files by clip name.
+
 Existing clips are kept: run the script again to finish an interrupted recording. Several jobs
 can record into the same folder at once, each with its own ``--shard K/N`` (clip number modulo
 N): every clip's entry is its own file in ``meta/``, and ``index.json`` is rebuilt from them
@@ -158,8 +164,10 @@ def main():
     parser.add_argument("--shard", default="0/1", help="K/N: record only clips whose number is K modulo N")
     parser.add_argument("--steps", type=int, default=rr.STEPS, help="Shorter only for testing")
     parser.add_argument("--states", action="store_true", help="Also record each clip's 3D motion")
+    parser.add_argument("--states-only", action="store_true", help="Only the 3D motion: no video or still")
     parser.add_argument("--clips", help="Comma-separated name patterns, e.g. 'final_curve_7*' (pilot)")
     args = parser.parse_args()
+    args.states = args.states or args.states_only
     # rollout() reads these from its arguments, as render_rollouts.py passes them.
     args.distance, args.azimuth, args.elevation = 0.9, 230.0, -28.0
     shard, shards = (int(x) for x in args.shard.split("/"))
@@ -206,7 +214,7 @@ def main():
         data = json.loads(entry.read_text())
         if data.get("skipped"):
             return True
-        files = ("video", "still", "scene3d") if args.states else ("video", "still")
+        files = ("scene3d",) if args.states_only else ("video", "still", "scene3d") if args.states else ("video", "still")
         return all(f in data and (args.out / data[f]).exists() for f in files)
 
     patterns = [p.strip() for p in args.clips.split(",")] if args.clips else None
@@ -236,6 +244,22 @@ def main():
             print(f"[{number}/{len(order)}] {key}: not recorded, the tool would touch the object", flush=True)
             continue
         video, still = args.out / f"{key}.mp4", args.out / f"{key}.jpg"
+        if args.states_only:
+            start = time.time()
+            states = SceneRecorder()
+            _, outcome = rr.rollout(args, checkpoints[policy], scenarios[kind], tool, obj, states=states, render=False)
+            size = states.write(args.out, key, fps=50 / rr.FRAME_EVERY)
+            rate = measured(args.eval_root, checkpoints[policy], tool, scenario_files[kind], kind, obj)
+            write_json(meta / f"{key}.json", {
+                **entry, "outcome": outcome,
+                "measured": None if rate is None else {"success": rate[0], "episodes": rate[1]},
+                "scene3d": f"3d/{key}.js",
+            })  # fmt: skip
+            write_index()
+            recorded += 1
+            print(f"[{number}/{len(order)}] {key}: {outcome}, 3D only, {time.time() - start:.0f} s, "
+                  f"{size / 1e3:.0f} kB", flush=True)
+            continue
         if video.exists():  # recorded before without 3D: never replace a video
             print(f"[{number}/{len(order)}] {key}: video exists without 3D, left as it is", flush=True)
             continue
