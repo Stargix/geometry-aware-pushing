@@ -9,6 +9,8 @@ const b64 = (s, Type) => {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new Type(bytes.buffer);
 };
+// The compact page hands over arrays it has already unpacked; the full page, base64 text.
+const arr = (s, Type) => (typeof s === "string" ? b64(s, Type) : s);
 
 // MuJoCo quaternions are w x y z; three.js takes x y z w.
 const quat = (q, o = 0) => new THREE.Quaternion(q[o + 1], q[o + 2], q[o + 3], q[o]);
@@ -23,8 +25,8 @@ function meshGeometry(hash, meshes) {
   if (geometryCache.has(hash)) return geometryCache.get(hash);
   const [v, f] = meshes[hash];
   let g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(b64(v, Float32Array), 3));
-  g.setIndex(new THREE.BufferAttribute(b64(f, Uint32Array), 1));
+  g.setAttribute("position", new THREE.BufferAttribute(arr(v, Float32Array), 3));
+  g.setIndex(new THREE.BufferAttribute(arr(f, Uint32Array), 1));
   // Small convex parts (tools, objects) look right with flat faces; the arm's fine meshes smooth.
   if (g.index.count < 6000) g = g.toNonIndexed();
   g.computeVertexNormals();
@@ -104,7 +106,7 @@ export function create(host) {
     clear();
     clip = data;
     world = new THREE.Group();
-    poses = b64(data.poses, Float32Array);
+    poses = arr(data.poses, Float32Array);
     bodies = Array.from({ length: data.bodies }, () => new THREE.Group());
     bodies.forEach(b => world.add(b));
     const keep = new Set(data.geoms.filter(g => near(g.rgba, TOOL_BLUE) || near(g.rgba, OBJECT_ORANGE)).map(g => g.body));

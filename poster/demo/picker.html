@@ -115,7 +115,7 @@ button{font:inherit;color:inherit}
         <button class="btn" type="button" id="ghost" aria-pressed="false">See-through arm</button></span>
       <span class="hint">← → next tool · Space pause</span>
     </div>
-    <p class="note">Each video is one simulated episode, so it shows behaviour, not a success rate. The rate
+    <p class="note" id="note">Each video is one simulated episode, so it shows behaviour, not a success rate. The rate
        under it, where it exists, is the saved evaluation over 128 episodes of that tool on that kind of path.
        Success means the object stays within 2.5 cm of the path, passes all four checkpoints and comes to rest
        at the end.</p>
@@ -138,7 +138,9 @@ const DATA = /*DATA*/null;
 
 /* ---------- 3D clips: loaded as scripts, so the page also works from disk (file://) ---------- */
 const HAS3D = !!window.Viewer3D;
-window.DEMO3D = {meshes: {}, clips: {}, mesh(h, v, f) { this.meshes[h] = [v, f]; }, clip(k, d) { this.clips[k] = d; }};
+window.DEMO3D = {meshes: {}, clips: {}, packs: {}, mesh(h, v, f) { this.meshes[h] = [v, f]; },
+  clip(k, d) { this.clips[k] = d; }, pack(name, b64) { this.packs[name] = b64; }};
+const COMPACT = !!DATA.compact;  // 3D-only copy (build_picker.py --compact): no videos, packed clips
 const scripts = new Map();
 function loadScript(src) {
   if (!scripts.has(src)) scripts.set(src, new Promise((ok, fail) => {
@@ -147,7 +149,48 @@ function loadScript(src) {
   }));
   return scripts.get(src);
 }
+/* The compact copy: one compressed file per policy, path and object ([header length][JSON][binary]),
+   and one with every mesh. Poses are int16 steps per channel, low bytes then high bytes. */
+const unpacked = new Map();
+function unpack(name) {
+  if (!unpacked.has(name)) unpacked.set(name, (async () => {
+    await loadScript(`3d/${name}.js`);
+    if (!window.DecompressionStream) throw new Error("This browser cannot unpack the 3D files: please use a current browser.");
+    const zipped = Uint8Array.from(atob(DEMO3D.packs[name]), ch => ch.charCodeAt(0));
+    delete DEMO3D.packs[name];
+    const stream = new Blob([zipped]).stream().pipeThrough(new DecompressionStream("deflate"));
+    const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+    const n = new DataView(buf.buffer).getUint32(0, true);
+    return {header: JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + n))), bin: buf.subarray(4 + n)};
+  })());
+  return unpacked.get(name);
+}
+function decodePoses(bin, [off, len], frames, bodies) {
+  const lo = bin.subarray(off, off + len / 2), hi = bin.subarray(off + len / 2, off + len);
+  const stride = bodies * 7, out = new Float32Array(frames * stride);
+  for (let c = 0; c < stride; c++) {
+    const scale = c % 7 < 3 ? 2e-4 : 1 / 32767;  // positions in 0.2 mm, quaternions times 32767
+    let acc = 0;
+    for (let f = 0, i = c * frames; f < frames; f++, i++) {
+      acc = ((acc + (lo[i] | hi[i] << 8)) << 16) >> 16;  // int16 arithmetic, as packed
+      out[f * stride + c] = acc * scale;
+    }
+  }
+  return out;
+}
+let meshesReady = null;
+function loadMeshes() {
+  return meshesReady ??= unpack("meshes").then(({header, bin}) => {
+    for (const [h, [vo, vl, fo, fl]] of Object.entries(header))
+      DEMO3D.meshes[h] = [new Float32Array(bin.slice(vo, vo + vl).buffer), new Uint32Array(bin.slice(fo, fo + fl).buffer)];
+  });
+}
 async function load3d(key, file) {
+  if (COMPACT) {
+    const [{header, bin}] = await Promise.all([unpack(file.slice(3, -3)), loadMeshes()]);
+    const d = header[key];
+    return DEMO3D.clips[key] ??= {...d, poses: decodePoses(bin, d.poses, d.frames, d.bodies)};
+  }
   await loadScript(file);
   const data = DEMO3D.clips[key];
   await Promise.all([...new Set(data.geoms.filter(g => g.mesh).map(g => g.mesh))].map(h => loadScript(`3d/mesh_${h}.js`)));
@@ -191,7 +234,7 @@ function outcomeText(c) {
   return ["bad", "✕", "Failed: " + o];
 }
 
-const state = {policy: "final", path: "curve", obj: "", tool: 203, slow: false, pinned: null, view: "video", ghost: false};
+const state = {policy: "final", path: "curve", obj: "", tool: 203, slow: false, pinned: null, view: COMPACT ? "3d" : "video", ghost: false};
 
 /* ---------- controls ---------- */
 function chips(el, entries, current, onPick, enabled) {
@@ -259,7 +302,7 @@ function renderGrid() {
     const img = b.querySelector("img");
     // A left-out or unrecorded clip borrows a still of the same tool (a pilot folder may have none).
     const other = [c, clip(state.policy, state.path, "", t), clip("final", "curve", "", t)].find(x => x && x.still);
-    const still = other ? other.still : stillOf[t];
+    const still = COMPACT ? DATA.thumbs[t] : other ? other.still : stillOf[t];
     if (still && img.getAttribute("src") !== still) img.src = still;
     const mark = b.querySelector(".mark"); mark.className = "mark " + cls; mark.textContent = glyph;
     b.disabled = !c;
@@ -329,7 +372,7 @@ function renderStage() {
   }
   const has3d = HAS3D && [cur, state.pinned].some(s => s && (clip(s.policy, s.path, s.obj, s.tool) || {}).scene3d);
   const b3 = document.getElementById("view3d");
-  b3.hidden = !HAS3D; b3.disabled = !has3d;
+  b3.hidden = !HAS3D || COMPACT; b3.disabled = !has3d;  // the compact copy is 3D only
   b3.setAttribute("aria-pressed", String(state.view === "3d"));
   document.getElementById("cams").classList.toggle("on", state.view === "3d" && has3d);
   syncStart();
@@ -388,7 +431,7 @@ addEventListener("keydown", e => {
   else if (e.key === "ArrowLeft") { e.preventDefault(); stepTool(-1); }
   else if (e.key === "r" || e.key === "R") syncStart();
   else if (e.key === "p" || e.key === "P") document.getElementById("pin").click();
-  else if (e.key === "3" && !document.getElementById("view3d").disabled) document.getElementById("view3d").click();
+  else if (e.key === "3" && !document.getElementById("view3d").disabled && !COMPACT) document.getElementById("view3d").click();
   else if (e.key === " " && !e.target.closest("button,input")) {
     e.preventDefault();
     const vs = videos(), ws = shownViewers();
@@ -399,6 +442,10 @@ addEventListener("keydown", e => {
 });
 
 DATA.tools_ids = Object.keys(DATA.tools).map(Number);
+if (COMPACT) document.getElementById("note").textContent = "Each replay is one simulated episode, rebuilt from the " +
+  "simulator's recorded body positions: drag to turn it, scroll to zoom. It shows behaviour, not a success rate. " +
+  "The rate under it, where it exists, is the saved evaluation over 128 episodes of that tool on that kind of path. " +
+  "Success means the object stays within 2.5 cm of the path, passes all four checkpoints and comes to rest at the end.";
 const stillOf = {};  // any still of each tool, for its thumbnail
 for (const c of Object.values(DATA.clips)) if (c.still) stillOf[c.still.match(/_(\d+)\.jpg$/)[1]] ??= c.still;
 buildGrid();
