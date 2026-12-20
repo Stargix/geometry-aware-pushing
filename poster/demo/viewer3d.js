@@ -60,6 +60,61 @@ function floorTexture() {
   return t;
 }
 
+// Pictures of the tools alone, for the tool grid: every geom of the body that carries the tool's
+// blue parts (the head, the support and the dark mount), posed as at the episode's start and seen
+// from the video's side, on a transparent background (PNG). One renderer for all, freed afterwards.
+export function toolPictures(clips, meshes, size = 224) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(size, size, false);
+  renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1b2540, 2.0));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+  scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.001, 10);
+  camera.up.set(0, 0, 1);
+  const az = THREE.MathUtils.degToRad(230), el = THREE.MathUtils.degToRad(-15);
+  const forward = new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el));
+  const pictures = clips.map(data => {
+    const tool = new Set(data.geoms.filter(g => near(g.rgba, TOOL_BLUE)).map(g => g.body));
+    const poses = arr(data.poses, Float32Array);
+    const group = new THREE.Group();
+    const parts = new Map();
+    for (const g of data.geoms) {
+      if (!tool.has(g.body)) continue;
+      const geo = g.mesh ? meshGeometry(g.mesh, meshes) : primitive(g.type, g.size);
+      if (!geo) continue;
+      if (!parts.has(g.body)) {
+        const b = new THREE.Group(), o = g.body * 7;  // frame 0
+        b.position.set(poses[o], poses[o + 1], poses[o + 2]);
+        b.quaternion.set(poses[o + 4], poses[o + 5], poses[o + 6], poses[o + 3]);
+        group.add(b); parts.set(g.body, b);
+      }
+      const [r, gr, bl] = g.rgba;
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: new THREE.Color().setRGB(r, gr, bl, THREE.SRGBColorSpace), roughness: 0.5, metalness: 0.05 }));
+      m.position.fromArray(g.pos);
+      m.quaternion.copy(quat(g.quat));
+      parts.get(g.body).add(m);
+    }
+    scene.add(group);
+    const sphere = new THREE.Box3().setFromObject(group).getBoundingSphere(new THREE.Sphere());
+    const distance = sphere.radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.08;
+    camera.position.copy(sphere.center).addScaledVector(forward, -distance);
+    camera.lookAt(sphere.center);
+    sun.position.copy(camera.position).add(new THREE.Vector3(0.3, 0.2, 0.6));
+    renderer.render(scene, camera);
+    const url = renderer.domElement.toDataURL("image/png");
+    scene.remove(group);
+    group.traverse(o => { if (o.material) o.material.dispose(); });
+    return url;
+  });
+  renderer.dispose();
+  renderer.forceContextLoss();
+  return pictures;
+}
+
 export function create(host) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));

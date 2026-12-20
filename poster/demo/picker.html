@@ -74,6 +74,9 @@ button{font:inherit;color:inherit}
 .tile{position:relative;display:block;width:100%;padding:0;border:2px solid transparent;border-radius:8px;background:none;cursor:pointer;text-align:left}
 .tile .thumb{display:block;aspect-ratio:1/1;border-radius:6px;overflow:hidden;background:var(--stage)}
 .tile img{width:100%;height:100%;object-fit:cover;object-position:50% 30%;transform:scale(1.55);transform-origin:50% 32%;display:block}
+.tile img.toolpic{transform:none;object-fit:contain}
+.tile .thumb.clear{background:transparent}
+.tile .thumb.clear+.lbl+.mark{box-shadow:0 0 0 2px var(--card)}
 .tile .lbl{display:block;font-size:12px;line-height:1.25;padding:3px 1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile .lbl i{font-style:normal;color:var(--faint)}
 .tile .mark{position:absolute;right:4px;top:4px;width:19px;height:19px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;box-shadow:0 0 0 2px var(--stage)}
@@ -302,8 +305,10 @@ function renderGrid() {
     const img = b.querySelector("img");
     // A left-out or unrecorded clip borrows a still of the same tool (a pilot folder may have none).
     const other = [c, clip(state.policy, state.path, "", t), clip("final", "curve", "", t)].find(x => x && x.still);
-    const still = COMPACT ? DATA.thumbs[t] : other ? other.still : stillOf[t];
+    const still = toolPic[t] || (COMPACT ? DATA.thumbs[t] : other ? other.still : stillOf[t]);
     if (still && img.getAttribute("src") !== still) img.src = still;
+    img.classList.toggle("toolpic", !!toolPic[t]);
+    img.parentElement.classList.toggle("clear", !!toolPic[t]);  // transparent picture: no dark square
     const mark = b.querySelector(".mark"); mark.className = "mark " + cls; mark.textContent = glyph;
     b.disabled = !c;
     b.classList.toggle("skip", !!(c && c.skipped));
@@ -448,9 +453,25 @@ if (COMPACT) document.getElementById("note").textContent = "Each replay is one s
   "Success means the object stays within 2.5 cm of the path, passes all four checkpoints and comes to rest at the end.";
 const stillOf = {};  // any still of each tool, for its thumbnail
 for (const c of Object.values(DATA.clips)) if (c.still) stillOf[c.still.match(/_(\d+)\.jpg$/)[1]] ??= c.still;
+/* Pictures of each tool alone for the grid, drawn from its 3D clip (the stills stay until then,
+   and where there is no WebGL). The training disk on the curve when recorded, else any clip. */
+const toolPic = {};
+async function drawToolPictures() {
+  if (!HAS3D) return;
+  const pick = t => [clipKey("final", "curve", "", t), ...Object.keys(DATA.clips).filter(k => k.endsWith("_" + t))]
+    .find(k => DATA.clips[k] && DATA.clips[k].scene3d);
+  const keys = DATA.tools_ids.map(t => [t, pick(t)]).filter(([, k]) => k);
+  try {
+    const clips = await Promise.all(keys.map(([, k]) => load3d(k, DATA.clips[k].scene3d)));
+    Viewer3D.toolPictures(clips, DEMO3D.meshes).forEach((url, i) => { toolPic[keys[i][0]] = url; });
+    renderGrid();
+  } catch (err) { console.warn("Tool pictures:", err); }
+}
+
 buildGrid();
 readHash();
 update(false);
+drawToolPictures();
 addEventListener("hashchange", () => { readHash(); update(false); });
 </script>
 </body>
