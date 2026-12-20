@@ -65,6 +65,11 @@ def signed(value: float) -> str:
     return f"{value:+.1f}".replace("-", MINUS)
 
 
+def whole(value: float) -> str:
+    """Round half up (66.5 -> 67), as the text does; Python's format rounds half to even."""
+    return str(int(value + 0.5))
+
+
 # ---------------------------------------------------------------------------------------------
 # Charts, each drawn at its printed size in mm so that 24 pt in matplotlib is 24 pt on paper.
 # ---------------------------------------------------------------------------------------------
@@ -227,8 +232,8 @@ def chart_paths():
     ax.bar(x - w / 2, one, w, color=GREY_LT, zorder=3, label="final policy (one path family)")
     ax.bar(x + w / 2, varied, w, color=OURS, zorder=3, label="trained on varied paths")
     for i in range(7):
-        ax.text(i - w / 2, one[i] + 1.5, f"{one[i]:.0f}", ha="center", fontsize=NOTE - 3, color=SUB)
-        ax.text(i + w / 2, varied[i] + 1.5, f"{varied[i]:.0f}", ha="center", fontsize=NOTE - 3, fontweight="bold", color=OURS)
+        ax.text(i - w / 2, one[i] + 1.5, whole(one[i]), ha="center", fontsize=NOTE - 3, color=SUB)
+        ax.text(i + w / 2, varied[i] + 1.5, whole(varied[i]), ha="center", fontsize=NOTE - 3, fontweight="bold", color=OURS)
     ax.set_xticks(x, kinds)
     ax.set_ylim(0, 128)
     ax.set_yticks([0, 25, 50, 75, 100])
@@ -447,7 +452,7 @@ def page(frames: list[Path]) -> str:
 </header>
 
 <section class="hero">
-<div><strong>59 &rarr; 89 %</strong><p>success on 48 test tools never used in training, first policy to final</p></div>
+<div><strong>59 &rarr; 89 %</strong><p>on 48 test tools: more and longer training tools, a privileged critic, a curriculum</p></div>
 <div><strong>87.1 %</strong><p>on 40 new tools the generator cannot make; {good_new} of 40 at &ge; 80 %</p></div>
 <div><strong>0.5 s</strong><p>of memory is enough when the policy also sees the shape</p></div>
 <div><strong>0 &rarr; 67 %</strong><p>on paths turned 90&deg;, after training on varied paths</p></div>
@@ -459,7 +464,7 @@ def page(frames: list[Path]) -> str:
 <h2><span>01</span>Problem</h2>
 <p class="question">Does a pushing policy need to <b>see the tool&rsquo;s shape</b>, <b>remember the push</b>, or both, to work with tools it has never seen?</p>
 <ul class="points">
-<li><b>Task.</b> A simulated Franka Panda holds a rigid tool and pushes a 3&nbsp;cm disk along a path; it succeeds if the disk stays within 2.5&nbsp;cm of the path.</li>
+<li><b>Task.</b> A simulated Franka Panda holds a rigid tool and pushes a 3&nbsp;cm disk along a path. Success: every checkpoint reached, never 2.5&nbsp;cm off the path, at rest at the end.</li>
 <li><b>Why it is hard.</b> Tools 3.5&ndash;31&nbsp;cm long, with lever arms up to 14&nbsp;cm, change where and how the disk is touched.</li>
 </ul>
 <div class="task">
@@ -478,13 +483,13 @@ def page(frames: list[Path]) -> str:
 <h2><span>03</span>What the policy relies on</h2>
 <div class="pair">
 <div class="figure"><h3>(a) Shape encoder <small>v3</small></h3>{charts["ablation"]}</div>
-<div class="figure"><h3>(b) Input removed <small>v6</small></h3><p class="key"><i class="bar"></i>shape + memory <i class="ring"></i>shape only</p>{charts["probes"]}</div>
+<div class="figure"><h3>(b) Input altered <small>v6, held-out</small></h3><p class="key"><i class="bar"></i>shape + memory <i class="ring"></i>shape only</p>{charts["probes"]}</div>
 </div>
 <div class="figure"><h3>(c) How much memory it needs <small>v6</small></h3>{charts["memory"]}</div>
 <ul class="points">
 <li><b>It uses both inputs.</b> Wrong points cost 75 points, clearing the memory 80; 5&nbsp;mm noise or a one-view cloud at most 2.3.</li>
 <li><b>The tool&rsquo;s head matters most.</b> Exact surface normals cost 11.7 points on new families.</li>
-<li><b>The memory reads the contact.</b> After about 1&nbsp;s its state tells tool lengths apart (R&sup2; 0.71), but no better than the current state does (0.72).</li>
+<li><b>Memory holds no more than the state.</b> From one shared start, the memory-only policy tells tool lengths apart after 1&nbsp;s (R&sup2; 0.71), as the state alone does (0.72, v8).</li>
 </ul>
 </section>
 </div>
@@ -504,10 +509,12 @@ def page(frames: list[Path]) -> str:
 <tr><td>{dot("var(--ours)")}Both</td><td class="c">{yes}</td><td class="c">{yes}</td><td class="n">16</td><td class="n">59.0 &plusmn; 3.8</td><td class="n">30.8</td><td class="n">&ndash;</td></tr>
 <tr><td>{dot("var(--mem)")}Memory only</td><td class="c">{no}</td><td class="c">{yes}</td><td class="n">256</td><td class="n">61.0 &plusmn; 9.1</td><td class="n">37.5</td><td class="n">61.4</td></tr>
 <tr><td>{dot("var(--shape)")}Shape only</td><td class="c">{yes}</td><td class="c">{no}</td><td class="n">256</td><td class="n">75.8 &plusmn; 5.8</td><td class="n">56.8</td><td class="n">74.0</td></tr>
-<tr><td>{dot("var(--ours)")}Both, longer tools</td><td class="c">{yes}</td><td class="c">{yes}</td><td class="n">256</td><td class="n"><u>82.1 &plusmn; 3.8</u></td><td class="n"><u>73.3</u></td><td class="n"><u>78.0</u></td></tr>
+<tr><td>{dot("var(--ours)")}Both</td><td class="c">{yes}</td><td class="c">{yes}</td><td class="n">256</td><td class="n">76.0 &plusmn; 4.2</td><td class="n">58.6</td><td class="n">&ndash;</td></tr>
+<tr><td>{dot("var(--ours)")}Both, longer tools</td><td class="c">{yes}</td><td class="c">{yes}</td><td class="n">256</td><td class="n">82.1 &plusmn; 3.8</td><td class="n"><u>73.3</u></td><td class="n"><u>78.0</u></td></tr>
+<tr><td>{dot("var(--shape)")}Shape only, final recipe&sect;</td><td class="c">{yes}</td><td class="c">{no}</td><td class="n">256</td><td class="n"><u>84.8 &plusmn; 2.4</u></td><td class="n">&ndash;</td><td class="n">&ndash;</td></tr>
 <tr class="ours"><td>{dot("var(--ours)")}<b>Final</b>: + critic, tolerance</td><td class="c">{yes}</td><td class="c">{yes}</td><td class="n">256</td><td class="n"><b>89.4 &plusmn; 1.7</b></td><td class="n"><b>81.6</b></td><td class="n"><b>87.1</b></td></tr>
 </table>
-<p class="caption">Success in %, mean &plusmn; sd over runs (16 tools: 10 runs; 256: 3). <b>Best</b>, <u>second</u>. &dagger;16 of the tools only. *Trained on another tool bank than the final policy.</p>
+<p class="caption">Success in %, mean &plusmn; sd over runs (16 tools: 10 runs; 256: 3). <b>Best</b>, <u>second</u>. &dagger;Held-out / unseen-family tools only. &sect;v15. *Trained on another tool bank. Final minus longer tools: +7.3 [+3.8, +11.2].</p>
 <h3 style="margin-top:3mm">(d) One 31 cm test tool, four training stages <small>success over 256 pushes</small></h3>
 <div class="frames">
 {rollout}
@@ -522,8 +529,7 @@ def page(frames: list[Path]) -> str:
 </div>
 <ul class="points">
 <li><b>Bigger, heavier and hexagonal objects transfer</b>; a 2&nbsp;cm disk and low friction do not.</li>
-<li><b>Varied training disks help shape only</b> by 5 points to 89.9 %, level with shape + memory (89.0 %); together they add nothing (v15).</li>
-<li><b>Varied paths open new directions</b> (90&deg;: 0 &rarr; 67 %) for 3.4 points on the usual paths.</li>
+<li><b>Varied training disks help shape only</b> by 5 points to 89.9 %, level with shape + memory (89.0 %, 5 runs); together they add nothing (v15).</li>
 </ul>
 </section>
 
@@ -532,7 +538,8 @@ def page(frames: list[Path]) -> str:
 <li>Simulation only; MuJoCo Warp keeps one contact for cylinder pairs.</li>
 <li>Moving the arm&rsquo;s start 9&nbsp;cm costs every policy 10&ndash;26 points.</li>
 <li>Memory does not help with an unannounced object; training on varied disks and paths together costs about 20 points.</li>
-<li>Rakes 48&ndash;55 %; mostly 3 runs; the 48 test tools were reused.</li>
+<li>Rakes 48&ndash;55 %; hammers and hooks: no gain from the final recipe.</li>
+<li>The 48 test tools guided our choices; the 40 new are the clean test.</li>
 </ul>
 </section>
 </div>
@@ -540,7 +547,7 @@ def page(frames: list[Path]) -> str:
 
 <section class="wide close">
 <h2><span>07</span>Conclusions</h2>
-<article><h3>1. Shape and memory both matter</h3><p>With 16 training tools the policy needs both (59 vs. 41 %). With 256, shape alone nearly matches both.</p></article>
+<article><h3>1. Shape and memory both matter</h3><p>Needed together with 16 tools (59 vs. 41 %); with the final recipe memory still adds 4 points (89.0 vs. 84.8 %).</p></article>
 <article><h3>2. The memory is short</h3><p>Half a second with the shape, 1&ndash;2&nbsp;s without. Varied training disks help about as much as memory.</p></article>
 <article><h3>3. Next: the real robot</h3><p>A Franka with a depth camera for the tool&rsquo;s points and an estimate of the object&rsquo;s size.</p></article>
 </section>
